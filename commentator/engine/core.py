@@ -163,6 +163,10 @@ class Engine(HudWatchMixin,
         self._history_asks = None
         self._cloud_indexes: dict[str, float] = {}
         self._history_failed = False   # (said once)
+        # Paired: the tenant's leagues kept up to date in the profile (cloud_leagues.Syncs; None
+        # self-hosted), and whether GSPro's course list was up at the last setup-screen read.
+        self._league_syncs = None
+        self._on_course_list = False
         self.source = source
         if hasattr(source, "on_impact"):
             source.on_impact = self._capture_impact
@@ -607,6 +611,7 @@ class Engine(HudWatchMixin,
             asyncio.create_task(self._warm_ocr())
         self._fill_course_layouts()
         self._start_cloud_history()
+        self._start_cloud_leagues()
         self._refresh_own_handicaps(backfill=True)
         if self.news is not None:
             asyncio.create_task(self._news_loop(), name="news")

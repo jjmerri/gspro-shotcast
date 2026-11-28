@@ -6,12 +6,14 @@ from the command line, and a pairing (or unpairing) takes effect when Shotcast n
     python -m commentator.cloud pair --api https://app.shotcastgolf.com [--name "Sim PC"]
     python -m commentator.cloud status
     python -m commentator.cloud upload      send settled rounds now
+    python -m commentator.cloud sync        bring the leagues kept here up to date now
     python -m commentator.cloud unpair [--force]
 
 Paired, the PC is a capture device (shotcast-cloud's docs/dev/thin-pc.md): it records rounds and sends
 them up (cloud_rounds), with no league of its own (every round is practice here; the cloud decides
 the rest). As players set up, the booth asks the cloud for their histories (cloud_history), kept in a
-file of their own beside the season file and read with it. It runs as a separate Shotcast, a cloud
+file of their own beside the season file and read with it. It keeps the tenant's leagues' setups and packs in the
+profile too (cloud_leagues), deleted when the PC is unpaired. It runs as a separate Shotcast, a cloud
 profile: the pairing marker (`marker`, with the tokens) is the machine's, at a fixed place that no
 config points to (`root`), and pairing makes the profile's own Shotcast home beside it (`home_for`):
 its config.yaml, .env, season file and logs.
@@ -1503,6 +1505,7 @@ def main(argv: list[str] | None = None) -> None:
                                     "(default: this folder's, else the Windows app's)")
     sub.add_parser("status", help="Which tenant and sim this PC is, and how its rounds stand")
     sub.add_parser("upload", help="Send this PC's finished rounds now")
+    sub.add_parser("sync", help="Bring the leagues this PC keeps from Shotcast Cloud up to date now")
     s = sub.add_parser("unpair", help="Stop using Shotcast Cloud and remove this PC from its tenant")
     s.add_argument("--force", action="store_true",
                    help="unpair even with rounds not yet on Shotcast Cloud, or if it can't be reached")
@@ -1560,6 +1563,21 @@ def main(argv: list[str] | None = None) -> None:
             left = [(u, what) for u, what in cloud_rounds.outstanding(str(prof.db)) if what != "in progress"]
             if left:
                 sys.exit(f"{len(left)} round(s) still aren't on Shotcast Cloud:\n{_describe(left)}")
+        elif a.cmd == "sync":
+            from . import cloud_leagues
+
+            if prof.damage:
+                raise Damaged(prof.damage)
+            if prof.problem:
+                sys.exit(f"Nothing asked: {prof.problem}")
+            try:
+                done = cloud_leagues.sync(Cloud(st, expect=prof.bound), prof.logs)
+            except (cloud_leagues.Throttled, cloud_leagues.Bad, TimeoutError) as e:
+                sys.exit(str(e))
+            print(f"Leagues: {len(done.setups)} setup(s) and {len(done.packs)} pack(s) fetched, "
+                  f"{len(done.dropped)} forgotten; {done.pairs} ready")
+            if done.failed:
+                sys.exit(f"Not brought up to date (what's kept stays): {', '.join(done.failed)}")
         elif a.cmd == "unpair":
             _unpair(prof, st, a.force)
             print("Unpaired: this PC is a self-hosted booth again, with its own data"
@@ -1642,6 +1660,7 @@ def _unpair(prof: Profile, st: TokenStore, force: bool) -> None:
         print("The pairing couldn't be used, so Shotcast Cloud wasn't asked to remove this PC: remove it "
               "from the sims on the site.")
         forget(st, None, prof.seen)
+        _forget_leagues(prof)
         return
     with ExitStack() as held:
         if not force:
@@ -1682,6 +1701,22 @@ def _unpair(prof: Profile, st: TokenStore, force: bool) -> None:
         if left:
             print(f"Left on this PC only, never sent ({prof.home}):\n{_describe(left)}")
         forget(st, prof.bound)
+        _forget_leagues(prof)
+
+
+def _forget_leagues(prof: Profile) -> None:
+    """The leagues kept in the profile (cloud_leagues) go with the pairing: the cloud's, never this
+    PC's, and another pairing's are its own. Said, not raised, if they can't be (a booth's sync holding
+    them past the wait, say)."""
+    if prof.home is None:
+        return
+    from . import cloud_leagues
+
+    try:
+        cloud_leagues.forget(prof.logs)
+    except (OSError, TimeoutError) as e:
+        print(f"The leagues kept in {prof.logs / cloud_leagues.FOLDER} couldn't be deleted ({e}): delete that "
+              "folder by hand.")
 
 
 if __name__ == "__main__":

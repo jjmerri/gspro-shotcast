@@ -197,8 +197,13 @@ class SetupWatchMixin:
                 continue
             play_course = _play_button_course(gate.get("setup_course", ""))
             # The course list's title: "Select Course" (3.1), "LOCAL MATCH" (3.59).
-            if not play_course and any(t in gate.get("course_select", "").lower() for t in ("select course", "local match")):
+            on_list = not play_course and any(t in gate.get("course_select", "").lower()
+                                              for t in ("select course", "local match"))
+            if on_list:
                 self._fetch_bookings("course select", fresh_within=BOOKINGS_FRESH_SECONDS)
+                if not self._on_course_list:
+                    self._sync_leagues("course list")   # (paired: on arriving at it)
+            self._on_course_list = on_list
             last_play, seen_play = seen_play, play_course
             if held:
                 if not play_course:
@@ -306,6 +311,7 @@ class SetupWatchMixin:
                     roster, roster_course = names, play_course
                     slot_order = positional
                     self._ask_history(names)   # (paired: their histories from the cloud, once the names stand)
+                    self._sync_leagues("setup screen", debounce=True)   # (paired: once the names stand)
                     self._last_setup_roster = (list(names), list(positional))
                     if probed and players_tab:
                         self._keep_fixture_frame("setup_players", slot_frame)

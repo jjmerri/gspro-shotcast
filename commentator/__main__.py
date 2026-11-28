@@ -261,7 +261,9 @@ async def _run_booth(cfg: Config) -> None:
     from .cloud_booth import start as start_uploads
 
     # Paired with Shotcast Cloud: settled rounds go up, and a venue's bay shows claim cards (unpaired: None).
-    uploads = start_uploads(cfg, where=engine.screen.monitor_rect if engine.screen else None)
+    # (and the leagues brought up to date after rounds go up: cloud_leagues)
+    uploads = start_uploads(cfg, where=engine.screen.monitor_rect if engine.screen else None,
+                            on_sent=engine._leagues_after_upload)
     try:
         await engine.run()
     finally:
