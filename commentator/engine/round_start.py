@@ -119,6 +119,7 @@ class RoundStartMixin:
         r.uuid = self.store.begin_round(r.uuid, course=r.course, players=dict(r.roster), seats=r.slot_names,
                                         since_id=r.shot_floor)
         r.loaded_folder = r.loaded_folder or self.store.round_folder(r.uuid)   # (a round continued: its folder kept)
+        self._round_decision(r)   # (paired: the league pick kept with the record, or a continued round's resumed)
         self._note_tournament(r)   # a round joined mid-way already has its syncs in the log
         self._hc = RoundCounters(fires_at_start=self.gspro.fires, kinds_at_start=dict(self.gspro.kinds))
         if self.cfg.health.enabled and self.cfg.source.type != "replay":
@@ -236,6 +237,8 @@ class RoundStartMixin:
         so the GSPro setup name and the HUD name agree), and the same set of league players."""
         if p.is_league != is_league:
             return f"prepared {'league' if p.is_league else 'practice'}, tee reads {'league' if is_league else 'practice'}"
+        if p.round is not None and p.round.league is not self.league:   # (paired: another of the account's)
+            return f"prepared under league {p.round.league.name}, the tee is {self.league.name}'s"
         if not self._same_course(p.course, course) or self._other_course(p.course, course):
             return f"course {p.course!r} != tee {course!r}"
         tee_players = frozenset(pl for n in names if (pl := self.league.match_player(n)))
@@ -447,6 +450,8 @@ class RoundStartMixin:
             return
         new = r.slot_names or []
         self.store.round_players(r.uuid, dict(r.roster), r.slot_names)
+        if r.is_league:
+            self._keep_decision(r)   # (paired: the newcomer's team in the round's hint)
         # An index that's someone else's now: its last shot isn't this one's to finish or correct.
         for cache in (self._pending_finish, self._finish_seq, self._last_row):
             for k in [k for k in cache if (old[k] if k < len(old) else None) != (new[k] if k < len(new) else None)]:
@@ -599,7 +604,8 @@ class RoundStartMixin:
         names, slots = self._with_setup_players(names, course)
         self._ask_history(names, now=True)   # (paired: a name the setup screen didn't have)
         await self._bookings_ready()
-        entry, practice = self._classify_round(names, course)
+        await self._leagues_ready()
+        entry, practice = self._pick_round(names, course)
         is_league = practice is None
         # Peek at an opener that already played over the load, before the match below consumes it. Only
         # one for this course, and recent, stands in for this round's: an opener that aired for a
@@ -683,7 +689,8 @@ class RoundStartMixin:
         names, slots = self._with_setup_players(names, course)
         self._ask_history(names, now=True)
         await self._bookings_ready()
-        entry, practice = self._classify_round(names, course)
+        await self._leagues_ready()
+        entry, practice = self._pick_round(names, course)
         is_league = practice is None
         if is_league:
             await self._apply_live_handicaps(self._round_players(names))

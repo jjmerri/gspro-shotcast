@@ -1,0 +1,346 @@
+"""A paired booth's leagues in the booth: each league the cloud keeps for this PC, as the booth reads
+a league, and the round's decision kept with it (shotcast-cloud's docs/dev/league-cloud.md, A2a).
+
+`load` makes a `CloudLeague` per active league with a setup (revision 1 on) that cloud_leagues kept
+for this pairing, the default league first. One is **live** when the PC holds a matching pair (its
+setup and a pack built from that setup's revision, known current within cloud_leagues.AGE_DAYS);
+otherwise it's **stale**: it can only make a round undecided (Engine._decide_round). No league at
+all, and the booth reads the empty League, as before.
+
+A CloudLeague is a League read from the setup (prior art's league_data: no IDs, a team's flight by
+its name), with what the setup and pack add:
+- the IDs a round's hint names (`cloud_id`, each team's and week's), and the flights;
+- **exact matching only** (`match_player`, `match_team`: a name, GSPro name or alias, ignoring case):
+  none of the booth's many match calls can fall back to a contains or a close spelling, so a
+  walk-in's near name never picks a league, a team or a member's history. `fuzzy()` lends the base
+  class's rules for one question: could a league fit by an OCR read (then the round is undecided);
+- the week's handicaps from the pack (`handicap`: for `week_id`, the decided week; none means the
+  net isn't scored, as on the server, never the booth's own index), and the week's stroke index
+  candidates (`week_indexes`);
+- the dates as the server reads them: a week has **started** when its start_date is no later than
+  the PC's local date 14 hours on (the hint's rule); it's **open** while its end_date isn't before
+  the league's day (its time zone's date, else the PC's local date: never stricter than the server,
+  which counts a late round with the week's frozen handicaps);
+- `played`: whether a team has a round the server counts for a week (the pack's `played`, which
+  counts an abandoned league round as the server does, plus this bay's own rounds decided for the
+  week that the pack doesn't list yet: `local_played`).
+`prompt_text` leaves the setup's cloud-only keys out.
+
+The decision (a round's league and week, "not a league round" or "undecided", and its teams) is kept
+in the profile's season.db (`cloud_league_decisions`, made the first time it's used), so a restarted
+booth resumes it and the upload sends it as the round's hint (`hint`, cloud_rounds.body)."""
+from __future__ import annotations
+
+import contextlib
+import datetime
+import json
+import logging
+import sqlite3
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+from .league import League
+
+log = logging.getLogger(__name__)
+
+STARTED_AHEAD_H = 14   # a week has started by the PC's local date this many hours on (the server's hint rule)
+# The setup's keys the booth's commentators don't need (IDs and the scoring's settings).
+CLOUD_ONLY = ("flights", "handicap_updates", "handicap_allowances", "points_table", "timezone", "stroke_index")
+
+LEAGUE, NOT_LEAGUE, UNDECIDED = "league", "not_league", "undecided"
+
+
+def league_data(setup: dict[str, Any]) -> dict[str, Any]:
+    """A setup in league.json's shape: no IDs, a team's flight by its name, no empty fields. What the
+    booth reads (and, but for CLOUD_ONLY, what reaches the commentators' prompt) is what a league file
+    would give."""
+    flights = {f.get("id"): f.get("name") for f in setup.get("flights") or [] if isinstance(f, dict)}
+
+    def plain(item: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in item.items() if k != "id" and v is not None and v != []}
+
+    teams = []
+    for t in setup.get("teams") or []:
+        if not isinstance(t, dict):
+            continue
+        team = plain(t)
+        if t.get("flight") is not None:
+            team["flight"] = flights.get(t["flight"]) or t["flight"]
+        team["players"] = [plain(p) for p in t.get("players") or [] if isinstance(p, dict) and p.get("name")]
+        teams.append(team)
+    out = {k: v for k, v in setup.items() if k not in ("teams", "schedule")}
+    return out | {"teams": teams, "schedule": [plain(w) for w in setup.get("schedule") or [] if isinstance(w, dict)]}
+
+
+class CloudLeague(League):
+    """One of the account's leagues, from its kept setup and (live) pack."""
+
+    def __init__(self, league_id: str, setup: dict[str, Any], pack: dict[str, Any] | None = None,
+                 name: str | None = None, default: bool = False) -> None:
+        data = league_data(setup)
+        if not str(data.get("league_name") or "").strip() and name:
+            data["league_name"] = name
+        super().__init__(data)
+        self.cloud_id, self.pack, self.default = league_id, pack, default
+        self.setup = setup
+        self.week_id: str | None = None   # the week a round was decided for: its handicaps (Engine._pick_round)
+        self._fuzzy = False
+        flights = {f["id"]: str(f.get("name") or "") for f in setup.get("flights") or []
+                   if isinstance(f, dict) and f.get("id")}
+        self.team_ids: dict[str, str] = {}
+        self.person_ids: dict[str, str] = {}
+        self._flights: dict[str, tuple[str, str]] = {}
+        for t in setup.get("teams") or []:
+            if not isinstance(t, dict) or not t.get("name"):
+                continue
+            if t.get("id"):
+                self.team_ids[t["name"]] = t["id"]
+            if t.get("flight") in flights:
+                self._flights[t["name"]] = (t["flight"], flights[t["flight"]])
+            for p in t.get("players") or []:
+                if isinstance(p, dict) and p.get("name") and p.get("id"):
+                    self.person_ids[p["name"]] = str(p["id"])
+        # The schedule's entries (as `schedule` has them) beside their IDs, in the setup's order.
+        self.week_ids: list[tuple[dict[str, Any], str | None]] = [
+            (e, w.get("id")) for e, w in zip(self.schedule, [w for w in setup.get("schedule") or []
+                                                              if isinstance(w, dict)])]
+        self.timezone = setup.get("timezone") if isinstance(setup.get("timezone"), str) else None
+        self._teams = {t: i for i, t in enumerate(pack.get("teams") or [])} if pack else {}
+        weeks = (pack or {}).get("weeks") or {}
+        self._weeks = {w: i for i, w in enumerate(weeks.get("id") or [])}
+        self._listed = set((((pack or {}).get("rounds") or {}).get("id")) or [])
+
+    @property
+    def live(self) -> bool:
+        """A matching pair held: the league can decide a round."""
+        return self.pack is not None
+
+    # ---- names: exact only ------------------------------------------------------------------------
+
+    @contextlib.contextmanager
+    def fuzzy(self) -> Iterator[None]:
+        """The base class's OCR-tolerant matching, for the question whether a league could fit."""
+        was, self._fuzzy = self._fuzzy, True
+        try:
+            yield
+        finally:
+            self._fuzzy = was
+
+    def match_player(self, text: str | None) -> str | None:
+        return super().match_player(text) if self._fuzzy else self.exact_player(text)
+
+    def match_team(self, text: str | None) -> str | None:
+        if self._fuzzy:
+            return super().match_team(text)
+        if not text:
+            return None
+        lowered = text.lower().strip()
+        for team in self.data.get("teams", []):
+            if team.get("name") and lowered in {str(n).lower() for n in [team["name"], *(team.get("aliases") or []),
+                                                                         team.get("nickname")] if n}:
+                return team["name"]
+        return None
+
+    # ---- the pack ---------------------------------------------------------------------------------
+
+    def handicap(self, player: str) -> float | None:
+        """The decided week's handicap from the pack; none for that week, none at all (the net isn't
+        scored, as on the server). With no week decided (a practice round's read on form), as a league
+        file's: the setup's, else the booth's own index."""
+        if self.week_id is None:
+            return super().handicap(player)
+        got = (((self.pack or {}).get("handicaps") or {}).get(self.week_id) or {}).get(self.person_ids.get(player, ""))
+        return float(got) if isinstance(got, (int, float)) and not isinstance(got, bool) else None
+
+    def week_card(self, week: Any) -> dict[str, Any] | None:
+        return None   # (Squabbit's cards are a league file's)
+
+    def week_of(self, entry: dict[str, Any] | None) -> str | None:
+        """A schedule entry's week ID."""
+        return next((i for e, i in self.week_ids if e is entry), None) if entry else None
+
+    def entry_of(self, week_id: str | None) -> dict[str, Any] | None:
+        return next((e for e, i in self.week_ids if i == week_id), None) if week_id else None
+
+    def week_indexes(self, entry: dict[str, Any] | None) -> list[dict[int, int]] | None:
+        """The stroke index candidates for a week, in the order the server tries them: the round takes
+        the first that ranks its own holes (Round._allocate_hole_strokes), else GSPro's card."""
+        at = self._weeks.get(self.week_of(entry) or "")
+        if at is None:
+            return None
+        got = (((self.pack or {}).get("weeks") or {}).get("stroke_index") or [])
+        out = []
+        for cand in (got[at] if at < len(got) and isinstance(got[at], list) else []):
+            if isinstance(cand, dict):
+                try:
+                    out.append({int(h): int(v) for h, v in cand.items()})
+                except (TypeError, ValueError):
+                    continue
+        return out or None
+
+    def played(self, week_id: str, team: str) -> bool:
+        """The pack says `team` has a round the server counts for this week (abandoned ones too)."""
+        at, t = self._weeks.get(week_id), self._teams.get(self.team_ids.get(team, ""))
+        rows = (((self.pack or {}).get("weeks") or {}).get("played") or [])
+        if at is None or t is None or at >= len(rows) or not isinstance(rows[at], list) or t >= len(rows[at]):
+            return False
+        return bool(rows[at][t])
+
+    def listed(self, uuid: str) -> bool:
+        """The pack lists this round of the bay's (its word on it is in `played` already)."""
+        return uuid in self._listed
+
+    # ---- dates ----------------------------------------------------------------------------------
+
+    def day(self, now: float) -> str:
+        """The league's day: its time zone's date when the setup has one, else the PC's local date."""
+        if self.timezone:
+            try:
+                from zoneinfo import ZoneInfo
+
+                return datetime.datetime.fromtimestamp(now, ZoneInfo(self.timezone)).date().isoformat()
+            except Exception:   # (no time zone data on this PC, or a name it doesn't know: the PC's day)
+                pass
+        return time.strftime("%Y-%m-%d", time.localtime(now))
+
+    @staticmethod
+    def started_by(now: float) -> str:
+        return time.strftime("%Y-%m-%d", time.localtime(now + STARTED_AHEAD_H * 3600))
+
+    def open_weeks(self, fits: Callable[[dict[str, Any]], bool], now: float) -> tuple[list[dict[str, Any]], str | None]:
+        """The weeks a round on a course can be for (`fits`: the week is on it), open and started,
+        first due first (then as scheduled); else ([], why not)."""
+        on = [e for e in self.schedule if fits(e)]
+        if not on:
+            return [], "isn't on this year's schedule"
+        started, day = self.started_by(now), self.day(now)
+        begun = [e for e in on if str(e.get("start_date") or "") <= started]
+        if not begun:
+            return [], f"week {on[0].get('week')} ({on[0].get('course')}) hasn't started"
+        open_ = [e for e in begun if not e.get("end_date") or str(e["end_date"]) >= day]
+        if not open_:
+            last = begun[-1]
+            return [], f"week {last.get('week')} ({last.get('course')}) was due by {last.get('end_date')}"
+        order = {id(e): n for n, e in enumerate(self.schedule)}
+        return sorted(open_, key=lambda e: (str(e.get("end_date") or "9999"), order[id(e)])), None
+
+    # ---- the talk ---------------------------------------------------------------------------------
+
+    @property
+    def flights(self) -> dict[str, tuple[str, str]]:
+        return dict(self._flights)
+
+    def flight(self, team: str | None) -> tuple[str, str] | None:
+        return self._flights.get(team) if team else None
+
+    def prompt_text(self) -> str:
+        import yaml
+
+        notes = {k: v for k, v in self.data.items() if k not in ("schedule", "pronunciations", *CLOUD_ONLY)}
+        if not notes:
+            return "(none)"
+        return yaml.safe_dump(notes, sort_keys=False, allow_unicode=True)
+
+
+def load(logs: str | Path, bound: list | tuple, default: str | None = None,
+         now: float | None = None) -> list[CloudLeague]:
+    """The booth's leagues: every active league with a setup kept for this pairing, live (a matching
+    pair) or stale (a setup alone), the default league first, then by name."""
+    from . import cloud_leagues
+
+    pairs = cloud_leagues.kept(logs, bound, now)
+    out = []
+    for league_id, entry in cloud_leagues.kept_setups(logs, bound).items():
+        if league_id in pairs:
+            setup_entry, pack = pairs[league_id]
+            setup = setup_entry["setup"]
+        else:
+            setup, pack = entry["setup"], None
+        try:
+            out.append(CloudLeague(league_id, setup, pack, name=entry.get("name"), default=league_id == default))
+        except Exception as e:   # noqa: BLE001 - a setup this app can't read: that league is left out
+            log.warning("Shotcast Cloud: league %s's setup can't be read (%s); left out", league_id, e)
+    return sorted(out, key=lambda lg: (not lg.default, lg.name.lower(), lg.cloud_id))
+
+
+# ---- the decision, kept with the round ---------------------------------------------------------------
+
+_TABLE = """CREATE TABLE IF NOT EXISTS cloud_league_decisions (
+    uuid TEXT PRIMARY KEY,                       -- the round record
+    outcome TEXT NOT NULL,                       -- league / not_league / undecided
+    league_id TEXT,                              -- the league decided for (league)
+    week_id TEXT,                                -- its week
+    teams TEXT NOT NULL DEFAULT '{}',            -- {"names": {gspro name, casefolded: team id}, "players": {roster name: team id}}
+    at REAL NOT NULL
+)"""
+
+
+def _table(db: sqlite3.Connection) -> bool:
+    return db.execute("SELECT 1 FROM sqlite_master WHERE name = 'cloud_league_decisions'").fetchone() is not None
+
+
+def keep(db: sqlite3.Connection, uuid: str, outcome: str, league_id: str | None = None, week_id: str | None = None,
+         names: dict[str, str] | None = None, players: dict[str, str] | None = None) -> None:
+    """A round's decision, kept (replacing what it had)."""
+    db.execute(_TABLE)
+    db.execute("INSERT OR REPLACE INTO cloud_league_decisions (uuid, outcome, league_id, week_id, teams, at)"
+               " VALUES (?, ?, ?, ?, ?, ?)",
+               (uuid, outcome, league_id, week_id,
+                json.dumps({"names": names or {}, "players": players or {}}, sort_keys=True), time.time()))
+    db.commit()
+
+
+def decision(db: sqlite3.Connection, uuid: str) -> dict[str, Any] | None:
+    """A round's decision kept: {outcome, league_id, week_id, names, players}, or None."""
+    if not _table(db):
+        return None
+    row = db.execute("SELECT outcome, league_id, week_id, teams FROM cloud_league_decisions WHERE uuid = ?",
+                     (uuid,)).fetchone()
+    if row is None:
+        return None
+    try:
+        teams = json.loads(row[3])
+    except ValueError:
+        teams = {}
+    return {"outcome": row[0], "league_id": row[1], "week_id": row[2],
+            "names": teams.get("names") or {}, "players": teams.get("players") or {}}
+
+
+def local_played(db: sqlite3.Connection, league: CloudLeague, week_id: str, team: str, but: str | None = None) -> bool:
+    """This bay has a round decided for `team` in this league's week that the pack doesn't list yet
+    (the worker hasn't run for it): it counts as played, as the server will count it. `but`: the
+    round being decided."""
+    team_id = league.team_ids.get(team)
+    if not team_id or not _table(db):
+        return False
+    for uuid, teams in db.execute("SELECT uuid, teams FROM cloud_league_decisions WHERE outcome = 'league'"
+                                  " AND league_id = ? AND week_id = ? AND uuid IS NOT ?",
+                                  (league.cloud_id, week_id, but)).fetchall():
+        if league.listed(uuid):
+            continue
+        try:
+            got = json.loads(teams)
+        except ValueError:
+            continue
+        if team_id in {*(got.get("names") or {}).values(), *(got.get("players") or {}).values()}:
+            return True
+    return False
+
+
+def hint(db: sqlite3.Connection, uuid: str, slots: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The upload's `round.league` for a round (shotcast-cloud's league-setup.md, "From the PC"):
+    decided, {how: auto, league_id, week_id, teams: {slot id: team id}}; not a league round,
+    {how: auto, league_id: null}; undecided, or no decision (no league loaded), None."""
+    d = decision(db, uuid)
+    if d is None or d["outcome"] == UNDECIDED:
+        return None
+    if d["outcome"] == NOT_LEAGUE or not d["league_id"]:
+        return {"how": "auto", "league_id": None}
+    teams = {}
+    for s in slots:
+        team = d["players"].get(s.get("player") or "") or d["names"].get(str(s.get("name") or "").casefold())
+        if team and s.get("slot_id"):
+            teams[s["slot_id"]] = team
+    return {"how": "auto", "league_id": d["league_id"], "week_id": d["week_id"], "teams": teams}

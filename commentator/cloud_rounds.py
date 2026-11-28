@@ -6,8 +6,11 @@ to the pairing as it's made (`bind`): every round record in it is that pairing's
 and nothing goes up from a file bound to another pairing, or to none.
 
 A round is sent ONCE, when it's done: finished or abandoned, and quiet (what it would send hasn't
-changed for QUIET_S, or CEILING_S after it was first seen over, whatever), as one body of its rows, with no
-league (the PC is a capture device: the cloud decides a round's league). From then on the round is
+changed for QUIET_S, or CEILING_S after it was first seen over, whatever), as one body of its rows, with
+the booth's decision as a hint (`round.league`, cloud_league.hint: the league and week it picked from the
+account's leagues, or "not a league round"; none when it couldn't decide, or had no league to decide
+by). The cloud decides a round's league: it takes the booth's first decision only where nothing better
+is known (shotcast-cloud's league-setup.md, "Which league a round counts for"). From then on the round is
 the cloud's: nothing that changes here afterwards (a startup repair, a round GSPro takes up again)
 is sent, and corrections are made in the cloud.
 
@@ -54,6 +57,8 @@ from pathlib import Path
 from typing import Any
 
 from shotcast_scoring import replay
+
+from . import cloud_league
 
 
 log = logging.getLogger(__name__)
@@ -362,7 +367,8 @@ def _course_card(tees: list[dict[str, Any]], folder: str | None,
 
 def body(db: sqlite3.Connection, uuid: str) -> tuple[dict[str, Any], int] | None:
     """A record's v1 body and the gen it was read at, or None if the record is gone. Local integer ids
-    become uids or are dropped. No league: the PC is a capture device (the cloud decides).
+    become uids or are dropped. The round's league is the booth's decision, as a hint the cloud may
+    take or not (cloud_league.hint); none when it had none to make.
 
     A player is named in one place, their slot (erasing an account in the cloud takes the name from
     its slot). So a shot and a card say whose they are by `slot_id` alone, with no `player`, and a
@@ -394,6 +400,7 @@ def body(db: sqlite3.Connection, uuid: str) -> tuple[dict[str, Any], int] | None
         lengths = _rows(db, "SELECT tee, yards, holes FROM tee_lengths WHERE course = ? COLLATE NOCASE ORDER BY tee",
                         rec["course"])
         folder = db.execute("SELECT folder FROM round_folders WHERE record_uuid = ?", (uuid,)).fetchone()
+        league = cloud_league.hint(db, uuid, slots)   # (the booth's decision, kept with the record)
         layouts = _rows(db, "SELECT * FROM hole_layouts WHERE course IN (SELECT DISTINCT course FROM shots"
                             " WHERE record_uuid = ?) COLLATE NOCASE ORDER BY id", uuid)
         # (The next round's first shot in the same sessions: a layout logged after it is that round's.)
@@ -417,7 +424,7 @@ def body(db: sqlite3.Connection, uuid: str) -> tuple[dict[str, Any], int] | None
         "format": FORMAT,
         "dataset_id": dataset,
         "round": _without(rec, "uuid", "session_id", "gen", "finishes_gen")
-        | {"id": uuid, "session": dict(session) if session else None, "league_id": None, "league": None},
+        | {"id": uuid, "session": dict(session) if session else None, "league_id": None, "league": league},
         # (A slot's claim code goes as its hash; made before a finished round is looked at: _watch.)
         "slots": [_without(s, "round_uuid") | {"side_id": key}
                   | ({"claim_hash": claim_hash(codes[s["slot_id"]])} if s["slot_id"] in codes else {})

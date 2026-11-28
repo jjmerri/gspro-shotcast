@@ -603,7 +603,9 @@ class SetupWatchMixin:
                 and self._setup_format == self._opener_prepared_format
                 and self._setup_teams_key() == p.colour_teams
                 # Still the same kind of round: a practice booking can turn up after it was written.
-                and (self._classify_round(roster, course)[1] is None) == p.is_league)
+                and (self._pick_round(roster, course)[1] is None) == p.is_league
+                # (paired: the same of the account's leagues)
+                and (p.round is None or p.round.league is self.league))
 
     async def _prepare_speculative_round(self, course: str, names: list[str], air: bool = True,
                                          gen: int | None = None, slot_names: list[str] | None = None,
@@ -619,7 +621,8 @@ class SetupWatchMixin:
         if not c.opener:
             return
         await self._bookings_ready()
-        entry, practice = self._classify_round(names, course)
+        await self._leagues_ready()
+        entry, practice = self._pick_round(names, course)
         is_league = practice is None
         # Say the league's name for the course, not GSPro's (e.g. Wentworth, not Balsams Panorama), and
         # still find the course-card folder by GSPro's name. Works whether or not it's a league round.

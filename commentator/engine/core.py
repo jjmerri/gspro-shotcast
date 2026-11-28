@@ -57,6 +57,7 @@ from .in_flight import InFlightMixin
 from .course import CourseMixin
 from .squabbit import SquabbitMixin
 from .league_round import LeagueRoundMixin
+from .leagues import LeaguesMixin
 from .round_start import RoundStartMixin
 from .setup_watch import SetupWatchMixin
 from .week import WeekMixin
@@ -84,6 +85,7 @@ class Engine(HudWatchMixin,
              CourseMixin,
              SquabbitMixin,
              LeagueRoundMixin,
+             LeaguesMixin,
              RoundStartMixin,
              SetupWatchMixin,
              WeekMixin,
@@ -167,6 +169,13 @@ class Engine(HudWatchMixin,
         # self-hosted), and whether GSPro's course list was up at the last setup-screen read.
         self._league_syncs = None
         self._on_course_list = False
+        # Paired: the account's leagues each round picks from (engine/leagues.py): where they're kept
+        # ((logs, bound, default league); None self-hosted), as last read, and the last pick.
+        self._cloud_from = None
+        self._cloud_leagues: list = []
+        self._leagues_key = None
+        self._empty_league = league
+        self._pick = None
         self.source = source
         if hasattr(source, "on_impact"):
             source.on_impact = self._capture_impact
@@ -273,18 +282,7 @@ class Engine(HudWatchMixin,
         self.speakers = list(cfg.personas)
         self._persona_names = [p.name for p in cfg.personas.values()]  # for stripping leaked speaker labels
         self.schema = output_schema(self.speakers)
-        # Three cached variants: a practice round has no stakes on the line, a tournament one has its
-        # score but no league stakes (see system_prompt). The `system` property picks per the current
-        # round; each is byte-identical across calls within a round type, so provider prompt-caching
-        # still holds.
-        self._system_league = system_prompt(cfg, league, is_league=True)
-        self._system_practice = system_prompt(cfg, league, is_league=False)
-        self._system_tournament = system_prompt(cfg, league, is_league=False, tournament=True)
-        self.league_text = league.prompt_text()
-        # The example lines a model might lift verbatim; the BAD ones are what not to say, so a
-        # line sharing words with them isn't copying.
-        examples = self._system_league.split("Examples", 1)[-1].split("League notes:", 1)[0]
-        self.system_examples = "\n".join(l for l in examples.splitlines() if not l.startswith("BAD"))
+        self._use_league(league)   # (the prompts, league text and note keywords: a paired booth's change)
         # Counters and samples read by the eval command.
         self.stats: Counter[str] = Counter()
         self.rejections: list[tuple[str, list[str]]] = []
@@ -365,12 +363,8 @@ class Engine(HudWatchMixin,
         self.gspro = GsproState()
         self._narrated_pen: dict[tuple[int, int], int] = {}  # penalties already told, per (player, hole)
         self._pen_called: dict[tuple[int, int], int] = {}    # of those, told on the shot's own call (4.0)
-        # A player's personal note ("built this booth") is a callback, not a catchphrase: count the
-        # aired lines that lean on it this round, and stop it after NOTE_USES_PER_ROUND.
-        names = {w for n in [*league.players, *league.nicknamed().values()] for w in re.findall(r"[a-z]+", n.lower())}
+        # (the lines that lean on a player's personal note, this round: _use_league)
         self._on_air_cache: tuple[tuple[str, ...], OnAir] | None = None
-        self._note_keys = {p: k for p, info in league.player_info.items()
-                           if (note := info.get("notes")) and (k := note_keywords(note, names))}
         self._note_uses: dict[str, int] = {}
         self._delivery_last = False   # the last reaction carried club-delivery facts
         self._fir_streak: dict[str, int] = {}  # consecutive fairways off the tee, per player (live)
@@ -590,6 +584,30 @@ class Engine(HudWatchMixin,
         self._log_posted: tuple[tuple[int, int], dict[str, int]] | None = None
 
 
+    def _use_league(self, league: League) -> None:
+        """What the engine builds from its league: the voice's respellings, the three system prompts
+        (a practice round has no stakes on the line, a tournament one has its score but no league
+        stakes: see system_prompt; the `system` property picks per the current round, each
+        byte-identical across calls within a round type, so provider prompt-caching still holds), the
+        league notes, the example lines, and each player's personal-note keywords. At start, and again
+        when a paired booth takes up another league between rounds (_take_up_league)."""
+        cfg = self.cfg
+        if self.speech is not None:
+            self.speech.spoken = league.spoken
+        self._system_league = system_prompt(cfg, league, is_league=True)
+        self._system_practice = system_prompt(cfg, league, is_league=False)
+        self._system_tournament = system_prompt(cfg, league, is_league=False, tournament=True)
+        self.league_text = league.prompt_text()
+        # The example lines a model might lift verbatim; the BAD ones are what not to say, so a
+        # line sharing words with them isn't copying.
+        examples = self._system_league.split("Examples", 1)[-1].split("League notes:", 1)[0]
+        self.system_examples = "\n".join(l for l in examples.splitlines() if not l.startswith("BAD"))
+        # A player's personal note ("built this booth") is a callback, not a catchphrase: count the
+        # aired lines that lean on it this round, and stop it after NOTE_USES_PER_ROUND.
+        names = {w for n in [*league.players, *league.nicknamed().values()] for w in re.findall(r"[a-z]+", n.lower())}
+        self._note_keys = {p: k for p, info in league.player_info.items()
+                           if (note := info.get("notes")) and (k := note_keywords(note, names))}
+
     async def run(self) -> None:
         models = (("pre-shot", self.preshot_llm), ("in-flight fallback", self.flight_llm),
                   ("reactions", self.live_llm), ("segments", self.segment_llm),
@@ -612,6 +630,7 @@ class Engine(HudWatchMixin,
         self._fill_course_layouts()
         self._start_cloud_history()
         self._start_cloud_leagues()
+        self._start_league_picks()
         self._refresh_own_handicaps(backfill=True)
         if self.news is not None:
             asyncio.create_task(self._news_loop(), name="news")

@@ -52,6 +52,7 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   - `course.py` the course card, tee boxes, handicaps and the board for the round
   - `squabbit.py` posting the round to Squabbit as it's played
   - `league_round.py` whether a round is the league's: its week, its course, and what its card says
+  - `leagues.py` paired: which of the account's leagues a round is for, taking it up, and the decision kept
   - `round_start.py` starting a round: building it, its players, and the shots hit before it was known
   - `setup_watch.py` gSPro's setup screen before a round: its players, format, holes and teams, and the round prepared from them
   - `week.py` the league week: Squabbit's leaderboard and the sim's closest to the pin
@@ -162,7 +163,13 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   `logs/leagues/`): each active league's setup and pack (its handicaps, stroke indexes, who has
   played each week, this bay's rounds with the server's word on each, and the talk facts), fetched
   when `GET /api/sync` says they moved, and used only as a matching pair (the pack built from that
-  setup's revision). Nothing reads them yet. Self-hosted, nothing is kept or imported.
+  setup's revision). The booth reads them as leagues (`cloud_league.py`: a `CloudLeague` per league,
+  names matched exactly, the decided week's handicaps and stroke index from the pack), and each round
+  picks its league across them by the server's rules (`engine/leagues.py`): one live league passing
+  decides it, every one failing makes it not a league round, anything else leaves it undecided. The
+  decision is kept with the round record (`cloud_league_decisions`) and sent as the upload's
+  `round.league` hint. Self-hosted, nothing is kept or imported, and `tests/test_golden_unpaired.py`
+  holds an unpaired booth to what it did before.
 - **`stats_web.py`** / **`stats_web.html`** / **`season_analytics.py`** the `stats-web` viewer: a
   localhost-only server that opens `season.db` read-only (its own connection;
   `Store` would insert a session row) and a single-page UI. `season_analytics.py` holds the

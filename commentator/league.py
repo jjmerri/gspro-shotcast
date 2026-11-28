@@ -99,6 +99,11 @@ class League:
         except (TypeError, ValueError):
             return None
 
+    def week_indexes(self, entry: dict[str, Any] | None) -> list[dict[int, int]] | None:
+        """A week's stroke index candidates (hole -> rank), the first that ranks the round's holes used
+        over the course card's: a paired booth's league's (cloud_league.CloudLeague); none here."""
+        return None
+
     @property
     def players(self) -> list[str]:
         return list(self.player_team)

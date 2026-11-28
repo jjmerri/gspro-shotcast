@@ -10,8 +10,8 @@ who has played it, this bay's rounds with the server's word on each, and with th
 closest to the pin, the longest drive and how the field scored each hole.
 
 Kept in the profile's logs (`FOLDER`): `setups.json` (every kept league's setup, bound to the pairing,
-as prior art kept them) and `<id>.pack.json` (the league's pack as the cloud sent it). Nothing reads
-them yet (the booth's leagues come next: `kept` is what it will read).
+as prior art kept them) and `<id>.pack.json` (the league's pack as the cloud sent it). The booth's
+leagues read them (cloud_league.load: `kept`'s pairs, and `kept_setups` for a league with no pair).
 
 **A setup and a pack are used only as a matching pair**: the pack built from that setup's revision.
 A new setup is kept beside the paired one (`next`) until a pack built from its revision is here
@@ -211,6 +211,18 @@ def kept(logs: str | Path, bound: list | tuple, now: float | None = None) -> dic
                 out[league] = ({"name": entry.get("name"), "status": entry.get("status"),
                                 "revision": setup["revision"], "setup": setup["setup"]}, pack)
                 break
+    return out
+
+
+def kept_setups(logs: str | Path, bound: list | tuple) -> dict[str, dict[str, Any]]:
+    """Every active league with a setup kept for this pairing (revision 1 on), paired or not: league
+    id -> {name, revision, setup}. The setup is the paired one where there's a pair (`kept`)."""
+    out = {}
+    for league, entry in _setups(folder_for(logs), bound).items():
+        if entry.get("status") not in (None, "active") or not isinstance(entry.get("setup"), dict):
+            continue
+        if _int(entry.get("revision")) and entry["revision"] >= 1:
+            out[league] = {"name": entry.get("name"), "revision": entry["revision"], "setup": entry["setup"]}
     return out
 
 
