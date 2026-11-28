@@ -311,7 +311,7 @@ class SetupWatchMixin:
                     roster, roster_course = names, play_course
                     slot_order = positional
                     self._ask_history(names)   # (paired: their histories from the cloud, once the names stand)
-                    self._sync_leagues("setup screen", debounce=True)   # (paired: once the names stand)
+                    self._sync_leagues("setup screen", names)   # (paired: once names not asked for yet stand)
                     self._last_setup_roster = (list(names), list(positional))
                     if probed and players_tab:
                         self._keep_fixture_frame("setup_players", slot_frame)

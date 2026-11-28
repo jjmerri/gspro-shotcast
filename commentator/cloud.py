@@ -1574,8 +1574,13 @@ def main(argv: list[str] | None = None) -> None:
                 done = cloud_leagues.sync(Cloud(st, expect=prof.bound), prof.logs)
             except (cloud_leagues.Throttled, cloud_leagues.Bad, TimeoutError) as e:
                 sys.exit(str(e))
+            except OSError as e:   # (the profile's files: what was kept stays as it was on the disk)
+                sys.exit(f"The leagues kept in {prof.logs / cloud_leagues.FOLDER} couldn't be read or written: {e}")
             print(f"Leagues: {len(done.setups)} setup(s) and {len(done.packs)} pack(s) fetched, "
                   f"{len(done.dropped)} forgotten; {done.pairs} ready")
+            if done.held:
+                print(f"Packs not asked for (the allowance is spent; try again in "
+                      f"{int(max(done.held.values()))}s): {', '.join(done.held)}")
             if done.failed:
                 sys.exit(f"Not brought up to date (what's kept stays): {', '.join(done.failed)}")
         elif a.cmd == "unpair":

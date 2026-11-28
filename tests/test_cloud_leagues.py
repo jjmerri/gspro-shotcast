@@ -261,6 +261,8 @@ def test_a_403_or_a_404_not_found_drops_that_leagues_copies(paired_up, route, st
 @pytest.mark.parametrize("answer", [
     httpx.Response(404, json={"error": "no_pack", "action": "retry", "message": "not built yet"}),
     httpx.Response(404, text="<html>a proxy's page</html>"),
+    httpx.Response(403, text="<html>a firewall's page</html>"),
+    httpx.Response(403, json={"error": "forbidden", "message": "not the API's"}),
     httpx.Response(500, json={"detail": "boom"}),
     httpx.Response(200, json={"v": 2, "league": L1}),   # (a pack of a format this PC doesn't read)
     httpx.Response(200, text="not json"),
@@ -316,16 +318,51 @@ def test_a_league_gone_from_sync_or_not_active_or_no_league_play_is_forgotten(pa
     assert [p.name for p in _folder(prof).iterdir()] == ["setups.json"]
 
 
-def test_a_429_raises_throttled_with_its_wait_and_keeps_everything(paired_up):
+def _slow(wait="120"):
+    return httpx.Response(429, headers={"Retry-After": wait},
+                          json={"error": "rate_limited", "action": "retry", "message": "slow"})
+
+
+def test_a_packs_429_holds_that_leagues_pack_and_the_others_go_on(paired_up):
+    prof, lg, _ = paired_up
+    lg.add(L1)
+    lg.add(L2)
+    asked = set()
+    _sync(prof, asked)
+    lg.fetched()
+    for league in (L1, L2):
+        lg.leagues[league]["gen"] += 1
+    lg.answers[PACK1] = _slow()
+    holds = {}
+    done = cloud_leagues.sync(_cl(prof), prof.logs, asked, holds=holds)
+    assert done.held == {L1: 120} and done.failed == [] and set(holds) == {L1}
+    assert _pairs(prof) == {L1: (1, 1, 1), L2: (1, 1, 2)}   # (L1's kept; L2's went on)
+    lg.fetched()
+    cloud_leagues.sync(_cl(prof), prof.logs, asked, holds=holds)   # (its wait isn't over: not asked)
+    assert lg.fetched() == []
+    holds[L1] = 0.0
+    cloud_leagues.sync(_cl(prof), prof.logs, asked, holds=holds)
+    assert _pairs(prof)[L1] == (1, 1, 2)
+
+
+def test_a_429_from_the_sync_itself_raises_throttled_with_its_wait_and_keeps_everything(paired_up):
     prof, lg, _ = paired_up
     lg.add(L1)
     _sync(prof)
-    lg.leagues[L1]["gen"] += 1
-    lg.answers[PACK1] = httpx.Response(429, headers={"Retry-After": "120"},
-                                       json={"error": "rate_limited", "action": "retry", "message": "slow"})
+    lg.answers["/api/sync"] = _slow()
     with pytest.raises(cloud_leagues.Throttled) as e:
         _sync(prof, set())
     assert e.value.wait == 120 and _pairs(prof) == {L1: (1, 1, 1)}
+
+
+def test_a_setups_429_is_a_failed_call_for_that_league(paired_up):
+    prof, lg, _ = paired_up
+    lg.add(L1)
+    _sync(prof)
+    lg.save(L1)
+    lg.answers[SETUP1] = _slow()
+    done = _sync(prof, set())
+    assert done.failed == [L1] and _pairs(prof) == {L1: (1, 1, 1)}
 
 
 def test_copies_not_known_current_for_30_days_age_out(paired_up):
@@ -433,7 +470,7 @@ def test_unpair_deletes_the_kept_leagues(api, monkeypatch, capsys):
     assert (_folder(prof) / "setups.json").is_file()
     cloud.main(["unpair"])
     assert cloud.locate() is None and prof.home.is_dir()
-    assert not _folder(prof).exists() and not cloud_leagues.lock_path(_folder(prof)).exists()
+    assert not _folder(prof).exists()   # (the lock beside it stays: another process may wait on it)
 
 
 def test_a_forced_unpair_of_a_refused_pairing_deletes_them_too(api, monkeypatch, capsys):
@@ -494,29 +531,63 @@ async def test_the_booth_syncs_at_most_once_a_minute_and_a_want_sooner_waits_for
     assert len([c for c in lg.calls if c[0] == "/api/sync"]) == 2   # (never on a timer)
 
 
+def _syncs_made(lg):
+    return len([c for c in lg.calls if c[0] == "/api/sync"])
+
+
 async def test_the_setup_screens_sync_waits_for_the_names_to_stand(paired_up, monkeypatch):
     prof, lg, _ = paired_up
     lg.add(L1)
     syncs = _syncs(prof, monkeypatch, DEBOUNCE_S=0.2)
-    for _ in range(4):
-        syncs.want("setup screen", 0.2)
+    for names in (("Ann",), ("Ann", "Bo"), ("Ann", "Bob"), ("Ann", "Bob", "Cy")):   # (other names: the wait starts again)
+        syncs.want("setup screen", 0.2, names)
         await asyncio.sleep(0.05)
     assert lg.calls == []
     await _until(lambda: syncs.task.done())
-    assert len([c for c in lg.calls if c[0] == "/api/sync"]) == 1
+    assert _syncs_made(lg) == 1
     await syncs.ready()   # (none under way: at once)
+
+
+async def test_the_same_names_read_every_poll_sync_once(paired_up, monkeypatch):
+    """The setup watch reads the PLAYERS tab every 0.3 s, quicker than the debounce: the same names
+    again don't start its wait again (else it would never end), nor ask again after it."""
+    prof, lg, _ = paired_up
+    lg.add(L1)
+    syncs = _syncs(prof, monkeypatch, DEBOUNCE_S=0.5)
+    end = time.monotonic() + 1.5
+    while time.monotonic() < end:
+        syncs.want("setup screen", 0.5, ("Ann", "Bo"))
+        await asyncio.sleep(0.15)
+    assert _syncs_made(lg) == 1   # (while the names were still being read)
+    await asyncio.sleep(0.7)
+    assert _syncs_made(lg) == 1
+
+
+async def test_an_upload_during_the_setup_screens_wait_syncs_at_once(paired_up, monkeypatch):
+    prof, lg, _ = paired_up
+    lg.add(L1)
+    syncs = _syncs(prof, monkeypatch, DEBOUNCE_S=5.0)
+    syncs.want("setup screen", 5.0, ("Ann",))
+    await asyncio.sleep(0.05)
+    syncs.uploaded()   # (a plain want takes the waiting debounced one's place)
+    await _until(lambda: _syncs_made(lg) == 1, timeout=2.0)
+    syncs.want("course list")
+    await _until(lambda: syncs.task.done())   # (and the course list's, likewise)
 
 
 async def test_a_429_holds_the_booths_syncs_and_offline_is_said_once(paired_up, monkeypatch, caplog):
     prof, lg, _ = paired_up
     lg.add(L1)
     syncs = _syncs(prof, monkeypatch)
-    lg.answers[PACK1] = httpx.Response(429, headers={"Retry-After": "600"},
-                                       json={"error": "rate_limited", "action": "retry", "message": "slow"})
+    lg.answers[PACK1] = _slow("600")
     with caplog.at_level(logging.WARNING, logger="commentator.cloud_leagues"):
         syncs.want("start")
         await _until(lambda: syncs.task.done())
-        assert syncs.hold > time.monotonic() + 500
+        assert syncs.holds[L1] > time.monotonic() + 500 and syncs.hold == 0.0   # (that league's pack only)
+        lg.answers["/api/sync"] = _slow("600")
+        syncs.want("course list")
+        await _until(lambda: syncs.task.done())
+        assert syncs.hold > time.monotonic() + 500   # (the sync's own: every sync waits)
         syncs.hold = 0.0
 
         def offline(req):
@@ -526,7 +597,7 @@ async def test_a_429_holds_the_booths_syncs_and_offline_is_said_once(paired_up, 
             syncs.want("course list")
             await _until(lambda: syncs.task.done())
     said = [r.getMessage() for r in caplog.records]
-    assert len([m for m in said if "allowance" in m]) == 1
+    assert len([m for m in said if "pack allowance" in m]) == 1 and len([m for m in said if "league allowance" in m]) == 1
     assert len([m for m in said if "not brought up to date" in m and "offline" in m]) == 1
 
 
@@ -552,8 +623,8 @@ async def test_the_engines_hooks_reach_the_syncs(tmp_path, paired_up, monkeypatc
     lg.add(L1)
     e = _engine(tmp_path / "e")
     e._league_syncs = _syncs(prof, monkeypatch)
-    e._sync_leagues("setup screen", debounce=True)
-    assert e._league_syncs.task is not None and e._league_syncs.task.debounced
+    e._sync_leagues("setup screen", ["Ann"])
+    assert e._league_syncs.task is not None and e._league_syncs.task.debounced and e._league_syncs.key == ("Ann",)
     await _until(lambda: _pairs(prof) == {L1: (1, 1, 1)})
     lg.leagues[L1]["gen"] += 1
     e._leagues_after_upload()
@@ -569,7 +640,7 @@ def test_self_hosted_or_replaying_nothing_runs_no_file_is_made_and_the_module_is
     e = _engine(tmp_path / "self")   # (cloud.startup None: self-hosted)
     e._start_cloud_leagues()
     e._sync_leagues("course list")
-    e._sync_leagues("setup screen", debounce=True)
+    e._sync_leagues("setup screen", ["Ann"])
     e._leagues_after_upload()
     assert e._league_syncs is None and "commentator.cloud_leagues" not in sys.modules
     assert not any(p.name == cloud_leagues.FOLDER for p in (tmp_path / "self").rglob("*"))
@@ -635,3 +706,91 @@ def test_kept_files_on_disk_are_only_the_profiles(paired_up):
     assert {p.name for p in _folder(prof).iterdir()} == {"setups.json", f"{L1}.pack.json"}
     assert not any(p.suffix == ".tmp" for p in _folder(prof).iterdir())
     assert os.path.isfile(cloud_leagues.lock_path(_folder(prof)))
+
+
+# ---- from review --------------------------------------------------------------------------------------
+
+def test_a_pair_written_before_a_crash_survives_the_next_setup_move(paired_up, monkeypatch):
+    """Killed after the new pack is on the disk and before the setups that pair it; then the setup
+    moves again: the pair on the disk (`next` and the pack) is put right first, never lost."""
+    prof, lg, _ = paired_up
+    lg.add(L1)
+    asked = set()
+    _sync(prof, asked)
+    lg.save(L1, rebuild=False)
+    _sync(prof, asked)
+    lg.leagues[L1]["gen"], lg.leagues[L1]["pack_rev"] = 2, 2
+
+    def crash(folder, bound, leagues):
+        raise OSError("power cut")
+    real = cloud_leagues._save
+    monkeypatch.setattr(cloud_leagues, "_save", crash)
+    with pytest.raises(OSError):
+        _sync(prof, asked)
+    monkeypatch.setattr(cloud_leagues, "_save", real)
+    lg.save(L1, rebuild=False)   # (revision 3, its pack not built yet)
+    _sync(prof, asked)
+    assert _pairs(prof) == {L1: (2, 2, 2)}
+    entry = json.loads((_folder(prof) / "setups.json").read_text())["leagues"][L1]
+    assert (entry["revision"], entry["next"]["revision"], entry["generation"]) == (2, 3, 2)
+    lg.leagues[L1]["gen"], lg.leagues[L1]["pack_rev"] = 3, 3
+    _sync(prof, asked)
+    assert _pairs(prof) == {L1: (3, 3, 3)}
+
+
+def test_a_setups_file_that_cant_be_read_stops_the_sync_and_keeps_every_pack(paired_up, monkeypatch):
+    prof, lg, _ = paired_up
+    lg.add(L1)
+    lg.add(L2)
+    _sync(prof)
+    before = {p.name: p.read_bytes() for p in _folder(prof).iterdir()}
+    real = cloud_leagues.Path.read_text
+
+    def held(self, *a, **kw):
+        if self.name == cloud_leagues.SETUPS:
+            raise PermissionError("held open by another program")
+        return real(self, *a, **kw)
+    monkeypatch.setattr(cloud_leagues.Path, "read_text", held)
+    lg.calls.clear()
+    with pytest.raises(OSError):
+        _sync(prof, set())
+    monkeypatch.undo()
+    assert {p.name: p.read_bytes() for p in _folder(prof).iterdir()} == before and lg.calls == []
+    assert set(_pairs(prof)) == {L1, L2}
+
+
+def test_a_new_leagues_failed_first_setup_keeps_nothing_and_isnt_forgotten_each_run(paired_up):
+    prof, lg, _ = paired_up
+    lg.add(L1)
+    _sync(prof)
+    lg.add(L2)
+    for _ in range(2):
+        lg.answers[f"/api/setup/{L2}"] = httpx.Response(500, json={"detail": "boom"})
+        done = _sync(prof, set())
+        assert done.failed == [L2] and done.dropped == []
+        assert set(json.loads((_folder(prof) / "setups.json").read_text())["leagues"]) == {L1}
+    _sync(prof)
+    assert set(_pairs(prof)) == {L1, L2}
+
+
+def test_unpair_says_so_when_the_kept_leagues_cant_all_be_deleted(api, monkeypatch, capsys):
+    prof = _pair_cli(api, monkeypatch)
+    Leagues(api).add(L1)
+    cloud.main(["sync"])
+    monkeypatch.setattr(cloud_leagues.shutil, "rmtree", lambda *a, **kw: None)
+    with pytest.raises(OSError, match="still there"):
+        cloud_leagues.forget(prof.logs)
+    cloud.main(["unpair"])
+    out = capsys.readouterr().out
+    assert "couldn't be deleted" in out and "delete that folder by hand" in out and cloud.locate() is None
+
+
+def test_cloud_sync_says_when_the_kept_leagues_cant_be_written(api, monkeypatch):
+    _pair_cli(api, monkeypatch)
+    Leagues(api).add(L1)
+
+    def full(path, doc):
+        raise OSError("disk full")
+    monkeypatch.setattr(cloud_leagues, "_write", full)
+    with pytest.raises(SystemExit, match="couldn't be read or written: disk full"):
+        cloud.main(["sync"])

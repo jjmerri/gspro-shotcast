@@ -166,14 +166,18 @@ class CourseMixin:
         except Exception as e:
             log.warning("Shotcast Cloud: the leagues can't be kept up to date (%s)", e)
 
-    def _sync_leagues(self, why: str, debounce: bool = False) -> None:
-        """Paired: bring the kept leagues up to date (cloud_leagues.Syncs.want; `debounce`: once what
-        asked has stood cloud_leagues.DEBOUNCE_S). Never stops anything."""
+    def _sync_leagues(self, why: str, names: list[str] | None = None) -> None:
+        """Paired: bring the kept leagues up to date (cloud_leagues.Syncs.want). With the setup screen's
+        `names`: once names not asked for yet have stood cloud_leagues.DEBOUNCE_S (the same names read
+        again change nothing). Never stops anything."""
         if self._league_syncs is not None:
             from .. import cloud_leagues
 
             try:
-                self._league_syncs.want(why, cloud_leagues.DEBOUNCE_S if debounce else 0.0)
+                if names is None:
+                    self._league_syncs.want(why)
+                else:
+                    self._league_syncs.want(why, cloud_leagues.DEBOUNCE_S, tuple(names))
             except Exception:
                 log.exception("Shotcast Cloud: a league sync couldn't be asked for")
 

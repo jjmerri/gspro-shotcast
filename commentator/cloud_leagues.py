@@ -19,24 +19,35 @@ too; then the pair is that setup and that pack, and the old setup goes (one writ
 Until then the old pair stands. A pack built from a setup newer than any kept makes the PC fetch
 the setup first; a pack that matches no kept setup is dropped (its ETag isn't kept, so it's asked
 for again). Each file is written whole (a temporary file, then renamed over), and the pack before
-the setups that pair it, so a reader always finds a pair by the pack's revision (`kept`).
+the setups that pair it, so a reader always finds a pair by the pack's revision (`kept`); a sync
+that stopped between the two writes is put right first thing at the next (`_settle`).
 
-Forgotten: a league's copies on a 403, or a 404 `not_found`, for it (a 404 `no_pack`, its pack not
-built yet, is a failed call); every league's when sync no longer lists it
-(or it isn't active), or the account has no league play; a league whose copies haven't been known
-current for AGE_DAYS (the PC offline that long, say); the whole folder when the PC is unpaired
-(`forget`). A failed call (the network, a server error, an answer that isn't whole) keeps what was
-there. One sync at a time across processes (the booth's, `cloud sync`'s), under a lock beside the
-folder (`locks.py`).
+Forgotten: a league's copies on the cloud's own word, a 403 `not_in_plan` or a 404 `not_found`, for
+it (a 404 `no_pack`, its pack not built yet, or a proxy's or firewall's 403 or 404 page, is a failed
+call); every league's when sync no longer lists it (or it isn't active), or the account has no league
+play; a league whose copies haven't been known current for AGE_DAYS (the PC offline that long, say);
+the whole folder when the PC is unpaired (`forget`). A failed call (the network, a server error, an
+answer that isn't whole) keeps what was there, and a setups.json that can't be read stops the sync
+before it saves anything. One sync at a time across processes (the booth's, `cloud sync`'s), under a
+lock beside the folder (`locks.py`).
 
-When (the booth's `Syncs`): at start; at the setup screen, once its names stand (`DEBOUNCE_S`); after
-an upload that sent rounds, and again AFTER_UPLOAD_S later (for the worker's run); on arriving at
-GSPro's course list. At most once in GAP_S (one asked sooner waits for it), never on an idle timer,
-off the event loop, each call given CALL_S. A pack whose generation hasn't moved is asked for once
-a run, with its ETag (a 304, almost always), so an account that gained or lost the Booth gets the
-pack's other shape. A 429 holds every sync for its Retry-After; offline or throttled, it's said
-once. Self-hosted, replaying, or a pairing the API no longer accepts: none of this runs, no file is
-made, and this module isn't imported.
+When (the booth's `Syncs`): at start; at the setup screen, once names it hasn't asked for stand
+(`DEBOUNCE_S`); after an upload that sent rounds, and again AFTER_UPLOAD_S later (for the worker's
+run); on arriving at GSPro's course list. At most once in GAP_S (one asked sooner waits for it), never
+on an idle timer, off the event loop, each call given CALL_S. A pack whose generation hasn't moved is
+asked for once a run, with its ETag (a 304, almost always), so an account that gained or lost the
+Booth gets the pack's other shape. A 429 from the pack route holds that league's pack for its
+Retry-After (the limit is per device and league); one from the sync itself holds every sync.
+Offline or throttled, it's said once. Self-hosted, replaying, or a pairing the API no longer
+accepts: none of this runs, no file is made, and this module isn't imported.
+
+Accepted, as it stands:
+- a pairing the API no longer accepts (refused, revoked) keeps its files till it's unpaired: whether
+  such a booth reads `kept` is the booth's leagues' to decide;
+- a second upload within AFTER_UPLOAD_S of the first doesn't move the follow-up sync: it runs
+  AFTER_UPLOAD_S after the first (and the upload's own sync has seen the second);
+- CALL_S bounds each call, not a whole sync: the booth gives a sync CALL_S * 6 + LOCK_S, after which
+  it goes on without it (the thread finishes, holding the lock, and the next sync waits for it).
 """
 from __future__ import annotations
 
@@ -121,10 +132,22 @@ def _read(path: Path) -> Any:
         return None
 
 
-def _setups(folder: Path, bound: list | tuple | None) -> dict[str, dict[str, Any]]:
+def _setups(folder: Path, bound: list | tuple | None, strict: bool = False) -> dict[str, dict[str, Any]]:
     """The kept leagues, if setups.json is whole and this pairing's (`bound`: the protected binding);
-    else none."""
-    got = _read(folder / SETUPS)
+    else none. `strict` (a sync): a file that's there but can't be read (held open, a disk error)
+    raises OSError, so the sync stops before it saves or tidies anything over it."""
+    path = folder / SETUPS
+    if strict:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {}
+        try:
+            got = json.loads(text)
+        except ValueError:   # (torn by hand, say: made again from the cloud)
+            got = None
+    else:
+        got = _read(path)
     if (not isinstance(got, dict) or got.get("v") != FORMAT or not isinstance(got.get("leagues"), dict)
             or (bound is not None and got.get("bound") != list(bound))):
         return {}
@@ -192,7 +215,9 @@ def kept(logs: str | Path, bound: list | tuple, now: float | None = None) -> dic
 
 
 def forget(logs: str | Path, wait: float = 60.0) -> None:
-    """Delete every kept league (on unpair), after any sync under way has finished."""
+    """Delete every kept league (on unpair), after any sync under way has finished. The lock file
+    beside the folder stays (another process may be waiting on it). OSError if the folder couldn't
+    all be deleted, TimeoutError if a sync held it past `wait`."""
     from .locks import file_lock
 
     folder = folder_for(logs)
@@ -200,7 +225,8 @@ def forget(logs: str | Path, wait: float = 60.0) -> None:
         return
     with file_lock(lock_path(folder), wait, "a league sync holds"):
         shutil.rmtree(folder, ignore_errors=True)
-    lock_path(folder).unlink(missing_ok=True)
+        if folder.exists():
+            raise OSError(f"{folder} is still there (a file in it held open?)")
 
 
 # ---- the answers ---------------------------------------------------------------------------------------
@@ -264,18 +290,16 @@ def _get(cl: Any, path: str, headers: dict | None = None) -> Any:
 
 
 def _gone(r: Any) -> bool:
-    """The cloud's word that this PC may no longer keep the league: a 403 (no league play), or a 404
-    `not_found` (not this tenant's league). Another 404 (`no_pack`: its pack isn't built yet; a proxy's
-    page) is a failed call: what's kept stays."""
-    if r.status_code == 403:
-        return True
-    if r.status_code != 404:
+    """The cloud's own word that this PC may no longer keep the league: a 403 `not_in_plan` (no league
+    play), or a 404 `not_found` (not this tenant's league). Anything else (a 404 `no_pack`: its pack
+    isn't built yet; a proxy's or firewall's 403 or 404 page) is a failed call: what's kept stays."""
+    if r.status_code not in (403, 404):
         return False
     try:
         got = r.json()
     except ValueError:
         return False
-    return isinstance(got, dict) and got.get("error") == "not_found"
+    return isinstance(got, dict) and got.get("error") == ("not_in_plan" if r.status_code == 403 else "not_found")
 
 
 def _json(r: Any, what: str) -> Any:
@@ -295,27 +319,31 @@ class Done:
         self.packs: list[str] = []       # leagues whose pack was fetched (a 304 isn't)
         self.dropped: list[str] = []     # leagues forgotten
         self.failed: list[str] = []      # leagues a call failed for (their copies kept)
+        self.held: dict[str, float] = {} # leagues whose pack route said 429: its wait (their copies kept)
         self.pairs = 0                   # matching pairs kept after it
 
 
-def sync(cl: Any, logs: str | Path, asked: set[str] | None = None, now: Callable[[], float] = time.time) -> Done:
+def sync(cl: Any, logs: str | Path, asked: set[str] | None = None, now: Callable[[], float] = time.time,
+         holds: dict[str, float] | None = None) -> Done:
     """Bring the kept leagues up to date for a paired cloud.Cloud (`cl`), in the profile's `logs`.
     `asked`: the leagues whose pack this run has asked for already (a pack that hasn't moved is asked
-    for once a run, with its ETag); the caller's, added to. Raises Throttled on a 429, cloud.CloudError
-    for a refused sync (and cloud.Unreachable for the network): what was kept stays."""
+    for once a run, with its ETag); the caller's, added to. `holds`: league -> (monotonic) till when its
+    pack isn't asked for (the pack route's 429 is per device and league); the caller's, added to.
+    Raises Throttled on a 429 from the sync itself, cloud.CloudError for a refused sync (and
+    cloud.Unreachable for the network), OSError for kept files that can't be read: what was kept stays."""
     from .locks import file_lock
 
     folder = folder_for(logs)
     with file_lock(lock_path(folder), LOCK_S, "another league sync holds"):
-        return _sync(cl, folder, set() if asked is None else asked, now)
+        return _sync(cl, folder, set() if asked is None else asked, now, {} if holds is None else holds)
 
 
-def _sync(cl: Any, folder: Path, asked: set[str], now: Callable[[], float]) -> Done:
+def _sync(cl: Any, folder: Path, asked: set[str], now: Callable[[], float], holds: dict[str, float]) -> Done:
     from .cloud import CloudError, NotPaired, PairingChanged, TooOld, Unreachable, _message
 
     done = Done()
     bound = list(cl.bound)
-    leagues = _setups(folder, bound)
+    leagues = _setups(folder, bound, strict=True)   # (unreadable: nothing below runs, nothing is saved)
     done.dropped += _age(folder, leagues, now())
     try:
         r = _get(cl, SYNC_PATH)
@@ -332,10 +360,10 @@ def _sync(cl: Any, folder: Path, asked: set[str], now: Callable[[], float]) -> D
             if not play or lg["status"] != "active" or lg["setup_revision"] < 1:
                 continue
             try:
-                _league(cl, folder, bound, leagues, league, lg, asked, now, done)
+                _league(cl, folder, bound, leagues, league, lg, asked, now, done, holds)
             except (NotPaired, PairingChanged, TooOld, Unreachable):
                 raise
-            except (Bad, CloudError) as e:   # (that league's copies kept; the others go on)
+            except (Bad, CloudError, Throttled) as e:   # (that league's copies kept; the others go on)
                 done.failed.append(league)
                 log.warning("Shotcast Cloud: league %s not brought up to date (what's kept stays): %s", league, e)
     finally:
@@ -351,17 +379,50 @@ def _newest(entry: dict[str, Any]) -> int:
     return max(entry.get("revision") or 0, nxt.get("revision") or 0 if isinstance(nxt, dict) else 0)
 
 
-def _league(cl: Any, folder: Path, bound: list, leagues: dict[str, dict[str, Any]], league: str,
-            lg: dict[str, Any], asked: set[str], now: Callable[[], float], done: Done) -> None:
-    """One league: its setup if it moved, then its pack if it moved (or isn't asked for yet this run)."""
-    from .cloud import CloudError, _message
+def _settle(entry: dict[str, Any], pack: dict[str, Any] | None) -> bool:
+    """The pair the pack on the disk makes, as setups.json should say it: when it's `next`'s (a sync
+    that stopped between writing the pack and the setups that pair it), `next` takes the setup's
+    place, with the pack's generation (and no ETag: the next call asks without one). True: it's a pair."""
+    if pack is None:
+        return False
+    if entry.get("revision") == pack["revision"] and isinstance(entry.get("setup"), dict):
+        return True
+    nxt = entry.get("next")
+    if isinstance(nxt, dict) and nxt.get("revision") == pack["revision"] and isinstance(nxt.get("setup"), dict):
+        entry.update(revision=nxt["revision"], setup=nxt["setup"], generation=pack["generation"])
+        entry.pop("etag", None)
+        del entry["next"]
+        return True
+    return False
 
+
+def _league(cl: Any, folder: Path, bound: list, leagues: dict[str, dict[str, Any]], league: str,
+            lg: dict[str, Any], asked: set[str], now: Callable[[], float], done: Done,
+            holds: dict[str, float]) -> None:
+    """One league: its setup if it moved, then its pack if it moved (or isn't asked for yet this run)."""
+    new = league not in leagues
     entry = leagues.setdefault(league, {"revision": 0, "setup": None})
     entry["name"], entry["status"] = lg["name"], lg["status"]
-    paired = _pack_of(folder, league) is not None   # (only a pack that matched a setup is ever written)
+    try:
+        _league_calls(cl, folder, bound, leagues, league, lg, entry, asked, now, done, holds)
+    except BaseException:
+        if new and not isinstance(entry.get("setup"), dict):   # (its first setup never came: nothing kept)
+            leagues.pop(league, None)
+        raise
+
+
+def _league_calls(cl: Any, folder: Path, bound: list, leagues: dict[str, dict[str, Any]], league: str,
+                  lg: dict[str, Any], entry: dict[str, Any], asked: set[str], now: Callable[[], float],
+                  done: Done, holds: dict[str, float]) -> None:
+    from .cloud import CloudError, _message
+
+    before = dict(entry)
+    paired = _settle(entry, _pack_of(folder, league))
+    if entry != before:
+        _save(folder, bound, leagues)
 
     def fetch_setup() -> bool:
-        """The league's setup, kept as `next` (or as the setup, before there's a pack). False: the
+        """The league's setup, kept as `next` (or as the setup, before there's a pair). False: the
         league is forgotten (_gone)."""
         r = _get(cl, f"/api/setup/{league}")
         if _gone(r):
@@ -375,7 +436,7 @@ def _league(cl: Any, folder: Path, bound: list, leagues: dict[str, dict[str, Any
         entry.setdefault("checked", now())   # (a league new here: known current now)
         if got["revision"] == entry.get("revision"):
             entry.pop("next", None)
-        elif not isinstance(entry.get("setup"), dict) or not paired:
+        elif not paired:
             entry.update(got)          # (nothing paired yet: this one waits for its pack)
             entry.pop("next", None)
         else:
@@ -392,8 +453,15 @@ def _league(cl: Any, folder: Path, bound: list, leagues: dict[str, dict[str, Any
     if gen == entry.get("generation") and league in asked and paired:
         entry["checked"] = now()
         return
+    if holds.get(league, 0.0) > time.monotonic():   # (its 429's wait: what's kept stands meanwhile)
+        return
     etag = entry.get("etag") if paired else None
-    r = _get(cl, f"/api/devices/leagues/{league}/pack", {"If-None-Match": etag} if etag else None)
+    try:
+        r = _get(cl, f"/api/devices/leagues/{league}/pack", {"If-None-Match": etag} if etag else None)
+    except Throttled as e:
+        holds[league] = time.monotonic() + e.wait
+        done.held[league] = e.wait
+        return
     asked.add(league)
     if _gone(r):
         _drop(folder, leagues, league)
@@ -420,6 +488,7 @@ def _league(cl: Any, folder: Path, bound: list, leagues: dict[str, dict[str, Any
         entry.update(revision=match[0]["revision"], setup=match[0]["setup"])
         del entry["next"]
     entry.update(generation=pack["generation"], etag=r.headers.get("ETag"), checked=now())
+    _save(folder, bound, leagues)   # (the pair on the disk as soon as it's whole)
 
 
 # ---- the booth's syncs ---------------------------------------------------------------------------------
@@ -434,19 +503,29 @@ class Syncs:
         self.last = -GAP_S                # (monotonic) when the last sync started
         self.task: asyncio.Task | None = None       # the one waiting (debounce, the gap) or under way
         self.later: asyncio.Task | None = None      # the one AFTER_UPLOAD_S after an upload
-        self.hold = 0.0                   # (monotonic) a 429's wait: nothing is asked till then
+        self.hold = 0.0                   # (monotonic) the sync's own 429: nothing is asked till then
+        self.holds: dict[str, float] = {} # league -> (monotonic) its pack route's 429: its pack waits
+        self.key: Any = None              # what the last debounced want was for (the setup's names)
         self.stopped = False              # the pairing isn't the booth's any more
         self.said: set[str] = set()       # what went wrong, said once till a sync goes through
 
-    def want(self, why: str, debounce: float = 0.0) -> None:
-        """A sync, `debounce` seconds from now (a later want starts that wait again), and never within
-        GAP_S of the last: one asked sooner waits for it. One already waiting or under way stands."""
+    def want(self, why: str, debounce: float = 0.0, key: Any = None) -> None:
+        """A sync, and never within GAP_S of the last: one asked sooner waits for it. With `debounce`
+        (the setup screen), `debounce` seconds from now and only for a `key` (its names) not asked for
+        already: the same names read again change nothing, and other names start the wait again. A
+        want without one takes the place of a debounced one still waiting. One under way, or a plain
+        one waiting, stands."""
         if self.stopped:
             return
-        if self.task is not None and not self.task.done():
-            if not debounce or not getattr(self.task, "debounced", False) or getattr(self.task, "flying", False):
+        if debounce:
+            if key is not None and key == self.key:
                 return
-            self.task.cancel()   # (the names changed again: their wait starts again)
+            self.key = key
+        task = self.task
+        if task is not None and not task.done():
+            if getattr(task, "flying", False) or not getattr(task, "debounced", False):
+                return
+            task.cancel()   # (other names, or a sync wanted now: the wait goes)
         self.task = asyncio.get_running_loop().create_task(self._run(why, debounce), name="league-sync")
         self.task.debounced = bool(debounce)   # type: ignore[attr-defined]
 
@@ -487,10 +566,13 @@ class Syncs:
             asyncio.current_task().flying = True   # type: ignore[union-attr]
             try:
                 done = await asyncio.wait_for(
-                    _daemon(lambda: sync(self.cloud(), self.logs, self.asked)), CALL_S * 6 + LOCK_S)
+                    _daemon(lambda: sync(self.cloud(), self.logs, self.asked, holds=self.holds)), CALL_S * 6 + LOCK_S)
             except asyncio.TimeoutError:
                 raise cloud.Unreachable("the league sync took too long") from None
             self.said.clear()
+            if done.held:
+                self._say("held", f"Shotcast Cloud: this PC's league pack allowance is spent for "
+                                  f"{', '.join(done.held)}; asking again in {int(max(done.held.values()))}s")
             if done.setups or done.packs or done.dropped:
                 log.info("Shotcast Cloud: leagues brought up to date (%s): %d setup(s) and %d pack(s) fetched, "
                          "%d forgotten; %d league(s) ready", why, len(done.setups), len(done.packs),
