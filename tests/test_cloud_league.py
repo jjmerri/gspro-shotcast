@@ -137,16 +137,16 @@ def test_names_are_matched_exactly_and_an_ocr_read_only_when_asked():
 def test_the_dates_are_the_servers_started_by_tomorrow_morning_and_due_by_the_leagues_day():
     at = datetime.datetime(2026, 11, 19, 1, 0, tzinfo=datetime.timezone.utc).timestamp()
     local = datetime.date.fromtimestamp(at)   # (the PC's date then)
-    today, tomorrow, yesterday = (str(local + datetime.timedelta(days=n)) for n in (0, 1, -1))
-    later = str(local + datetime.timedelta(days=3))
+    today, yesterday = str(local), str(local - datetime.timedelta(days=1))
 
     def weeks(start, end, tz=None):
         lg = CloudLeague(L1, setup(schedule=[{"id": "wk_1", "week": 1, "course": "Wynn", "start_date": start,
                                               "end_date": end}], tz=tz), None)
         return lg.open_weeks(lambda e: True, at)
 
-    assert weeks(tomorrow, None)[0]                 # tomorrow's week: started by the PC's date 14 h on
-    assert not weeks(later, None)[0] and "hasn't started" in weeks(later, None)[1]
+    # Started by the UTC date 14 h on (wherever it's latest: the 19th's afternoon in UTC+14), whatever the PC's zone.
+    assert weeks("2026-11-19", None)[0]
+    assert not weeks("2026-11-20", None)[0] and "hasn't started" in weeks("2026-11-20", None)[1]
     assert weeks(None, today)[0]                    # due today: open all the PC's day
     assert "was due by" in weeks(None, yesterday)[1]
     # With a time zone, the league's own day (01:00 UTC is the 19th's afternoon in Kiritimati, the
