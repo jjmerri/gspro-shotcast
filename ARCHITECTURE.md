@@ -171,9 +171,13 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   setup, a misread name, a week moved by a player added), "League round?" goes up on the sim's
   screen (`popup.Choice`): their answer decides it (the league's week from then on, a misread name
   taken as the member for the round, or practice), and no answer by the round's end leaves it
-  undecided. The decision is kept with the round record
-  (`cloud_league_decisions`, with how it was made) and sent as the upload's `round.league` hint. Self-hosted, nothing is kept or imported, and `tests/test_golden_unpaired.py`
-  holds an unpaired booth to what it did before.
+  undecided. The decision is kept with the round record (`cloud_league_decisions`, with how it was
+  made) and sent as the upload's `round.league` hint. Which past rows are league rounds is decided in
+  the history views from the leagues read (`Store.history_leagues`): with none, every row is
+  practice; with one, the cloud's rows as it says, this PC's own by the packs' word on their round,
+  else the booth's decision, and a league round's side read by the league's team and player names.
+  Self-hosted, nothing is kept or imported, and `tests/test_golden_unpaired.py` holds an unpaired
+  booth to what it did before.
 - **`stats_web.py`** / **`stats_web.html`** / **`season_analytics.py`** the `stats-web` viewer: a
   localhost-only server that opens `season.db` read-only (its own connection;
   `Store` would insert a session row) and a single-page UI. `season_analytics.py` holds the

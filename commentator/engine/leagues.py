@@ -76,7 +76,8 @@ class LeaguesMixin:
             # it, or the league taken up, stays its own across a sync that changed something else.
             had = {lg.key: lg for lg in self._cloud_leagues}
             self._cloud_leagues = [had.get(lg.key, lg) for lg in fresh]
-            self._leagues_key = key
+            if self._history_leagues(self._cloud_leagues):   # (else read again, and told again, next time)
+                self._leagues_key = key
         return self._cloud_leagues
 
     async def _leagues_ready(self) -> None:

@@ -102,6 +102,14 @@ class Store(ShotsMixin,
         self.past_rounds, self.past_player_rounds = views["rounds"], views["player_rounds"]
         self.history.past_shots, self.history.attached = views["shots"], cloud_history.SCHEMA
 
+    def history_leagues(self, loaded: list[tuple[str, dict | None]]) -> None:
+        """A paired booth's leagues now (each one's id and pack, cloud_history.leagues): which of its past
+        rows the views give as league rounds. Nothing without the history file attached."""
+        from .. import cloud_history
+
+        if self.history.attached and cloud_history.leagues(self.db, loaded):
+            self.history.stamp = None   # (the nights it read may read otherwise now)
+
     def begin_round(self, uuid: str, *, course: str | None, players: dict[str, str | None],
                     seats: list[str] | None = None, since_id: int | None = None) -> str:
         """A round starting: its record (see round_record.Live.begin). Returns its UUID: a round a

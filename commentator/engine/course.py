@@ -151,6 +151,19 @@ class CourseMixin:
             log.warning("Shotcast Cloud: the players' histories can't be used (%s); the booth goes on "
                         "with this PC's rounds", e)
 
+    def _history_leagues(self, leagues: list) -> bool:
+        """Paired: the leagues read again (Engine._leagues), so the history's views give its rows the
+        context they have with these leagues (Store.history_leagues). False on a failure: the views go
+        on as they were, and the next read of the leagues tells them again."""
+        if self.store is None:
+            return True
+        try:
+            self.store.history_leagues([(lg.cloud_id, lg.pack) for lg in leagues])
+            return True
+        except Exception:
+            log.exception("Shotcast Cloud: the history's league rounds couldn't be told from the leagues read")
+            return False
+
     def _start_cloud_leagues(self) -> None:
         """Paired with Shotcast Cloud: the tenant's leagues' setups and packs kept up to date in the
         profile (cloud_leagues), the first sync asked for now. Self-hosted or replaying, nothing (the

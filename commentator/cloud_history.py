@@ -10,8 +10,20 @@ older Shotcast never sees one.
 The booth reads its past from both (`attach`): the history file's rows, and the season file's own
 whose round the history file doesn't hold for that player (practice stretches, rounds not sent or
 not counted yet, rounds the cloud doesn't give back, and everything when a call failed: the season
-file drops only rounds the history file already holds, below). Every loaded row is practice (`is_league` 0):
-a paired booth has no league, so its opener asks for the practice slice.
+file drops only rounds the history file already holds, below).
+
+Which rows are league rounds (league-cloud.md, A2b) is decided in the views, so nothing is asked
+for again or emptied when the booth's leagues come or go (`leagues`, as the booth reads them again):
+- with no league loaded, every row is practice (`is_league` 0): the booth has no league, so its
+  opener asks for the practice slice, and a league round's rows would vanish from it;
+- with one, the history file's rows are as the cloud says (it keeps the answer's `is_league`
+  always); the season file's own are as the server says when a league's pack lists the round
+  (`counted` 0 practice, 1 league), else as the booth decided it (cloud_league's decisions), else
+  as recorded (a practice stretch, a round from before any league). A venue member's practice
+  opener so hears none of their league rounds, as a self-hosted booth's doesn't.
+In those league rounds a side is read by the league's labels (the answer's `league_team` and
+`league_players`: its team's name, its players' roster names), so the team reads find the team
+under the name the booth uses for it tonight; the released `team`, `side` and `players` otherwise.
 
 Asked at the setup screen's names (`DEBOUNCE_S` after they settle) and again at the tee for a name
 the setup didn't have (`Asks`): at most `AT_ONCE` calls at once, a call for a name no longer set up
@@ -48,7 +60,8 @@ Accepted, as it stands:
 - the first drop on a big profile runs as the booth starts, synchronously, in one transaction:
   seconds, once; each start after looks only at the rounds still here;
 - a team's row reached by an alias keeps the spelling the answer had for the other teammates;
-- a side's row two teammates' answers hold is refreshed when either of them is asked again;
+- a side's row two teammates' answers hold is as the newest of their answers has it (its card,
+  context and league team), each teammate's seat as their own answer named it;
 - `nights` counts sessions: a day this PC restarted the booth counts twice, as it does locally,
   while the cloud's rounds of a day are one.
 """
@@ -86,6 +99,10 @@ TABLES = ("sessions", "shots", "player_rounds", "rounds")
 _COUNTS = ("fir_hit", "fir_tries", "gir_hit", "gir_tries", "scramble_hit", "scramble_tries", "sand_hit",
            "sand_tries", "putts", "putt_holes")
 ROUND_COLUMNS = ("id", "day", "is_league", "is_tournament")
+# Added to the answer for league facts (league-cloud.md, S3): an older server's answer has none of
+# them (all null).
+LEAGUE_COLUMNS = ("league_id",)
+SIDE_LEAGUE_COLUMNS = ("league_team", "league_players")
 PLAYER_COLUMNS = ("ended_at", "course", "fmt", *_COUNTS, "scores", "hole_pars", "complete", "holes_played",
                   "nine_to_par")
 SIDE_COLUMNS = ("ended_at", "date", "course", "format", "side", "team", "holes", "gross", "par", "strokes",
@@ -107,6 +124,9 @@ CREATE TABLE IF NOT EXISTS {SCHEMA}.held (
     player TEXT NOT NULL,                        -- the name asked for, as the booth has it tonight
     round_uuid TEXT NOT NULL,                    -- the round's id, the PC's own (round_records.uuid)
     side_id TEXT NOT NULL,                       -- the player's side in it (cloud_rounds._sides)
+    league_id TEXT,                              -- the league it counts for (the answer's), else NULL: kept for
+                                                 -- later; read by nothing yet (a round of any of the tenant's
+                                                 -- leagues is a league round: league-cloud.md, open question 5)
     PRIMARY KEY (player, round_uuid)
 );
 CREATE TABLE IF NOT EXISTS {SCHEMA}.asked (     -- when each name's answer last came (attach drops the old)
@@ -137,9 +157,31 @@ def path_for(db_path: str) -> Path:
 
 # ---- the season file's connection: the history file attached, the past read through views ----------
 
+# Which rows are league rounds is decided in the views, from what the booth's leagues are now
+# (`leagues`): the leagues loaded, and the rounds of this bay their packs list, with the server's word
+# on each (`counted`: the most any league's pack says). Both are the connection's own (temp), made again
+# from the kept packs whenever the booth reads its leagues.
+CONTEXT = """
+CREATE TEMP TABLE IF NOT EXISTS history_leagues (league_id TEXT PRIMARY KEY);
+CREATE TEMP TABLE IF NOT EXISTS history_listed (uuid TEXT PRIMARY KEY, counted INTEGER NOT NULL);
+"""
+_LOADED = "EXISTS (SELECT 1 FROM temp.history_leagues)"
+# A season file row's context, by its round (`{uuid}`): practice with no league loaded; else the
+# server's word when a pack lists the round, else the booth's decision (league or not: an undecided
+# round, one A2a left undecided after a moved week, say, is as it was recorded), else as recorded.
+_LOCAL_LEAGUE = (f"CASE WHEN NOT {_LOADED} THEN 0 ELSE COALESCE("
+                 "(SELECT l.counted FROM temp.history_listed AS l WHERE l.uuid = m.{uuid}),"
+                 " (SELECT CASE d.outcome WHEN 'league' THEN 1 WHEN 'not_league' THEN 0 END"
+                 " FROM main.cloud_league_decisions AS d WHERE d.uuid = m.{uuid}),"
+                 " m.is_league) END")
+_UUID = {"shots": "record_uuid", "player_rounds": "round_uuid", "rounds": "round_uuid"}
+
+
 def attach(db: sqlite3.Connection, path: str | Path) -> dict[str, str]:
     """Attach the history file (made, in the season file's shapes, if it isn't there) and make the views
     the booth reads its past through. Returns each table's view."""
+    from .cloud_league import _TABLE as DECISIONS
+
     db.execute(f"ATTACH DATABASE ? AS {SCHEMA}", (str(path),))
     try:   # (another connection writes the answers while the booth reads)
         db.execute(f"PRAGMA {SCHEMA}.journal_mode = WAL")
@@ -156,11 +198,13 @@ def attach(db: sqlite3.Connection, path: str | Path) -> dict[str, str]:
     for t in TABLES:
         (sql,) = db.execute("SELECT sql FROM main.sqlite_master WHERE type = 'table' AND name = ?", (t,)).fetchone()
         db.execute(re.sub(r'^CREATE TABLE\s+"?\w+"?', f"CREATE TABLE IF NOT EXISTS {SCHEMA}.{t}", sql))
-    if "side_id" not in {r[1] for r in db.execute(f"PRAGMA {SCHEMA}.table_info(rounds)")}:
-        db.execute(f"ALTER TABLE {SCHEMA}.rounds ADD COLUMN side_id TEXT")
+    # (a file made before each was kept: added, empty till the player's next answer)
+    _add(db, "rounds", side_id="TEXT", league_team="TEXT", league_players="TEXT")
     db.executescript(EXTRA)
-    if "idx" not in {r[1] for r in db.execute(f"PRAGMA {SCHEMA}.table_info(asked)")}:
-        db.execute(f"ALTER TABLE {SCHEMA}.asked ADD COLUMN idx REAL")   # (a file made before it was kept)
+    _add(db, "asked", idx="REAL")
+    _add(db, "held", league_id="TEXT")
+    db.execute(DECISIONS)   # (the views read the booth's decisions: none made yet is none kept)
+    db.executescript(CONTEXT)
     _age(db)
     # The season file's own rows the history file has the cloud's of are left out: the cloud's are
     # what counts (a shot it left out, a round it re-marked). A shot of a round the history file holds
@@ -179,20 +223,79 @@ def attach(db: sqlite3.Connection, path: str | Path) -> dict[str, str]:
     # (a practice stretch here before it), so that day is one night, as it is when both are local.
     nights = (f"{SCHEMA}.shots AS c LEFT JOIN {SCHEMA}.sessions AS cs ON cs.id = c.session_id LEFT JOIN"
               " (SELECT date, MIN(id) AS id FROM main.sessions GROUP BY date) AS ms ON ms.date = cs.date")
+    # The history file's rows: league rounds while a league is loaded, as the cloud says; and in one,
+    # a side by the league's labels when the answer has them (a side of one keeps its player's name).
+    league = f"({_LOADED} AND c.is_league = 1)"
+    theirs_cols = {"is_league": f"CASE WHEN {_LOADED} THEN c.is_league ELSE 0 END",
+                   "side": f"CASE WHEN {league} AND c.league_team IS NOT NULL AND json_array_length(c.players) != 1"
+                           " THEN c.league_team ELSE c.side END",
+                   "team": f"CASE WHEN {league} AND c.league_team IS NOT NULL THEN c.league_team ELSE c.team END",
+                   "players": f"CASE WHEN {league} AND c.league_players IS NOT NULL THEN c.league_players"
+                              " ELSE c.players END"}
     views = {}
     for t, theirs_too in mine.items():
         cols = ", ".join(shapes[t])
-        theirs = f"SELECT {cols} FROM {SCHEMA}.{t}"
-        if t == "shots":
-            theirs = "SELECT " + ", ".join("COALESCE(ms.id, c.session_id)" if c == "session_id" else f"c.{c}"
-                                           for c in shapes[t]) + f" FROM {nights}"
+
+        def col(c: str) -> str:
+            if t == "shots" and c == "session_id":
+                return "COALESCE(ms.id, c.session_id)"
+            if c == "is_league" or t == "rounds" and c in theirs_cols:
+                return theirs_cols[c]
+            return f"c.{c}"
+
+        theirs = "SELECT " + ", ".join(col(c) for c in shapes[t]) + " FROM " + (
+            nights if t == "shots" else f"{SCHEMA}.{t} AS c")
+        local = ", ".join(_LOCAL_LEAGUE.format(uuid=_UUID[t]) if c == "is_league" else f"m.{c}" for c in shapes[t])
         views[t] = f"temp.history_{t}"
         db.execute(f"DROP VIEW IF EXISTS {views[t]}")
         db.execute(f"""CREATE TEMP VIEW history_{t} ({cols}) AS {theirs}
-                       UNION ALL SELECT {cols} FROM main.{t} AS m
+                       UNION ALL SELECT {local} FROM main.{t} AS m
                        WHERE NOT ({theirs_too})""")
     db.commit()
     return views
+
+
+def _add(db: sqlite3.Connection, table: str, **columns: str) -> None:
+    have = {r[1] for r in db.execute(f"PRAGMA {SCHEMA}.table_info({table})")}
+    for name, kind in columns.items():
+        if name not in have:
+            db.execute(f"ALTER TABLE {SCHEMA}.{table} ADD COLUMN {name} {kind}")
+
+
+def leagues(db: sqlite3.Connection, loaded: list[tuple[str, dict[str, Any] | None]]) -> bool:
+    """The booth's leagues now (each league's id and its pack, None for one waiting for its pack), for the
+    views (attach) to decide which rows are league rounds by. True when that changed (what the views
+    give may have: the booth's history reads kept are to be dropped)."""
+    listed: dict[str, int] = {}
+    for _, pack in loaded:
+        got = (pack or {}).get("rounds") if isinstance(pack, dict) else None
+        if not isinstance(got, dict) or not isinstance(got.get("id"), list) or not isinstance(got.get("counted"), list):
+            continue
+        for uuid, counted in zip(got["id"], got["counted"]):
+            if isinstance(uuid, str) and counted in (0, 1):
+                listed[uuid] = max(listed.get(uuid, 0), int(counted))
+    ids = sorted({str(i) for i, _ in loaded})
+    for sql in CONTEXT.strip().split(";")[:-1]:
+        db.execute(sql)
+    if ([r[0] for r in db.execute("SELECT league_id FROM temp.history_leagues ORDER BY league_id")] == ids
+            and dict(db.execute("SELECT uuid, counted FROM temp.history_listed").fetchall()) == listed):
+        return False
+    # Both tables whole or as they were (a savepoint: only this is undone on a failure, nothing else the
+    # connection has under way).
+    db.execute("SAVEPOINT history_leagues")
+    try:
+        db.execute("DELETE FROM temp.history_leagues")
+        db.execute("DELETE FROM temp.history_listed")
+        db.executemany("INSERT INTO temp.history_leagues (league_id) VALUES (?)", [(i,) for i in ids])
+        db.executemany("INSERT INTO temp.history_listed (uuid, counted) VALUES (?, ?)", sorted(listed.items()))
+    except BaseException:
+        db.execute("ROLLBACK TO history_leagues")
+        db.execute("RELEASE history_leagues")
+        raise
+    db.execute("RELEASE history_leagues")
+    if db.in_transaction:   # (one the store had open: committed, as its writes are, so no rollback of it undoes these)
+        db.commit()
+    return True
 
 
 def _age(db: sqlite3.Connection) -> None:
@@ -227,6 +330,19 @@ def _table(got: Any, columns: tuple[str, ...]) -> tuple[dict[str, list], int]:
     return cols, lengths.pop()
 
 
+def _optional(got: dict, columns: tuple[str, ...], n: int) -> dict[str, list]:
+    """Columns an older server's answer doesn't have: all null when missing, else each a list of `n`."""
+    out = {}
+    for k in columns:
+        v = got.get(k)
+        if v is None:
+            v = [None] * n
+        elif not isinstance(v, list) or len(v) != n:
+            raise Bad(f"the answer's {k} isn't a column of its rounds")
+        out[k] = v
+    return out
+
+
 def check(got: Any) -> tuple[list[dict], list[dict], float | None]:
     """An answer as rows: (rounds, each with its `player` and `side` rows; shots; the index). Raises Bad
     for anything but a whole answer of this format."""
@@ -238,11 +354,19 @@ def check(got: Any) -> tuple[list[dict], list[dict], float | None]:
     if pn != n or sn != n:
         raise Bad("a round's rows aren't all there")
     tcols, _ = _table(got.get("shots"), SHOT_COLUMNS)
+    lcols, slcols = _optional(rounds, LEAGUE_COLUMNS, n), _optional(rounds["side"], SIDE_LEAGUE_COLUMNS, n)
     out = []
     for i in range(n):
         r = {k: v[i] for k, v in rcols.items()}
         r["player"] = {k: v[i] for k, v in pcols.items()}
         r["side"] = {k: v[i] for k, v in scols.items()}
+        r["league"] = {"id": lcols["league_id"][i], "team": slcols["league_team"][i],
+                       "players": slcols["league_players"][i], "sent": "league_team" in rounds["side"]}
+        if not all(v is None or isinstance(v, str) for v in (r["league"]["id"], r["league"]["team"])):
+            raise Bad("a round's league or team isn't a name")
+        lp = r["league"]["players"]
+        if lp is not None and not (isinstance(lp, list) and all(p is None or isinstance(p, str) for p in lp)):
+            raise Bad("a side's league players aren't names")
         if not isinstance(r["id"], str) or not isinstance(r["day"], str):
             raise Bad("a round has no id or day")
         try:
@@ -334,9 +458,11 @@ def _replace(con: sqlite3.Connection, name: str, rounds: list[dict], shots: list
                     (session, time.mktime(d.timetuple()), d.isoformat()))
         ended = own["ended_at"] if own["ended_at"] is not None else side["ended_at"]
         ended = ended if ended is not None else _noon(d)
-        flags = {"is_league": 0, "is_tournament": int(r["is_tournament"] == 1), "excluded": 0}
+        # (the cloud's context, kept as it says: the views decide whether it's read, attach)
+        flags = {"is_league": int(r["is_league"] == 1), "is_tournament": int(r["is_tournament"] == 1), "excluded": 0}
         side_id = side["side_id"] or ""
-        con.execute("INSERT OR IGNORE INTO held (player, round_uuid, side_id) VALUES (?, ?, ?)", (name, r["id"], side_id))
+        con.execute("INSERT OR IGNORE INTO held (player, round_uuid, side_id, league_id) VALUES (?, ?, ?, ?)",
+                    (name, r["id"], side_id, r["league"]["id"]))
         kept.append((session, flags))
         if any(v is not None for v in own.values()):   # (all null: the slot had no card)
             _insert(con, "player_rounds", {k: _value(k, v) for k, v in own.items()} | flags | {
@@ -344,24 +470,50 @@ def _replace(con: sqlite3.Connection, name: str, rounds: list[dict], shots: list
                 "complete": int(own["complete"] is not False), "round_uuid": r["id"]})
         seat = _seat(side["players"], name)
         players = _renamed(side["players"], seat, name)
-        have = con.execute("SELECT players FROM rounds WHERE round_uuid = ? AND side_id = ?", (r["id"], side_id)).fetchone()
-        if have is not None:   # (a teammate's answer has the side already: the same card, with them named)
-            held = json.loads(have[0]) if have[0] else players
-            if len(held) == len(players):   # (and a side of one is theirs, under tonight's name)
-                con.execute("UPDATE rounds SET players = ?, side = CASE WHEN ? = 1 THEN ? ELSE side END"
-                            " WHERE round_uuid = ? AND side_id = ?",
-                            (json.dumps(_renamed(held, seat, name)), len(held), name, r["id"], side_id))
-            continue
+        # In a league round, the league's names for the side's players by seat (a seat it doesn't name
+        # keeps the answer's word for it), the player's own seat theirs tonight.
+        lp = r["league"]["players"]
+        league_players = lseat = None
+        if lp is not None:
+            same = len(lp) == len(players)
+            named = [p if p is not None else (side["players"][i] if same else PLAYER) for i, p in enumerate(lp)]
+            lseat = seat if same and seat is not None else _seat(named, name)
+            league_players = _renamed(named, lseat, name)
         label = name if len(players) == 1 else side["side"]
         holes = next((h for h in (side["holes"], side["holes_played"]) if isinstance(h, int)), None)
-        if label is None or holes is None:   # (the season file has no row without them)
+        # The side's card as this answer has it (none when the season file couldn't hold it), its context
+        # and, from a server that sends them, its league columns.
+        card = None if label is None or holes is None else {
+            k: _value(k, v) for k, v in side.items() if k not in ("players", "side_id")} | flags | {
+            "ended_at": side["ended_at"] if side["ended_at"] is not None else ended,
+            "date": side["date"] or d.isoformat(), "side": label, "holes": holes,
+            "complete": int(side["complete"] is not False)}
+        have = con.execute("SELECT players, league_players FROM rounds WHERE round_uuid = ? AND side_id = ?",
+                           (r["id"], side_id)).fetchone()
+        if have is not None:
+            # A teammate's answer has the side already: the newest answer's card and context stand, with
+            # each teammate's seat named as their own answer named it.
+            held = json.loads(have[0]) if have[0] else players
+            sets: dict[str, Any] = dict(card if card is not None else flags)
+            if len(held) == len(players):   # (and a side of one is theirs, under tonight's name)
+                sets["players"] = json.dumps(_renamed(held, seat, name))
+            else:
+                sets.pop("side", None)
+            if r["league"]["sent"]:
+                held_lp = json.loads(have[1]) if have[1] else None
+                if league_players is not None and held_lp is not None and len(held_lp) == len(league_players):
+                    league_players = _renamed(held_lp, lseat, name)
+                sets |= {"league_team": r["league"]["team"],
+                         "league_players": json.dumps(league_players) if league_players is not None else None}
+            con.execute(f"UPDATE rounds SET {', '.join(f'{k} = ?' for k in sets)} WHERE round_uuid = ? AND side_id = ?",
+                        [*sets.values(), r["id"], side_id])
             continue
-        row = {k: _value(k, v) for k, v in side.items() if k not in ("players", "side_id")}
-        _insert(con, "rounds", row | flags | {
-            "id": next_id("rounds"), "session_id": session, "ended_at": side["ended_at"] if side["ended_at"] is not None
-            else ended, "date": side["date"] or d.isoformat(), "side": label, "holes": holes,
-            "complete": int(side["complete"] is not False), "players": json.dumps(players), "round_uuid": r["id"],
-            "side_id": side_id})
+        if card is None:   # (the season file has no row without them)
+            continue
+        _insert(con, "rounds", card | {
+            "id": next_id("rounds"), "session_id": session, "players": json.dumps(players), "round_uuid": r["id"],
+            "side_id": side_id, "league_team": r["league"]["team"],
+            "league_players": json.dumps(league_players) if league_players is not None else None})
     for s in shots:
         if s["ts"] is None or s["is_putt"] is None or not s["uid"]:   # (the season file has no shot without them)
             continue
