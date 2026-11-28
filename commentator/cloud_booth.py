@@ -57,11 +57,13 @@ def set_health(log_dir: str | Path, issues: list[tuple[str, str]]) -> None:
 
 
 def start(cfg: Any, prof: cloud.Profile | None = None,
-          where: Callable[[], tuple[int, int, int, int]] | None = None) -> asyncio.Task | None:
+          where: Callable[[], tuple[int, int, int, int]] | None = None,
+          on_sent: Callable[[], None] | None = None) -> asyncio.Task | None:
     """As the booth runs (not a replay), in the cloud profile it started in (`prof`, else
     cloud.startup): the upload loop, and beside it a venue bay's claim cards (cloud_cards; `where`
-    gives GSPro's monitor, for where they're drawn). None otherwise, and when the API no longer
-    accepts the pairing (the tray is told why: rounds are kept in the profile)."""
+    gives GSPro's monitor, for where they're drawn). `on_sent`: called (on the loop) after a try that
+    sent rounds. None otherwise, and when the API no longer accepts the pairing (the tray is told why:
+    rounds are kept in the profile)."""
     prof = prof or cloud.startup
     if prof is None or cfg.source.type == "replay":
         return None
@@ -72,7 +74,7 @@ def start(cfg: Any, prof: cloud.Profile | None = None,
     set_health(cfg.log_dir, [])
     log.info("Shotcast Cloud: paired as sim %r; rounds are kept in %s and sent up", prof.rec.get("sim_name"),
              cfg.log_dir)
-    return asyncio.create_task(_run(Uploads(cfg, prof), prof, where), name="cloud-upload")
+    return asyncio.create_task(_run(Uploads(cfg, prof, on_sent), prof, where), name="cloud-upload")
 
 
 async def _run(uploads: "Uploads", prof: cloud.Profile, where: Callable[[], tuple[int, int, int, int]] | None) -> None:
@@ -90,8 +92,9 @@ async def _run(uploads: "Uploads", prof: cloud.Profile, where: Callable[[], tupl
 
 
 class Uploads:
-    def __init__(self, cfg: Any, prof: cloud.Profile) -> None:
+    def __init__(self, cfg: Any, prof: cloud.Profile, on_sent: Callable[[], None] | None = None) -> None:
         self.cfg, self.bound, self.identity = cfg, prof.bound, cloud.identity(prof.rec)
+        self.on_sent = on_sent   # (the booth's leagues brought up to date: cloud_leagues)
         self.stopped = False   # the stored pairing isn't the booth's any more: nothing more goes out
         from . import cloud_rounds
 
@@ -143,6 +146,11 @@ class Uploads:
                                               cloud_rounds.CEILING_S, 0)
                 if out.sent:
                     log.info("Shotcast Cloud: %s round(s) sent", len(out.sent))
+                    if self.on_sent is not None:
+                        try:
+                            self.on_sent()
+                        except Exception:   # noqa: BLE001 - never stops the uploads
+                            log.exception("Shotcast Cloud: after sending rounds")
                 self._health()
             except (cloud.NotPaired, cloud.PairingChanged, cloud_rounds.NotThisPairing) as e:
                 # Not paired, paired elsewhere, a pairing file that can't be trusted, a season file

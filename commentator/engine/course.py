@@ -151,6 +151,44 @@ class CourseMixin:
             log.warning("Shotcast Cloud: the players' histories can't be used (%s); the booth goes on "
                         "with this PC's rounds", e)
 
+    def _start_cloud_leagues(self) -> None:
+        """Paired with Shotcast Cloud: the tenant's leagues' setups and packs kept up to date in the
+        profile (cloud_leagues), the first sync asked for now. Self-hosted or replaying, nothing (the
+        module isn't even imported)."""
+        from .. import cloud
+
+        if cloud.startup is None or self.cfg.source.type == "replay":
+            return
+        from .. import cloud_leagues
+
+        try:
+            self._league_syncs = cloud_leagues.start(self.cfg)
+        except Exception as e:
+            log.warning("Shotcast Cloud: the leagues can't be kept up to date (%s)", e)
+
+    def _sync_leagues(self, why: str, names: list[str] | None = None) -> None:
+        """Paired: bring the kept leagues up to date (cloud_leagues.Syncs.want). With the setup screen's
+        `names`: once names not asked for yet have stood cloud_leagues.DEBOUNCE_S (the same names read
+        again change nothing). Never stops anything."""
+        if self._league_syncs is not None:
+            from .. import cloud_leagues
+
+            try:
+                if names is None:
+                    self._league_syncs.want(why)
+                else:
+                    self._league_syncs.want(why, cloud_leagues.DEBOUNCE_S, tuple(names))
+            except Exception:
+                log.exception("Shotcast Cloud: a league sync couldn't be asked for")
+
+    def _leagues_after_upload(self) -> None:
+        """Paired: rounds went up (cloud_booth): the leagues again, now and once the worker has run."""
+        if self._league_syncs is not None:
+            try:
+                self._league_syncs.uploaded()
+            except Exception:
+                log.exception("Shotcast Cloud: a league sync couldn't be asked for")
+
     def _history_loaded(self, player: str, index: float | None) -> None:
         """A player's history is in: the round's recall reads it afresh, and its handicap index (the
         cloud's, from every round of theirs it counts: the history file has no course layouts to work

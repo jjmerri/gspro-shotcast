@@ -158,6 +158,11 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   days that the history file already holds for every player (unchanged since sent), and of practice
   stretches over 30 days old, which the cloud never has (`cloud_history.forget`):
   the lines, sessions, memory tables, course caches and round records stay. Local backups keep what they had.
+  Paired, the booth also keeps its tenant's leagues in the profile (`cloud_leagues.py`,
+  `logs/leagues/`): each active league's setup and pack (its handicaps, stroke indexes, who has
+  played each week, this bay's rounds with the server's word on each, and the talk facts), fetched
+  when `GET /api/sync` says they moved, and used only as a matching pair (the pack built from that
+  setup's revision). Nothing reads them yet. Self-hosted, nothing is kept or imported.
 - **`stats_web.py`** / **`stats_web.html`** / **`season_analytics.py`** the `stats-web` viewer: a
   localhost-only server that opens `season.db` read-only (its own connection;
   `Store` would insert a session row) and a single-page UI. `season_analytics.py` holds the
