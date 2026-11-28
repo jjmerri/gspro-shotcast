@@ -277,6 +277,11 @@ class SquabbitMixin:
             log.info("Round %s: %s", s["round"], "a league round, the players say" if yes else
                      "not a league round, but it's over (or changed) already: left as it is")
             return
+        self._made_practice(r)
+
+    def _made_practice(self, r: Round) -> None:
+        """A league round the players say is only practice (here, or cloud mode's "League round?",
+        Engine._league_round_answer): practice from here, its shots so far filed as practice."""
         r.make_practice()
         # GSPro's own format, as a practice round started this way would have: the setup screen's, then
         # the scramble its log shows.

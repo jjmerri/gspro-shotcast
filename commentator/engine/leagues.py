@@ -1,9 +1,11 @@
 """A paired booth's leagues: which of the account's leagues a round is for (the pick), taking that
-league up between rounds, and the decision kept with the round (shotcast-cloud's
-docs/dev/league-cloud.md, A2a). A self-hosted booth, or a replay, has none of this: `_pick_round` is
+league up between rounds, the decision kept with the round (shotcast-cloud's
+docs/dev/league-cloud.md, A2a), and "League round?" on screen when the players' answer would decide
+a round the booth can't. A self-hosted booth, or a replay, has none of this: `_pick_round` is
 _classify_round of its league file's league, as before.
 
 Part of Engine (commentator/engine/core.py), which is these parts together."""
+import asyncio
 import os
 import time
 from dataclasses import dataclass, field
@@ -25,6 +27,9 @@ class Pick:
     outcome: str | None
     week_id: str | None = None
     fits: list[str] = field(default_factory=list)   # (the leagues that pass or could: for the log)
+    # Undecided: what the players could confirm, (league, its week's entry, by a misread name?), the
+    # leagues that pass first (_ask_league_round).
+    asks: list[tuple[League, dict, bool]] = field(default_factory=list)
 
 
 class LeaguesMixin:
@@ -98,7 +103,7 @@ class LeaguesMixin:
         if not leagues:
             entry, why = self._classify_round(names, course, holes, league=self._empty_league, at=now)
             return Pick(self._empty_league, entry, why, None)
-        passes, could, whys = [], [], []
+        passes, could, whys, asks = [], [], [], []
         self._played_but = but
         try:
             for lg in leagues:
@@ -108,12 +113,14 @@ class LeaguesMixin:
                         passes.append((lg, entry))
                     else:
                         could.append((lg, "waiting for its pack" if not lg.live else "a newer setup waiting"))
+                        asks.append((lg, entry, False))   # (it passes on what's kept: the players can say)
                     continue
                 whys.append((lg, why))
                 if not lg.live or lg.pending:   # (its data may be about to say otherwise)
                     could.append((lg, "waiting for its pack" if not lg.live else "a newer setup waiting"))
-                elif self._classify_round(names, course, holes, league=lg, fuzzy=True, at=now)[1] is None:
+                elif (got := self._classify_round(names, course, holes, league=lg, fuzzy=True, at=now))[1] is None:
                     could.append((lg, "by a misread name"))
+                    asks.append((lg, got[0], True))
         finally:
             self._played_but = None
         fits = [lg.name for lg, _ in passes] + [f"{lg.name} ({how})" for lg, how in could]
@@ -126,7 +133,9 @@ class LeaguesMixin:
         if not passes and not could:
             why = whys[0][1] if len(whys) == 1 else "; ".join(f"{lg.name}: {w}" for lg, w in whys)
             return Pick(talk, {}, why, NOT_LEAGUE)
-        return Pick(talk, {}, f"which league is undecided: {', '.join(fits)} could be it", UNDECIDED, None, fits)
+        asks = [(lg, e, False) for lg, e in passes] + asks
+        return Pick(talk, {}, f"which league is undecided: {', '.join(fits)} could be it", UNDECIDED, None, fits,
+                    [a for a in asks if a[0].week_of(a[1])])
 
     def _talked_under(self, leagues: list, names: list[str]) -> League:
         """The league a round with no league decided is talked under: the live one that knows most of its
@@ -181,8 +190,9 @@ class LeaguesMixin:
                 log.info("Continuing a round decided for %s week %s", lg.name, entry.get("week"))
                 return Pick(lg, entry, None, cloud_league.LEAGUE, kept["week_id"], [lg.name])
         pick = self._decide_round(names, course, but=uuid)
-        if kept["outcome"] != cloud_league.LEAGUE:   # (it stays as decided: practice)
-            pick = Pick(pick.league, {}, pick.why or f"continued as {kept['outcome']}", kept["outcome"])
+        if kept["outcome"] != cloud_league.LEAGUE:   # (it stays as decided: practice; undecided, it's asked)
+            pick = Pick(pick.league, {}, pick.why or f"continued as {kept['outcome']}", kept["outcome"],
+                        asks=pick.asks if kept["outcome"] == cloud_league.UNDECIDED else [])
         return pick
 
     def _take_up_league(self, league: League) -> None:
@@ -201,35 +211,47 @@ class LeaguesMixin:
 
     def _round_decision(self, r) -> None:
         """A round just started (Engine._start_round): its decision kept with its record, or, for a
-        round a stopped booth left (continued: it has one), the kept one taken up again."""
+        round a stopped booth left (continued: it has one), the kept one taken up again. Undecided,
+        with something the players could confirm, they're asked (_ask_league_round)."""
+        if self._league_ask is not None and self._league_ask["uuid"] != r.uuid:
+            self._withdraw_league_ask(None, "another round started")
         if self._cloud_from is None or self.store is None or r.uuid is None:
             return
         from .. import cloud_league
 
         try:
             kept = cloud_league.decision(self.store.db, r.uuid)
+            pick = self._pick
             if kept is not None:
                 self._resume_decision(r, kept)
+                if kept["outcome"] == cloud_league.UNDECIDED and pick is not None:
+                    self._ask_league_round(r, pick.asks)   # (a question the restart took down)
                 return
-            pick = self._pick
             if pick is None or pick.outcome is None:
                 return
             self._keep_decision(r, pick.outcome, getattr(pick.league, "cloud_id", None), pick.week_id)
+            if pick.outcome == cloud_league.UNDECIDED:
+                self._ask_league_round(r, pick.asks)
         except Exception:
             log.exception("Shotcast Cloud: round %s's league decision couldn't be kept", r.id)
 
     def _keep_decision(self, r, outcome: str | None = None, league_id: str | None = None,
-                       week_id: str | None = None) -> None:
-        """Keep (or, with no `outcome`, bring the teams of) a round's decision up to date."""
+                       week_id: str | None = None, how: str = "auto", asked: list[str] | None = None) -> None:
+        """Keep (or, with no `outcome`, bring the teams of, or add to the leagues asked about) a
+        round's decision up to date. `how`: the booth's checks (auto) or the players' answer (asked).
+        Decided by the booth, a question still up for the round comes down."""
         from .. import cloud_league
 
         if self._cloud_from is None or self.store is None or r.uuid is None:
             return
+        kept = cloud_league.decision(self.store.db, r.uuid)
         if outcome is None:
-            kept = cloud_league.decision(self.store.db, r.uuid)
             if kept is None:
                 return
-            outcome, league_id, week_id = kept["outcome"], kept["league_id"], kept["week_id"]
+            outcome, league_id, week_id, how = kept["outcome"], kept["league_id"], kept["week_id"], kept["how"]
+        elif outcome != cloud_league.UNDECIDED and how == "auto":
+            self._withdraw_league_ask(r, "the booth decided it")
+        asked = sorted({*(kept["asked"] if kept else []), *(asked or [])})
         names, players = {}, {}
         lg = r.league
         if outcome == cloud_league.LEAGUE and getattr(lg, "cloud_id", None) == league_id:
@@ -240,9 +262,10 @@ class LeaguesMixin:
                     if player:
                         players[player] = tid
         cloud_league.keep(self.store.db, r.uuid, outcome, league_id if outcome == cloud_league.LEAGUE else None,
-                          week_id if outcome == cloud_league.LEAGUE else None, names, players)
-        log.info("Round %s: league decision kept: %s%s", r.id, outcome,
-                 f" ({league_id}, week {week_id})" if outcome == cloud_league.LEAGUE else "")
+                          week_id if outcome == cloud_league.LEAGUE else None, names, players, how, asked)
+        log.info("Round %s: league decision kept: %s%s%s", r.id, outcome,
+                 f" ({league_id}, week {week_id})" if outcome == cloud_league.LEAGUE else "",
+                 " (the players' answer)" if how == "asked" else "")
 
     def _resume_decision(self, r, kept: dict[str, Any]) -> None:
         """A continued round goes on as it was decided: the league week it was (when it's the league
@@ -306,3 +329,120 @@ class LeaguesMixin:
         log.info("Round %s: a player added fits week %s, not the round's week %s: undecided", r.id,
                  entry.get("week"), r.schedule.get("week"))
         self._keep_decision(r, UNDECIDED)
+        if getattr(r.league, "week_of", lambda e: None)(entry):
+            self._ask_league_round(r, [(r.league, entry, False)])
+
+
+    # ---- "League round?" ------------------------------------------------------------------------
+
+    def _ask_league_round(self, r, asks: list[tuple[League, dict, bool]]) -> None:
+        """An undecided round the players' answer would decide (a league and week they can confirm:
+        two or more leagues pass, one passes on a stale or soon-replaced setup, one fits by a misread
+        name, a player added moves the week): "League round?" on screen, naming the league(s), week
+        and teams, with a button per league (at most three) and one for practice. Once a round (a
+        restart asks again, its question gone unanswered); never with nothing to confirm, in a
+        replay or self-hosted (no _cloud_from)."""
+        from .. import popup
+
+        if (self._cloud_from is None or not asks or r is None or r.ended or r.uuid is None
+                or r.uuid in self._asked_rounds or r is not self.round):
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return   # (a round started outside the booth's loop: tests)
+        asks = asks[:3]
+        self._asked_rounds.add(r.uuid)
+        course = r.course or "this course"
+        said = [(lg, entry, " and ".join(self._ask_teams(r, lg, fuzzy)) or "this group") for lg, entry, fuzzy in asks]
+        if len(said) == 1:
+            lg, entry, teams = said[0]
+            detail = (f"Is this {teams}'s week {entry.get('week')} round of {lg.name} on {course}? If you're "
+                      "only practising, it's kept as practice: out of the league's standings and league stats.")
+            options = ["Yes, it's league", "No, practice"]
+        else:
+            these = ", or ".join(f"{teams}'s week {entry.get('week')} round of {lg.name}" for lg, entry, teams in said)
+            detail = (f"This could be {these}, on {course}. Which is it? If you're only practising, it's kept as "
+                      "practice: out of the leagues' standings and league stats.")
+            options = [f"{lg.name}, week {entry.get('week')}" for lg, entry, _ in said] + ["Practice"]
+        ask = {"uuid": r.uuid, "asks": asks, "ids": [lg.cloud_id for lg, _, _ in asks], "q": None}
+        self._league_ask = ask
+        self._keep_decision(r, asked=ask["ids"])
+        ask["q"] = popup.Choice("League round?", detail, options,
+                                on_answer=lambda i: loop.call_soon_threadsafe(self._league_round_answer, ask, i),
+                                where=self._popup_where()).show()
+        log.info("Round %s: asking on screen whether it's a league round (%s)", r.id,
+                 "; ".join(f"{lg.name} week {e.get('week')}{' by a misread name' if f else ''}" for lg, e, f in asks))
+
+    @staticmethod
+    def _ask_teams(r, lg, fuzzy: bool) -> list[str]:
+        """The teams the round's players are in `lg` (by OCR's rules for a misread fit)."""
+        def team_of(g: str) -> str | None:
+            player = lg.match_player(g)
+            return lg.player_team.get(player) if player else lg.match_team(g)
+
+        if fuzzy and hasattr(lg, "fuzzy"):
+            with lg.fuzzy():
+                return sorted({t for g in r.roster if (t := team_of(g))})
+        return sorted({t for g in r.roster if (t := team_of(g))})
+
+    def _league_round_answer(self, ask: dict, i: int) -> None:
+        """The players' answer: a league (its index in the question) plays the round as that
+        league's week from here (its teams, strokes and prompts; the shots so far filed as league);
+        practice keeps it practice. Either is the round's decision, made by asking. Too late (the
+        round ended, another began, or the question came down), nothing."""
+        from .. import cloud_league
+
+        if ask is not self._league_ask:
+            return
+        self._league_ask = None
+        r = self.round
+        if r is None or r.uuid != ask["uuid"] or r.ended:
+            log.info("League round? answered after its round: left as it is")
+            return
+        if not isinstance(i, int) or not 0 <= i < len(ask["asks"]):
+            if r.is_league:   # (a week a player added moved: it was league)
+                self._made_practice(r)
+            r.league_if_holes = None
+            self._keep_decision(r, cloud_league.NOT_LEAGUE, how="asked", asked=ask["ids"])
+            log.info("Round %s: practice, the players say", r.id)
+            return
+        lg, entry, fuzzy = ask["asks"][i]
+        if lg is not r.league or fuzzy:
+            self._take_up_league(lg)
+            r.league = lg
+            for g in r.roster:   # (the round's names as this league knows them; a misread one by OCR's rules)
+                player = lg.match_player(g)
+                if player is None and fuzzy:
+                    with lg.fuzzy():
+                        player = lg.match_player(g)
+                r.roster[g] = player
+            self.store.round_players(r.uuid, dict(r.roster), r.slot_names)
+        week = lg.week_of(entry)
+        lg.week_id = week
+        if not (r.is_league and r.schedule is entry):
+            r.make_league(entry, entry.get("hole_count") or r.holes, self.cfg.commentary.round_format)
+            self._restamp_league(r)
+            if r.format == "alternate":
+                self._alternate_tee_finishes(r)
+            self._bg(self._restamp_league_landed(r))
+        self._keep_decision(r, cloud_league.LEAGUE, lg.cloud_id, week, how="asked", asked=ask["ids"])
+        log.info("Round %s: %s week %s, the players say: league from here (%s)", r.id, lg.name, entry.get("week"),
+                 ", ".join(f"{s.label} strokes {s.strokes}" for s in r.sides))
+
+    async def _restamp_league_landed(self, r) -> None:
+        # A shot in flight as they answered was filed as practice before it landed: file it again.
+        await self._drain_shot_tasks(self.cfg.commentary.wrap_wait_seconds)
+        if r.is_league:
+            self._restamp_league(r)
+
+    def _withdraw_league_ask(self, r, why: str) -> None:
+        """The question comes down unanswered (`r`'s, or any with None): the round ended, was decided
+        another way, or another began. No answer, no decision: the round goes as it was."""
+        ask = self._league_ask
+        if ask is None or (r is not None and ask["uuid"] != r.uuid):
+            return
+        self._league_ask = None
+        if ask["q"] is not None:
+            ask["q"].close()
+        log.info("League round? taken down unanswered: %s", why)

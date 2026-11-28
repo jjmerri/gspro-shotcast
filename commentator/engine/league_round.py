@@ -268,23 +268,29 @@ class LeagueRoundMixin:
             from ..cloud_league import LEAGUE
 
             self._keep_decision(r, LEAGUE, r.league.cloud_id, week)
-        if r.shot_floor is not None:
-            self.store.mark_league(r.shot_floor, record=r.uuid)
-            # The league's format can change who a shot is credited to (one profile for an alternate
-            # shot team is both partners): re-stamp the round's shots, gimmes included, the way they'd
-            # have been recorded.
-            anon = set(r.anonymous_players())
-            for player in self.store.players_after(r.shot_floor, record=r.uuid):
-                shared = not r.solo(r.side_for(player)) and (r.format == "scramble" or r.no_scramble
-                                                             or self.gspro.team_scores)
-                self.store.restamp_shots(r.shot_floor, player, fmt=r.player_format(player),
-                                         attributed=player not in anon, shared_ball=shared, record=r.uuid)
+        self._restamp_league(r)
         if r.format == "alternate":
             self._alternate_tee_finishes(r)
         log.info("Round %s: set up for %s holes but quit after week %s's %s: a league round after all (%s)",
                  r.id, self._setup_holes[1] if self._setup_holes else "more", entry.get("week"), done,
                  ", ".join(f"{s.label} strokes {s.strokes}" for s in r.sides))
         return True
+
+    def _restamp_league(self, r: Round) -> None:
+        """A round made a league one partway or at its end (Round.make_league): its shots so far are
+        league shots."""
+        if r.shot_floor is None:
+            return
+        self.store.mark_league(r.shot_floor, record=r.uuid)
+        # The league's format can change who a shot is credited to (one profile for an alternate
+        # shot team is both partners): re-stamp the round's shots, gimmes included, the way they'd
+        # have been recorded.
+        anon = set(r.anonymous_players())
+        for player in self.store.players_after(r.shot_floor, record=r.uuid):
+            shared = not r.solo(r.side_for(player)) and (r.format == "scramble" or r.no_scramble
+                                                         or self.gspro.team_scores)
+            self.store.restamp_shots(r.shot_floor, player, fmt=r.player_format(player),
+                                     attributed=player not in anon, shared_ball=shared, record=r.uuid)
 
     def _alternate_tee_finishes(self, r: Round) -> None:
         """Alternate shot's tee shots finish where the partner's second stroke starts: the practice

@@ -89,7 +89,7 @@ class Question:
         if field is not None:
             field.bind("<Return>", lambda _e: answer(True))
 
-        for text, color, yes in ((self.yes, YES_GREEN, True), (self.no, NO_GREY, False)):
+        for text, color, yes in self._buttons():
             tk.Button(buttons, text=text, bg=color, fg=ON_TEXT, activebackground=color, activeforeground=ON_TEXT,
                       relief="flat", bd=0, padx=unit * 2, pady=unit // 2, cursor="hand2",
                       font=("Segoe UI", -round(unit * 1.1), "bold"),
@@ -121,6 +121,9 @@ class Question:
         _end_loop(root)
 
     # A plain question has no field: its answer is yes or no.
+    def _buttons(self) -> list[tuple[str, str, object]]:
+        return [(self.yes, YES_GREEN, True), (self.no, NO_GREY, False)]
+
     def _field(self, tk, root, frame, unit):
         return None
 
@@ -132,6 +135,20 @@ class Question:
 
 
 _INVALID = object()
+
+
+class Choice(Question):
+    """A question answered by one of several buttons: the answer is the button's index. The last
+    is the way out (grey), the rest the choices (green)."""
+
+    def __init__(self, title: str, detail: str, options: list[str], on_answer: Callable[[int], None],
+                 where: Callable[[], tuple[int, int, int, int]] | None = None) -> None:
+        super().__init__(title, detail, options[0], options[-1], on_answer, where)
+        self.options = list(options)
+
+    def _buttons(self) -> list[tuple[str, str, object]]:
+        last = len(self.options) - 1
+        return [(text, NO_GREY if i == last else YES_GREEN, i) for i, text in enumerate(self.options)]
 
 
 class Entry(Question):

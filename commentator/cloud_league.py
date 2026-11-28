@@ -29,7 +29,9 @@ its name), with what the setup and pack add:
 
 The decision (a round's league and week, "not a league round" or "undecided", and its teams) is kept
 in the profile's season.db (`cloud_league_decisions`, made the first time it's used), so a restarted
-booth resumes it and the upload sends it as the round's hint (`hint`, cloud_rounds.body)."""
+booth resumes it and the upload sends it as the round's hint (`hint`, cloud_rounds.body). With it,
+how it was made (`auto`, the booth's checks, or `asked`, the players' answer to "League round?") and
+the leagues the players were asked about."""
 from __future__ import annotations
 
 import contextlib
@@ -298,39 +300,59 @@ _TABLE = """CREATE TABLE IF NOT EXISTS cloud_league_decisions (
     league_id TEXT,                              -- the league decided for (league)
     week_id TEXT,                                -- its week
     teams TEXT NOT NULL DEFAULT '{}',            -- {"names": {gspro name, casefolded: team id}, "players": {roster name: team id}}
-    at REAL NOT NULL
+    at REAL NOT NULL,
+    how TEXT NOT NULL DEFAULT 'auto',            -- auto (the booth's checks) / asked (the players' answer)
+    asked TEXT NOT NULL DEFAULT '[]'             -- the leagues the players were asked about: [league id]
 )"""
+_ADDED = {"how": "TEXT NOT NULL DEFAULT 'auto'", "asked": "TEXT NOT NULL DEFAULT '[]'"}   # (since A2a's table)
 
 
 def _table(db: sqlite3.Connection) -> bool:
     return db.execute("SELECT 1 FROM sqlite_master WHERE name = 'cloud_league_decisions'").fetchone() is not None
 
 
+def _columns(db: sqlite3.Connection) -> set[str]:
+    return {row[1] for row in db.execute("PRAGMA table_info(cloud_league_decisions)")}
+
+
 def keep(db: sqlite3.Connection, uuid: str, outcome: str, league_id: str | None = None, week_id: str | None = None,
-         names: dict[str, str] | None = None, players: dict[str, str] | None = None) -> None:
+         names: dict[str, str] | None = None, players: dict[str, str] | None = None, how: str = "auto",
+         asked: list[str] | None = None) -> None:
     """A round's decision, kept (replacing what it had)."""
     db.execute(_TABLE)
-    db.execute("INSERT OR REPLACE INTO cloud_league_decisions (uuid, outcome, league_id, week_id, teams, at)"
-               " VALUES (?, ?, ?, ?, ?, ?)",
+    have = _columns(db)
+    for col, kind in _ADDED.items():   # (a table A2a made: the columns since)
+        if col not in have:
+            db.execute(f"ALTER TABLE cloud_league_decisions ADD COLUMN {col} {kind}")
+    db.execute("INSERT OR REPLACE INTO cloud_league_decisions (uuid, outcome, league_id, week_id, teams, at, how, asked)"
+               " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                (uuid, outcome, league_id, week_id,
-                json.dumps({"names": names or {}, "players": players or {}}, sort_keys=True), time.time()))
+                json.dumps({"names": names or {}, "players": players or {}}, sort_keys=True), time.time(),
+                how, json.dumps(sorted(set(asked or [])))))
     db.commit()
 
 
 def decision(db: sqlite3.Connection, uuid: str) -> dict[str, Any] | None:
-    """A round's decision kept: {outcome, league_id, week_id, names, players}, or None."""
+    """A round's decision kept: {outcome, league_id, week_id, names, players, how, asked}, or None."""
     if not _table(db):
         return None
-    row = db.execute("SELECT outcome, league_id, week_id, teams FROM cloud_league_decisions WHERE uuid = ?",
-                     (uuid,)).fetchone()
+    extra = [c for c in _ADDED if c in _columns(db)]
+    row = db.execute(f"SELECT outcome, league_id, week_id, teams{''.join(', ' + c for c in extra)}"
+                     " FROM cloud_league_decisions WHERE uuid = ?", (uuid,)).fetchone()
     if row is None:
         return None
+    got = dict(zip(extra, row[4:]))
     try:
         teams = json.loads(row[3])
     except ValueError:
         teams = {}
+    try:
+        asked = [str(x) for x in json.loads(got.get("asked") or "[]")]
+    except (ValueError, TypeError):
+        asked = []
     return {"outcome": row[0], "league_id": row[1], "week_id": row[2],
-            "names": teams.get("names") or {}, "players": teams.get("players") or {}}
+            "names": teams.get("names") or {}, "players": teams.get("players") or {},
+            "how": got.get("how") or "auto", "asked": asked}
 
 
 def local_played(db: sqlite3.Connection, league: CloudLeague, week_id: str, team: str, but: str | None = None,
@@ -371,15 +393,20 @@ def local_played(db: sqlite3.Connection, league: CloudLeague, week_id: str, team
 def hint(db: sqlite3.Connection, uuid: str, slots: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The upload's `round.league` for a round (shotcast-cloud's league-setup.md, "From the PC"):
     decided, {how: auto, league_id, week_id, teams: {slot id: team id}}; not a league round,
-    {how: auto, league_id: null}; undecided, or no decision (no league loaded), None."""
+    {how: auto, league_id: null}; undecided, or no decision (no league loaded), None. Decided by the
+    players' answer to "League round?": how `asked`, with the leagues they were asked about (`asked`;
+    league_id null is their "Practice"). Asked but not answered sends none: the server would read a
+    hint with no league as a decision (assignment.apply_hint)."""
     d = decision(db, uuid)
     if d is None or d["outcome"] == UNDECIDED:
         return None
+    how = "asked" if d["how"] == "asked" else "auto"
+    asked = {"asked": d["asked"]} if how == "asked" and d["asked"] else {}
     if d["outcome"] == NOT_LEAGUE or not d["league_id"]:
-        return {"how": "auto", "league_id": None}
+        return {"how": how, "league_id": None} | asked
     teams = {}
     for s in slots:
         team = d["players"].get(s.get("player") or "") or d["names"].get(str(s.get("name") or "").casefold())
         if team and s.get("slot_id"):
             teams[s["slot_id"]] = team
-    return {"how": "auto", "league_id": d["league_id"], "week_id": d["week_id"], "teams": teams}
+    return {"how": how, "league_id": d["league_id"], "week_id": d["week_id"], "teams": teams} | asked
