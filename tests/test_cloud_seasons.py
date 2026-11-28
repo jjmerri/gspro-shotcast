@@ -119,14 +119,15 @@ SELF_HOSTED = [
 ]
 
 
-def part_of(history, league=L1, generation=1, trimmed=False):
+def part_of(history, league=L1, generation=1, trimmed=False, unmatched=0):
     """The seasons part the cloud builds from a history.json it imported (shotcast-cloud's
     league_seasons.py): each season but an unfinished current one, named by its year (text), `seq`
-    1 the oldest, newest first."""
+    1 the oldest, newest first; `unmatched`, each season's names no roster person has."""
     past = sorted((s for s in history["seasons"] if s["year"] != history.get("current_year") or s.get("complete")),
                   key=lambda s: s["year"] or 0)
     seasons = [copy.deepcopy(s) | {"seq": n, "name": str(s["year"]) if s["year"] else f"Undated {n}",
-                                   "year": str(s["year"]) if s["year"] else None} for n, s in enumerate(past, 1)]
+                                   "year": str(s["year"]) if s["year"] else None, "unmatched": unmatched}
+               for n, s in enumerate(past, 1)]
     return {"v": 1, "league": league, "generation": generation, "trimmed": trimmed, "seasons": seasons[::-1]}
 
 
@@ -205,8 +206,8 @@ def test_an_undated_season_is_an_earlier_one_never_this_seasons():
     only = CloudHistory(part_of({"current_year": None, "seasons": [file["seasons"][1],
                                                                     copy.deepcopy(file["seasons"][1])]}))
     assert only.team_facts("Birdies", ["Kim Ode"]) == ["In an earlier season Birdies finished 2nd of 2 teams."]
-    assert only.team_facts("Hammers", ["Pat Lee", "Sam Roe"])[0] == (   # (two of them: said once)
-        "Hammers won the league in an earlier season, so they're the defending champions.")
+    assert only.team_facts("Hammers", ["Pat Lee", "Sam Roe"])[0] == (   # (two of them: said once, not defended)
+        "Hammers won the league in an earlier season.")
 
 
 def _flighted():
@@ -255,6 +256,66 @@ def test_no_new_pairing_or_newcomer_line_without_every_earlier_season(part):
         assert said == []
 
 
+@pytest.mark.parametrize("unmatched", [1, None])
+def test_a_name_the_roster_doesnt_link_or_isnt_said_to_means_no_newcomer_line(unmatched):
+    # "Pat Smith" imported, "Patrick Smith" on the roster: never "new to the league"
+    file = {"current_year": None, "seasons": [
+        {"year": 2025, "team_count": 1, "complete": True, "points_table": [], "payouts": [],
+         "teams": [team("PS/KO", ["Pat Smith", "Kim Ode"], [week(1, 9, 1, "scramble")], 1)], "awards": []}]}
+    part = part_of(file, unmatched=unmatched or 0)
+    if unmatched is None:
+        del part["seasons"][0]["unmatched"]
+    cloud = CloudHistory(part)
+    assert not cloud.newcomers
+    assert cloud.team_facts("Hammers", ["Patrick Smith", "Kim Ode"]) == [
+        "Kim Ode finished 1st in 2025 playing with Pat Smith."]
+    assert CloudHistory(part_of(file)).team_facts("Hammers", ["Patrick Smith", "Kim Ode"])[:2] == [
+        "Hammers are a new pairing this season.", "Patrick Smith is new to the league this season."]
+
+
+def test_a_team_count_of_0_counts_the_teams():
+    file = {"current_year": None, "seasons": [
+        {"year": 2025, "team_count": 0, "complete": True, "points_table": [], "payouts": [],
+         "teams": [team("A", ["Pat Lee"], [], 2), team("B", ["Kim Ode"], [], 1)], "awards": []}]}
+    assert CloudHistory(part_of(file)).team_facts("Pat", ["Pat Lee"]) == ["In 2025 Pat finished 2nd of 2 teams."]
+
+
+def test_no_defending_champions_when_the_latest_earlier_season_is_undated():
+    won = {"complete": True, "points_table": [], "payouts": [], "awards": [], "team_count": 1,
+           "teams": [team("PL/SR", ["Pat Lee", "Sam Roe"], [week(1, 9, 1, "scramble")], 1)]}
+    seasons = [won | {"seq": 2, "name": "Undated 1", "year": None, "unmatched": 0},
+               won | {"seq": 1, "name": "2024", "year": "2024", "unmatched": 0}]
+    cloud = CloudHistory({"v": 1, "league": L1, "generation": 1, "trimmed": False, "seasons": seasons})
+    assert cloud.team_facts("Hammers", ["Pat Lee", "Sam Roe"])[0] == (
+        "Hammers won the league in 2024 and an earlier season.")
+    # (a dated latest season still defends)
+    seasons[0] |= {"year": "2025", "name": "2025"}
+    assert CloudHistory({"seasons": seasons}).team_facts("Hammers", ["Pat Lee", "Sam Roe"])[0] == (
+        "Hammers won the league in 2024 and 2025, so they're the defending champions.")
+
+
+def test_an_unknown_place_course_week_or_format_is_left_out_not_said():
+    file = {"current_year": None, "seasons": [
+        {"year": 2025, "team_count": 2, "complete": True, "points_table": [], "payouts": [],
+         "teams": [team("PL/SR", ["Pat Lee", "Sam Roe"], [
+             {"week": None, "points": 9, "place": 1, "tied": False, "course": "Pebble Beach", "format": None},
+             {"week": 3, "points": 9, "place": 2, "tied": False, "course": None, "format": "scramble"}], None),
+                   team("KO", ["Kim Ode"], [week(1, 1, 2, "scramble", "Pebble Beach")], None)], "awards": []}]}
+    cloud = CloudHistory(part_of(file))
+    hammers = cloud.team_facts("Hammers", ["Pat Lee", "Sam Roe"], "scramble", "Pebble Beach")
+    assert hammers == [
+        "Hammers have won or tied for first in 1 league weeks over 1 season.",
+        "In 1 earlier scramble weeks Hammers averaged about 2nd place; best: 2nd in 2025.",
+        "PL and SR played Pebble Beach in 2025 and placed 1st."]
+    mixed = cloud.team_facts("Mixed", ["Pat Lee", "Kim Ode"])
+    assert mixed == ["Mixed are a new pairing this season."]   # (no "finished unknown in 2025")
+    said = " ".join(hammers + mixed)
+    assert "unknown" not in said and "None" not in said
+    # (a history file says them as ever)
+    home = History(file).team_facts("Hammers", ["Pat Lee", "Sam Roe"], "scramble", "Pebble Beach")
+    assert "In 2025 Hammers finished unknown of 2 teams." in home and any("(week None, None)" in f for f in home)
+
+
 # ---- the part's shape -----------------------------------------------------------------------------
 
 @pytest.mark.parametrize("bad", [
@@ -267,10 +328,27 @@ def test_no_new_pairing_or_newcomer_line_without_every_earlier_season(part):
     {"seasons": [{"seq": 1, "year": "2025", "teams": [{"label": "A", "players": [], "weeks": [{"week": 1}]}]}]},
     {"seasons": [{"seq": 1, "year": "2025", "teams": [], "awards": [{"kind": "ctp", "player": None}]}]},
     {"seasons": [{"seq": 1, "year": "2025", "teams": [], "payouts": [3]}]},
+] + [{"seasons": [{"seq": 1, "year": "2025", "teams": [team("A", [], [w], 1)]}]} for w in (
+    {k: v for k, v in week(1, 1, 1, "scramble").items() if k != drop} for drop in ("tied", "week", "course", "place",
+                                                                                     "format")
+)] + [{"seasons": [{"seq": 1, "year": "2025", "teams": [team("A", [], [week(1, 1, 1, "scramble") | bad], 1)]}]}
+      for bad in ({"tied": None}, {"tied": 1}, {"week": "1"}, {"course": 3}, {"format": 1}, {"place": True})
+] + [
+    {"seasons": [{"seq": 1, "year": "2025", "teams": [team("A", [], [], 1) | {"flight": 3}]}]},
+    {"seasons": [{"seq": 1, "year": "2025", "teams": [], "flights": {"fl_a": None}}]},
+    {"seasons": [{"seq": 1, "year": "2025", "teams": [], "flights": ["A"]}]},
+    {"seasons": [{"seq": 1, "year": "2025", "teams": [], "unmatched": -1}]},
+    {"seasons": [{"seq": 1, "year": "2025", "teams": [], "unmatched": True}]},
 ])
 def test_a_part_that_isnt_whole_is_refused(bad):
     good = part_of(HISTORY)
     assert cloud_leagues.check_seasons(good, L1) is good
+    flighted = {"v": 1, "league": L1, "generation": 1, "seasons": [_flighted() | {"unmatched": 2}]}
+    assert cloud_leagues.check_seasons(flighted, L1) is flighted
+    unsaid = part_of(HISTORY)
+    for season in unsaid["seasons"]:
+        del season["unmatched"]
+    assert cloud_leagues.check_seasons(unsaid, L1) is unsaid
     with pytest.raises(cloud_leagues.Bad):
         cloud_leagues.check_seasons(good | bad, L1)
 
@@ -363,7 +441,7 @@ def test_a_404_not_found_forgets_the_league_and_no_seasons_keeps_whats_held(pair
 @pytest.mark.parametrize("answer", [
     httpx.Response(500, json={"detail": "boom"}),
     httpx.Response(404, text="<html>a proxy's page</html>"),
-    httpx.Response(200, json={"v": 2, "league": L1}),
+    httpx.Response(200, json={"v": 1, "league": L1, "generation": 2, "seasons": [{"seq": 1}]}),
     httpx.Response(200, text="not json"),
 ])
 def test_a_failed_seasons_call_keeps_the_part_held(paired_up, answer):
@@ -377,6 +455,75 @@ def test_a_failed_seasons_call_keeps_the_part_held(paired_up, answer):
     assert done.failed == [L1] and _seasons(prof) == {L1: (1, ["2025", "2024", "2023"])} and set(_pairs(prof)) == {L1}
     _sync(prof, set(lg.leagues))
     assert _seasons(prof)[L1][0] == 2
+
+
+def test_a_generation_that_doesnt_come_is_asked_for_once_a_run(paired_up):
+    prof, lg, _ = paired_up
+    lg.add(L1)
+    lg.seasons[L1] = {"gen": 1, "seasons": []}
+    asked = set()
+    _sync(prof, asked)
+    lg.fetched()
+    lg.seasons[L1]["gen"] = 2
+    lg.answers[SEASONS1] = httpx.Response(500, json={"detail": "boom"})
+    assert _sync(prof, asked).failed == [L1]
+    lg.fetched()
+    assert _sync(prof, asked).failed == [] and lg.fetched() == []   # (not again this run)
+    lg.seasons[L1]["gen"] = 3   # (another generation: asked for)
+    _sync(prof, asked)
+    assert lg.fetched() == [(SEASONS1, '"1"')] and _seasons(prof)[L1][0] == 3
+
+
+def test_a_part_of_a_format_this_pc_doesnt_read_is_left_and_isnt_a_failure(paired_up):
+    prof, lg, _ = paired_up
+    lg.add(L1)
+    lg.seasons[L1] = {"gen": 1, "seasons": []}
+    _sync(prof)
+    lg.seasons[L1]["gen"] = 2
+    lg.answers[SEASONS1] = httpx.Response(200, json={"v": 2, "league": L1, "generation": 2})
+    done = _sync(prof, set(lg.leagues))
+    assert done.failed == [] and done.seasons == [] and _seasons(prof) == {L1: (1, [])}
+
+
+def test_a_304_keeps_the_part_and_refreshes_when_it_was_known_current(paired_up):
+    prof, lg, _ = paired_up
+    lg.add(L1)
+    lg.seasons[L1] = {"gen": 1, "seasons": part_of(HISTORY)["seasons"]}
+    t0 = time.time()
+    _sync(prof, now=lambda: t0)
+    # (the entry says another generation than the sync: it's asked for with the ETag held, and the
+    # cloud says it hasn't changed)
+    kept = json.loads((_folder(prof) / "setups.json").read_text())
+    kept["leagues"][L1]["seasons"]["generation"] = 0
+    (_folder(prof) / "setups.json").write_text(json.dumps(kept))
+    lg.fetched()
+    done = _sync(prof, set(lg.leagues), now=lambda: t0 + 1000)
+    assert lg.fetched() == [(SEASONS1, '"1"')] and done.seasons == [] and done.failed == []
+    held = json.loads((_folder(prof) / "setups.json").read_text())["leagues"][L1]["seasons"]
+    assert held["checked"] == t0 + 1000 and _seasons(prof)[L1][1] == ["2025", "2024", "2023"]
+
+
+@pytest.mark.parametrize("damage", ["missing", "unreadable"])
+def test_a_part_file_gone_at_an_unchanged_generation_is_fetched_again_without_its_etag(paired_up, damage):
+    prof, lg, _ = paired_up
+    lg.add(L1)
+    lg.seasons[L1] = {"gen": 1, "seasons": part_of(HISTORY)["seasons"]}
+    _sync(prof)
+    path = _folder(prof) / f"{L1}.seasons.json"
+    if damage == "missing":
+        path.unlink()
+    else:
+        path.write_text("{torn")
+    assert _seasons(prof) == {}
+    lg.fetched()
+    done = _sync(prof, set(lg.leagues))
+    assert lg.fetched() == [(SEASONS1, None)] and done.seasons == [L1] and set(_seasons(prof)) == {L1}
+
+
+def test_the_held_allowances_are_said_by_what_they_hold():
+    assert cloud_leagues.held_text({L1: 60.0, f"{L2}/seasons": 90.0}) == (
+        f"pack allowance for {L1} and seasons allowance for {L2}")
+    assert cloud_leagues.held_text({f"{L1}/seasons": 1.0}) == f"seasons allowance for {L1}"
 
 
 def test_a_seasons_429_holds_only_that_part(paired_up):

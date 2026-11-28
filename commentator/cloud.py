@@ -1581,8 +1581,8 @@ def main(argv: list[str] | None = None) -> None:
                   + (f" (and {len(done.seasons)} seasons part(s))" if done.seasons else "")
                   + f", {len(done.dropped)} forgotten; {done.pairs} ready")
             if done.held:
-                print(f"Packs or seasons parts not asked for (the allowance is spent; try again in "
-                      f"{int(max(done.held.values()))}s): {', '.join(done.held)}")
+                print(f"Not asked for: the {cloud_leagues.held_text(done.held)} is spent; try again in "
+                      f"{int(max(done.held.values()))}s")
             if done.failed:
                 sys.exit(f"Not brought up to date (what's kept stays): {', '.join(done.failed)}")
         elif a.cmd == "unpair":

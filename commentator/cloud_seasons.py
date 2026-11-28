@@ -12,9 +12,14 @@ history.json's seasons do, with these differences:
   and max() work whatever the names;
 - a season's flights are read (History's flight hook): "won the A flight in 2025", "finished 2nd of
   6 teams in the A flight";
-- no part held, a trimmed one (its oldest seasons left out) or one with no season: no "new pairing"
-  or "new to the league" line, which only every earlier season could tell;
-- a season with no team count counts its teams.
+- no "new pairing" or "new to the league" line unless every earlier season is held and every name
+  in them is a roster person's: not with no part held, a trimmed one (its oldest seasons left out),
+  one with no season, or a season with names the roster doesn't link (`unmatched` above 0, or not
+  said): "Pat Smith" imported is never "Patrick Smith" on the roster, who'd be called new;
+- an unknown place, course, week or format is left out (no "finished unknown", "at None");
+- no "defending champions" when the latest earlier season is undated (its order among the dated
+  ones is the import's guess);
+- a season with no team count (or 0) counts its teams.
 """
 from __future__ import annotations
 
@@ -60,20 +65,24 @@ class SeasonLabel(str):
 
 class CloudHistory(History):
     """A league's earlier seasons from its seasons part (cloud_leagues.check_seasons has checked it;
-    None: no part held). Every season is an earlier one, newest first; a season with no team count
-    counts its teams."""
+    None: no part held). Every season is an earlier one, newest first."""
     flights = True
+    unknowns = False
 
     def __init__(self, part: dict[str, Any] | None) -> None:
         seasons = []
         for s in sorted((part or {}).get("seasons") or [], key=lambda s: s["seq"], reverse=True):
             seasons.append(s | {"year": SeasonLabel(s["year"] if s.get("year") else UNDATED, s["seq"]),
-                                "team_count": s["team_count"] if s.get("team_count") is not None
-                                else len(s.get("teams") or [])})
+                                "team_count": s.get("team_count") or len(s.get("teams") or [])})
         super().__init__({"current_year": None, "seasons": seasons})
         self.held = part is not None
         self.trimmed = bool((part or {}).get("trimmed"))
-        self.newcomers = self.held and not self.trimmed and bool(seasons)
+        self.newcomers = (self.held and not self.trimmed and bool(seasons)
+                          and all(s.get("unmatched") == 0 for s in seasons))
+
+    def _defends(self, titles: list) -> bool:
+        latest = max(s["year"] for s in self.past())
+        return str(latest) != UNDATED and super()._defends(titles)
 
     def past(self) -> list[dict]:
         return list(self.seasons)

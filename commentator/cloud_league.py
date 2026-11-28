@@ -107,7 +107,9 @@ class CloudLeague(League):
                     json.dumps((pack or {}).get("rounds"), sort_keys=True), "ctp" in (pack or {}),
                     (seasons or {}).get("generation"))
         self.setup = setup
-        from .cloud_seasons import CloudHistory   # (here: the uploader reads leagues without History's imports)
+        # (imported here, not at the top: the uploader imports this module for its hint, and needn't
+        # load History's imports)
+        from .cloud_seasons import CloudHistory
 
         self.history = CloudHistory(seasons)   # (its earlier seasons: the seasons part's)
         self.week_id: str | None = None   # the week a round was decided for: its handicaps (Engine._pick_round)
