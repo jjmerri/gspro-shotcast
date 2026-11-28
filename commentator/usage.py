@@ -68,6 +68,13 @@ def audio_summary(stats: dict) -> str:
 
 
 def estimate_cost(model: str, r: dict) -> float:
+    # Whether the row's prompt tokens include the cached ones (OpenAI's and OpenRouter's do, Anthropic's
+    # don't): by its provider, else (no provider, e.g. a fresh reply) by the id.
+    cache_inside = r["provider"] in ("openai", "openrouter") if r.get("provider") else "/" in model
+    if "/" in model:   # an OpenRouter id: openai/gpt-6-luna, anthropic/claude-haiku-5.5
+        model = model.split("/", 1)[1].split(":", 1)[0]
+        if model.startswith("claude-"):
+            model = model.replace(".", "-")
     oa = next((p for prefix, p in OPENAI_PRICES.items() if model.startswith(prefix)), None)
     if oa:
         inp, out, cached_price = oa
@@ -81,6 +88,10 @@ def estimate_cost(model: str, r: dict) -> float:
     price = next((p for prefix, p in PRICES.items() if model.startswith(prefix)), None)
     if not price:
         return 0.0
+    if cache_inside:
+        # These (Anthropic's) rates expect prompt tokens without the cached ones.
+        cached = (r.get("cache_read_tokens") or 0) + (r.get("cache_write_tokens") or 0)
+        r = {**r, "input_tokens": max((r.get("input_tokens") or 0) - cached, 0)}
     inp, out, read = (*price, 0.1)[:3]
     return (
         (r.get("input_tokens") or 0) * inp
@@ -88,6 +99,13 @@ def estimate_cost(model: str, r: dict) -> float:
         + (r.get("cache_write_tokens") or 0) * inp * 1.25
         + (r.get("output_tokens") or 0) * out
     ) / 1_000_000
+
+
+def call_cost(model: str, r: dict) -> float:
+    """A model call's USD: what the provider billed when it said (OpenRouter), else the estimate."""
+    if r.get("cost_usd") is not None:
+        return r["cost_usd"]
+    return estimate_cost(model, r)
 
 
 class UsageLog:
@@ -115,9 +133,11 @@ class UsageLog:
             "cache_write_tokens": result.cache_write_tokens,
             "latency_s": round(result.latency_seconds, 2),
         }
-        if llm.provider == "openai":
+        if llm.provider in ("openai", "openrouter"):
             row["service_tier"] = llm.cfg.service_tier
-        row["est_cost_usd"] = round(estimate_cost(llm.model, row), 6)
+        if result.cost_usd is not None:
+            row["cost_usd"] = result.cost_usd   # billed (OpenRouter), not estimated
+        row["est_cost_usd"] = round(call_cost(llm.model, row), 6)
         self.write(row)
 
     def record_jev(self, kind: str, model: str, input_tokens: int | None, output_tokens: int | None,
@@ -174,7 +194,8 @@ def summarize(log_dir: str, weeks: int = 12, as_model: str | None = None) -> str
         else:
             d["calls"] += 1
             d["latency"] += r.get("latency_s") or 0
-            d["llm"][r.get("provider", "?")] += estimate_cost(as_model or r.get("model", ""), r)
+            d["llm"][r.get("provider", "?")] += (estimate_cost(as_model, r) if as_model
+                                                 else call_cost(r.get("model", ""), r))
             d["models"].add(f'{r.get("provider")}:{r.get("model")}')
     out = ["date        calls  avg_lat  llm_cost (by provider)            voice_cost  voiced/aired min"
            "  stalls  first_audio p50/p90  line_wait p50/p90  dropped"]
@@ -193,6 +214,7 @@ def summarize(log_dir: str, weeks: int = 12, as_model: str | None = None) -> str
             + f'  {stalls:>7}  {first:>19}  {wait:>17}  {d["dropped"]:>7}'
         )
     priced = f" (model calls priced as {as_model})" if as_model else ""
-    out.append("\nCosts are estimates from list prices; voice requests that never answered are counted as free.")
+    out.append("\nCosts are estimates from list prices (OpenRouter calls: what it billed); voice requests that never "
+               "answered are counted as free.")
     out.append(f"Last night x {weeks} weeks{priced}: ${total[max(total)] * weeks:.2f}")
     return "\n".join(out)

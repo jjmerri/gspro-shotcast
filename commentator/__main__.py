@@ -674,10 +674,12 @@ async def cmd_check(cfg: Config, args) -> None:
              **({"chat": cfg.llm.chat} if cfg.chat.enabled else {})}
     by_model: dict[tuple, tuple[list[str], object]] = {}
     for role, llm_cfg in roles.items():
-        key = (llm_cfg.provider, llm_cfg.model, llm_cfg.base_url)
+        # Effort, tier and OpenRouter routing (which hosts may serve it) can each be refused: test each mix.
+        route = json.dumps(llm_cfg.openrouter, sort_keys=True) if llm_cfg.openrouter else None
+        key = (llm_cfg.provider, llm_cfg.model, llm_cfg.base_url, llm_cfg.effort, llm_cfg.service_tier, route)
         by_model.setdefault(key, ([], llm_cfg))[0].append(role)
     failed = False
-    for (provider, model, _), (names, llm_cfg) in by_model.items():
+    for (provider, model, *_), (names, llm_cfg) in by_model.items():
         label = f"{'/'.join(names)}: {provider}:{model}"
         try:
             llm = build_llm(llm_cfg)

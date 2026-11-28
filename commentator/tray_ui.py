@@ -376,6 +376,8 @@ def check_key(name: str, values: dict[str, str], cfg, paired: bool = False) -> s
     if name == "ANTHROPIC_API_KEY":
         return _http_check("GET", "https://api.anthropic.com/v1/models",
                            headers={"x-api-key": v, "anthropic-version": "2023-06-01"})
+    if name == "OPENROUTER_API_KEY":
+        return _http_check("GET", "https://openrouter.ai/api/v1/key", headers={"Authorization": f"Bearer {v}"})
     if name == "GOOGLE_TTS_API_KEY":
         return _http_check("GET", "https://texttospeech.googleapis.com/v1/voices",
                            params={"languageCode": "en-US", "key": v})
@@ -554,6 +556,7 @@ CONFIG_FIELDS: list[tuple[str, str, tuple[str, ...], str, str]] = [
 ENV_FIELDS: list[tuple[str, str, str, bool, bool]] = [
     ("API keys", "OpenAI (voices, live lines)", "OPENAI_API_KEY", True, True),
     ("API keys", "Anthropic (Claude)", "ANTHROPIC_API_KEY", True, True),
+    ("API keys", "OpenRouter (any model, provider: openrouter)", "OPENROUTER_API_KEY", True, True),
     ("API keys", "Google Text-to-Speech", "GOOGLE_TTS_API_KEY", True, True),
     ("API keys", "Azure Speech", "AZURE_SPEECH_KEY", True, True),
     ("API keys", "TypeSafe (Jev minimap read)", "TYPESAFE_API_KEY", True, False),

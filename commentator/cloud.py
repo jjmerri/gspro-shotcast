@@ -86,7 +86,7 @@ CARRIED = ("personas", "llm", "tts", "source", "screen", "commentary", "news", "
            "putt_read", "minimap", "overlay", "health", "process_priority", "max_cpu_cores", "perf_log")
 # The .env keys a profile gets at pair time: the AI and voice services' (the booth still calls them
 # from the PC). Nothing else (AWS, ntfy, Squabbit, SuperSaaS, OBS, TypeSafe) is copied.
-ENV_KEYS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_TTS_API_KEY", "AZURE_SPEECH_KEY")
+ENV_KEYS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_TTS_API_KEY", "AZURE_SPEECH_KEY", "OPENROUTER_API_KEY")
 # Also read from a profile's .env (never seeded into it, nor offered in the paired tray's settings): the
 # PC's own OBS's WebSocket password, for the live stream to Shotcast Cloud (cloud_stream), set there by hand.
 LOCAL_ENV_KEYS = ("OBS_WEBSOCKET_PASSWORD",)
@@ -102,7 +102,7 @@ LIFECYCLE = ("run", "tray")          # <home>/<who>.lock: held by a paired booth
 # Inherited from the environment Shotcast was started in, and removed from it when paired (clean_env),
 # so a paired booth only uses its profile's .env: the AI and voice services' keys and endpoint
 # overrides, and the self-hosted booth's services' (AWS, ntfy, Squabbit, SuperSaaS, OBS, TypeSafe).
-SCRUBBED = ("OPENAI_", "ANTHROPIC_", "CLAUDE_", "GOOGLE_", "GEMINI_", "GCLOUD_", "AZURE_", "SPEECH_",
+SCRUBBED = ("OPENAI_", "OPENROUTER_", "ANTHROPIC_", "CLAUDE_", "GOOGLE_", "GEMINI_", "GCLOUD_", "AZURE_", "SPEECH_",
             "ELEVENLABS_", "AWS_", "BOTO_", "NTFY_", "SQUABBIT_", "SUPERSAAS_", "OBS_", "TYPESAFE_")
 # The switch for everything Shotcast Cloud in this app. Shotcast Cloud isn't open yet, so it's off:
 # nothing here runs, a pairing file (a developer's) is ignored, and Shotcast is the self-hosted one,

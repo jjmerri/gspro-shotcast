@@ -145,6 +145,16 @@ you can start with one and switch later.
 | **One key: Claude + local voices** (the commented "one key" block, plus `tts.provider: kokoro`) | Anthropic | text calls only | One account, and no voice bill, which is most of the default's cost. Kokoro voices are plainer (no delivery direction) and run on the PC's CPU next to GSPro. Claude Haiku on the fast calls kept every deadline in a scripted test round (flight branches ~2-3 s, mid-flight lines ~1 s); it hasn't had the default's live mileage |
 | **Fully local**: Ollama (`qwen3:8b`) + Kokoro | none | $0 | Nothing leaves the PC, but slower and plainer on a typical sim PC; a vision model for the hazard read needs ~8-10 GB of free VRAM next to GSPro, or go without it |
 
+**OpenRouter** (`provider: openrouter`, `OPENROUTER_API_KEY`) can serve any of the text calls,
+from any vendor, on one key and one bill: see the commented OpenRouter block in
+`config.example.yaml`. `model` is OpenRouter's `vendor/model` id, and the optional `openrouter`
+setting is its provider routing object, sent as is (e.g. `{order: [anthropic], allow_fallbacks:
+false}` to keep a Claude model on Anthropic's own servers; `require_parameters: true` to skip hosts
+that can't do strict JSON output). `effort` goes out as OpenRouter's `reasoning.effort`;
+`service_tier` only when set. Usage rows record what OpenRouter billed. It doesn't cover the voices
+(OpenAI, Google and Azure keep their own keys) or the Jev minimap read, which uses TypeSafe's own
+question API (`TYPESAFE_API_KEY`); OpenRouter only offers Jev as a chat model.
+
 The voices are where the money goes, so the "one key" setup is the cheap cloud option, and it
 is the least to sign up for. Keeping OpenAI for voices only (Claude for the text) works too: put
 just the `tts` block back on `openai`.

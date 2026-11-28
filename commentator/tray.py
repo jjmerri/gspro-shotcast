@@ -625,7 +625,7 @@ class Tray:
         path.write_text(set_commentary(path.read_text(encoding="utf-8"), on), encoding="utf-8")
         self.settings_saved()
         env = (self.home / ".env").read_text(encoding="utf-8") if (self.home / ".env").exists() else ""
-        if on and not (env_value(env, "OPENAI_API_KEY") or env_value(env, "ANTHROPIC_API_KEY")):
+        if on and not any(env_value(env, k) for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY")):
             self.info("The AI booth is on, but it needs API keys to talk: add them in Settings (API keys), "
                       "save and restart the booth. Until then it records shots as before.")
             self.settings("API keys")
