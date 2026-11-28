@@ -10,7 +10,8 @@ all, and the booth reads the empty League, as before.
 A CloudLeague is a League read from the setup (prior art's league_data: no IDs, a team's flight by
 its name), with what the setup and pack add:
 - the IDs a round's hint names (`cloud_id`, each team's and week's), and the flights;
-- **exact matching only** (`match_player`, `match_team`: a name, GSPro name or alias, ignoring case):
+- **exact matching only** (`match_player`, `match_team`: a name, GSPro name or alias, ignoring case;
+  a HUD player box's text is cut at its score marker first, as the engine's _gspro_name cuts it):
   none of the booth's many match calls can fall back to a contains or a close spelling, so a
   walk-in's near name never picks a league, a team or a member's history. `fuzzy()` lends the base
   class's rules for one question: could a league fit by an OCR read (then the round is undecided);
@@ -18,12 +19,12 @@ its name), with what the setup and pack add:
   net isn't scored, as on the server, never the booth's own index), and the week's stroke index
   candidates (`week_indexes`);
 - the dates as the server reads them: a week has **started** when its start_date is no later than
-  the PC's local date 14 hours on (the hint's rule); it's **open** while its end_date isn't before
-  the league's day (its time zone's date, else the PC's local date: never stricter than the server,
-  which counts a late round with the week's frozen handicaps);
+  the UTC date 14 hours on (the hint's rule, the server's assignment.apply_hint); it's **open** while
+  its end_date isn't before the league's day (its time zone's date, else the PC's local date: never
+  stricter than the server, which counts a late round with the week's frozen handicaps);
 - `played`: whether a team has a round the server counts for a week (the pack's `played`, which
   counts an abandoned league round as the server does, plus this bay's own rounds decided for the
-  week that the pack doesn't list yet: `local_played`).
+  week that the pack doesn't list yet and the worker may not have run for: `local_played`).
 `prompt_text` leaves the setup's cloud-only keys out.
 
 The decision (a round's league and week, "not a league round" or "undecided", and its teams) is kept
@@ -35,6 +36,7 @@ import contextlib
 import datetime
 import json
 import logging
+import re
 import sqlite3
 import time
 from collections.abc import Callable, Iterator
@@ -45,7 +47,8 @@ from .league import League
 
 log = logging.getLogger(__name__)
 
-STARTED_AHEAD_H = 14   # a week has started by the PC's local date this many hours on (the server's hint rule)
+STARTED_AHEAD_H = 14   # a week has started by the UTC date this many hours on (the server's hint rule)
+REFUSED_DAYS = 7       # a round the cloud refused (or that keeps failing) counts as played this long
 # The setup's keys the booth's commentators don't need (IDs and the scoring's settings).
 CLOUD_ONLY = ("flights", "handicap_updates", "handicap_allowances", "points_table", "timezone", "stroke_index")
 
@@ -78,12 +81,20 @@ class CloudLeague(League):
     """One of the account's leagues, from its kept setup and (live) pack."""
 
     def __init__(self, league_id: str, setup: dict[str, Any], pack: dict[str, Any] | None = None,
-                 name: str | None = None, default: bool = False) -> None:
+                 name: str | None = None, default: bool = False, revision: int | None = None,
+                 pending: bool = False) -> None:
         data = league_data(setup)
         if not str(data.get("league_name") or "").strip() and name:
             data["league_name"] = name
         super().__init__(data)
         self.cloud_id, self.pack, self.default = league_id, pack, default
+        # What it was read from (Engine._leagues keeps one object while this is the same), and whether
+        # a newer setup is waiting for its pack (`pending`: its data may be about to change).
+        self.revision, self.pending = revision, pending
+        # (a pack's generation is the server's build; this bay's round list and the Booth's talk can
+        # differ within one, as its ETag says)
+        self.key = (league_id, revision, (pack or {}).get("generation"), pack is not None, pending,
+                    json.dumps((pack or {}).get("rounds"), sort_keys=True), "ctp" in (pack or {}))
         self.setup = setup
         self.week_id: str | None = None   # the week a round was decided for: its handicaps (Engine._pick_round)
         self._fuzzy = False
@@ -129,7 +140,11 @@ class CloudLeague(League):
             self._fuzzy = was
 
     def match_player(self, text: str | None) -> str | None:
-        return super().match_player(text) if self._fuzzy else self.exact_player(text)
+        """Exactly a player's name, GSPro name or alias: the text, or a HUD player box's name in it
+        (cut at the score or shot marker, "MikeD E Shot 1" -> "MikeD")."""
+        if self._fuzzy:
+            return super().match_player(text)
+        return self.exact_player(text) or (self.exact_player(_box_name(text)) if text else None)
 
     def match_team(self, text: str | None) -> str | None:
         if self._fuzzy:
@@ -207,7 +222,9 @@ class CloudLeague(League):
 
     @staticmethod
     def started_by(now: float) -> str:
-        return time.strftime("%Y-%m-%d", time.localtime(now + STARTED_AHEAD_H * 3600))
+        """The latest start_date of a week that has started: the UTC date 14 hours on, as the server
+        keeps a hint's week (by the latest day it is anywhere)."""
+        return datetime.datetime.fromtimestamp(now + STARTED_AHEAD_H * 3600, datetime.timezone.utc).date().isoformat()
 
     def open_weeks(self, fits: Callable[[dict[str, Any]], bool], now: float) -> tuple[list[dict[str, Any]], str | None]:
         """The weeks a round on a course can be for (`fits`: the week is on it), open and started,
@@ -244,6 +261,12 @@ class CloudLeague(League):
         return yaml.safe_dump(notes, sort_keys=False, allow_unicode=True)
 
 
+def _box_name(text: str) -> str:
+    """GSPro's name in the player box: cut at the score or shot marker (engine.common._gspro_name's
+    rule, kept here so the uploader needn't import the engine)."""
+    return re.split(r"\s+(?:(?:E|[+-]\d+|Shot|\d+(?:st|nd|rd|th))\b|\()", text.strip(), maxsplit=1)[0].strip()
+
+
 def load(logs: str | Path, bound: list | tuple, default: str | None = None,
          now: float | None = None) -> list[CloudLeague]:
     """The booth's leagues: every active league with a setup kept for this pairing, live (a matching
@@ -259,7 +282,9 @@ def load(logs: str | Path, bound: list | tuple, default: str | None = None,
         else:
             setup, pack = entry["setup"], None
         try:
-            out.append(CloudLeague(league_id, setup, pack, name=entry.get("name"), default=league_id == default))
+            out.append(CloudLeague(league_id, setup, pack, name=entry.get("name"), default=league_id == default,
+                                   revision=entry["revision"] if pack is None else setup_entry["revision"],
+                                   pending=bool(entry.get("next"))))
         except Exception as e:   # noqa: BLE001 - a setup this app can't read: that league is left out
             log.warning("Shotcast Cloud: league %s's setup can't be read (%s); left out", league_id, e)
     return sorted(out, key=lambda lg: (not lg.default, lg.name.lower(), lg.cloud_id))
@@ -308,17 +333,31 @@ def decision(db: sqlite3.Connection, uuid: str) -> dict[str, Any] | None:
             "names": teams.get("names") or {}, "players": teams.get("players") or {}}
 
 
-def local_played(db: sqlite3.Connection, league: CloudLeague, week_id: str, team: str, but: str | None = None) -> bool:
+def local_played(db: sqlite3.Connection, league: CloudLeague, week_id: str, team: str, but: str | None = None,
+                 now: float | None = None) -> bool:
     """This bay has a round decided for `team` in this league's week that the pack doesn't list yet
-    (the worker hasn't run for it): it counts as played, as the server will count it. `but`: the
-    round being decided."""
+    and the worker may not have run for: it counts as played, as the server will count it. That is a
+    round not sent yet, or sent and played today (by the PC's date); one the cloud refused, or that
+    keeps failing, only while it was played within REFUSED_DAYS. One sent before today the pack would
+    list if the server counted it. `but`: the round being decided (or continued)."""
     team_id = league.team_ids.get(team)
     if not team_id or not _table(db):
         return False
+    now = time.time() if now is None else now
+    uploads = db.execute("SELECT 1 FROM sqlite_master WHERE name = 'cloud_uploads'").fetchone() is not None
+    today = time.strftime("%Y-%m-%d", time.localtime(now))
     for uuid, teams in db.execute("SELECT uuid, teams FROM cloud_league_decisions WHERE outcome = 'league'"
                                   " AND league_id = ? AND week_id = ? AND uuid IS NOT ?",
                                   (league.cloud_id, week_id, but)).fetchall():
         if league.listed(uuid):
+            continue
+        played = db.execute("SELECT started_at FROM round_records WHERE uuid = ?", (uuid,)).fetchone()
+        at = played[0] if played and played[0] is not None else now
+        up = db.execute("SELECT revision, error FROM cloud_uploads WHERE uuid = ?", (uuid,)).fetchone() if uploads else None
+        if up is not None and up[0]:
+            if time.strftime("%Y-%m-%d", time.localtime(at)) != today:
+                continue   # (sent before today: the pack has the server's word on it)
+        elif up is not None and up[1] and at < now - REFUSED_DAYS * 86400:
             continue
         try:
             got = json.loads(teams)

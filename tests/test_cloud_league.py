@@ -44,10 +44,10 @@ def setup(name="Tuesday League", schedule=None, tz=None, players=None):
     }
 
 
-def pack(league, s, played=None, handicaps=None, index=None, rounds=None, revision=1):
+def pack(league, s, played=None, handicaps=None, index=None, rounds=None, revision=1, generation=1):
     weeks = [w["id"] for w in s["schedule"]]
     return {
-        "v": 1, "league": league, "generation": 1, "revision": revision, "built_at": "2026-11-28T00:00:00Z",
+        "v": 1, "league": league, "generation": generation, "revision": revision, "built_at": "2026-11-28T00:00:00Z",
         "timezone": s.get("timezone"), "season_start": None, "teams": ["tm_a", "tm_d"],
         "weeks": {"id": weeks, "week": [w["week"] for w in s["schedule"]],
                   "start": [w.get("start_date") for w in s["schedule"]], "end": [w.get("end_date") for w in s["schedule"]],
@@ -60,14 +60,17 @@ def pack(league, s, played=None, handicaps=None, index=None, rounds=None, revisi
     }
 
 
-def keep(logs, leagues: dict, packs: dict):
-    """What cloud_leagues keeps: league id -> setup (revision 1), and the packs of those that have one."""
+def keep(logs, leagues: dict, packs: dict, pending=()):
+    """What cloud_leagues keeps: league id -> setup (revision 1), and the packs of those that have one;
+    `pending`: leagues with a newer setup kept beside it, waiting for its pack."""
     folder = cloud_leagues.folder_for(logs)
     folder.mkdir(parents=True, exist_ok=True)
     for league, p in packs.items():
         cloud_leagues._write(cloud_leagues.pack_path(folder, league), p)
     cloud_leagues._save(folder, BOUND, {league: {"name": s["league_name"], "status": "active", "revision": 1,
-                                                 "setup": s, "checked": time.time()} for league, s in leagues.items()})
+                                                 "setup": s, "checked": time.time()}
+                                        | ({"next": {"revision": 2, "setup": s}} if league in pending else {})
+                                        for league, s in leagues.items()})
 
 
 def booth(tmp_path, leagues=None, packs=None, default=L1):
@@ -121,7 +124,10 @@ def test_a_cloud_league_reads_as_a_league_file_with_its_ids_and_flights():
 def test_names_are_matched_exactly_and_an_ocr_read_only_when_asked():
     lg = CloudLeague(L1, setup(), None)
     assert lg.match_player("mikeD") == "Mike" and lg.match_player(" SARAH ") == "Sarah"
-    assert lg.match_player("Mikee D") is None and lg.match_player("MikeD E Shot 1") is None
+    assert lg.match_player("Mikee D") is None and lg.match_player("MikeDE Shot 1") is None
+    # A HUD player box's text: its name cut at the score marker, still exactly.
+    assert lg.match_player("MikeD E Shot 1 400.3 YDS") == "Mike" and lg.match_player("Sarah +2 Shot 3") == "Sarah"
+    assert lg.match_player("Mikee E Shot 1") is None
     assert lg.match_team("the aces") == "Aces" and lg.match_team("Acess") is None
     with lg.fuzzy():
         assert lg.match_player("Mikee D") == "Mike" and lg.match_team("Acess") == "Aces"
@@ -431,3 +437,170 @@ def test_a_paired_booth_starts_picking_from_what_is_kept(tmp_path, monkeypatch):
     e._start_league_picks()
     assert [lg.cloud_id for lg in e._leagues()] == [L1] and e._leagues()[0].default
     assert e._pick_round(["MikeD", "Sarah"], "Pebble Beach")[1] is None
+
+
+# ---- review pass 152 ------------------------------------------------------------------------------
+
+def test_a_sync_between_the_opener_and_the_tee_keeps_the_opener_and_another_week_sets_it_aside(tmp_path):
+    from commentator.engine import PendingOpening
+
+    e = one(tmp_path)
+    names = ["MikeD", "Sarah"]
+    entry, _ = e._pick_round(names, "Pebble Beach")
+    lg = e.league
+    r = e._build_round(names, "Pebble Beach", entry, True)
+    p = PendingOpening("Pebble Beach", frozenset(r.teams), frozenset({"Mike", "Sarah"}), True, r, [],
+                       roster_key=e._roster_key(names))
+    # A sync: another league comes, this one's setup and pack are as they were.
+    a, b = setup(), setup("B League", players=[{"id": "p_zed", "name": "Zed"}, {"id": "p_yan", "name": "Yan"}])
+    keep(tmp_path, {L1: a, L2: b}, {L1: pack(L1, a), L2: pack(L2, b)})
+    assert e._pick_round(names, "Pebble Beach")[1] is None and len(e._leagues()) == 2
+    assert e.league is lg and e._pending_mismatch(p, True, "Pebble Beach", names) is None
+    # A new pack of it (week 1 played since): a league read again, the same league, but another week.
+    keep(tmp_path, {L1: a, L2: b}, {L1: pack(L1, a, played=[[1, 0], [0, 0], [0, 0]], generation=2), L2: pack(L2, b)})
+    assert e._pick_round(names, "Pebble Beach")[0]["week"] == 2 and e.league is not lg
+    assert "another week" in e._pending_mismatch(p, True, "Pebble Beach", names)
+
+
+def test_the_hud_player_box_finds_a_member_exactly(tmp_path):
+    e = one(tmp_path)
+    e._pick_round(["MikeD", "Sarah"], "Pebble Beach")
+    assert e._player("MikeD E Shot 1 400.3 YDS") == "Mike"
+    assert e._player("Sarah 2nd (E) Shot 2") == "Sarah"
+    assert e._player("Mikey E Shot 1") is None
+
+
+def test_the_teams_week_on_a_shared_course_is_the_one_its_format_is_checked_against(tmp_path):
+    sched = [{"id": "wk_1", "week": 1, "course": "Pebble Beach", "format": "Best Ball", "hole_count": 9,
+              "start_hole": 1, "start_date": day(-3), "end_date": day(3)},
+             {"id": "wk_2", "week": 2, "course": "Pebble Beach", "format": "Alternate", "hole_count": 9,
+              "start_hole": 1, "start_date": day(-3), "end_date": day(10)}]
+    s = setup(schedule=sched)
+    e = booth(tmp_path, {L1: s}, {L1: pack(L1, s, played=[[1, 0], [0, 0]])})
+    entry, why = e._pick_round(["MikeD"], "Pebble Beach")   # one ball: alternate shot, the Aces' week 2
+    assert why is None and entry["week"] == 2
+    entry, why = e._pick_round(["Tony"], "Pebble Beach")    # the Duffers' week is 1: best ball wants two
+    assert entry == {} and "1 ball(s)" in why
+
+
+def test_a_week_has_started_by_the_utc_date_14_hours_on_whatever_the_pcs_zone(monkeypatch):
+    import types
+
+    at = datetime.datetime(2026, 11, 18, 20, 0, tzinfo=datetime.timezone.utc).timestamp()
+    for hours in (9, -8):   # the PC in Tokyo, in Los Angeles
+        zone = types.SimpleNamespace(**{k: getattr(time, k) for k in dir(time) if not k.startswith("__")})
+        zone.localtime = lambda secs=None, h=hours: time.gmtime((at if secs is None else secs) + h * 3600)
+        monkeypatch.setattr(cloud_league, "time", zone)
+        assert CloudLeague.started_by(at) == "2026-11-19"   # (Tokyo's own date 14 h on: the 20th)
+        lg = CloudLeague(L1, setup(schedule=[{"id": "wk_1", "week": 1, "course": "Wynn",
+                                              "start_date": "2026-11-20"}]), None)
+        assert "hasn't started" in lg.open_weeks(lambda e: True, at)[1]
+
+
+async def test_a_restarted_booth_continues_a_single_week_18_hole_league_round(tmp_path):
+    from commentator.hud import OtherPlayer
+
+    sched = [{"id": "wk_1", "week": 1, "course": "Pebble Beach", "format": "Best Ball", "hole_count": 18,
+              "start_hole": 1, "start_date": day(-3), "end_date": day(3)}]
+    s = setup(schedule=sched)
+    e = booth(tmp_path, {L1: s}, {L1: pack(L1, s)})
+    r = await _start(e)
+    assert r.is_league and r.holes == 18
+    e2 = booth(tmp_path)
+    e2.store = e.store
+    e2.store.records.mine.discard(r.uuid)
+    e2.gspro.first_hole = e2.gspro.current_hole = 0
+    e2.current_course = "Pebble Beach"
+    await e2._join_round(Hud(player_text="MikeD E Shot 1 400.3 YDS", shot_number=1, hole_number=1,
+                             others=[OtherPlayer("Sarah", "400 yards", "E")]))
+    r2 = e2.round
+    assert r2.uuid == r.uuid and r2.is_league and r2.schedule["week"] == 1 and r2.holes == 18
+    assert e2._pick.outcome == LEAGUE and e2.league.cloud_id == L1 and e2.league.week_id == "wk_1"
+
+
+def test_a_league_with_no_schedule_fails(tmp_path):
+    s = setup(schedule=[])
+    e = booth(tmp_path, {L1: s}, {L1: pack(L1, s)})
+    entry, why = e._pick_round(["MikeD", "Sarah"], "Pebble Beach")
+    assert entry == {} and why == "the league has no schedule yet" and e._pick.outcome == NOT_LEAGUE
+
+
+def test_no_auto_null_on_data_that_may_change_or_an_unread_course(tmp_path):
+    s = setup()
+    e = booth(tmp_path, {L1: s}, {L1: pack(L1, s)}, )
+    keep(tmp_path, {L1: s}, {L1: pack(L1, s)}, pending=(L1,))
+    e._pick_round(["Walker", "Ranger"], "Pebble Beach")   # fails, but a newer setup is waiting
+    assert e._pick.outcome == UNDECIDED and "newer setup" in e._pick.why
+    e._pick_round(["MikeD", "Sarah"], "Pebble Beach")     # passes, but the same
+    assert e._pick.outcome == UNDECIDED
+    e = booth(tmp_path / "stale", {L1: s}, {})
+    e._pick_round(["Walker", "Ranger"], "Pebble Beach")   # a stale league fails: it may not, once its pack comes
+    assert e._pick.outcome == UNDECIDED
+    e = one(tmp_path / "unread")
+    e._pick_round(["MikeD", "Sarah"], None)
+    assert e._pick.outcome == UNDECIDED and "course wasn't read" in e._pick.why
+
+
+def test_a_player_added_for_another_week_makes_the_round_undecided_and_a_removal_moves_its_teams(tmp_path):
+    e = one(tmp_path)
+    entry, _ = e._pick_round(["MikeD", "Sarah"], "Pebble Beach")
+    r = e._build_round(["MikeD", "Sarah"], "Pebble Beach", entry, True)
+    e._start_round(r)
+    e._week_moved(r, r.schedule)                              # the same week: nothing
+    assert cloud_league.decision(e.store.db, r.uuid)["outcome"] == LEAGUE
+    del r.roster["Sarah"]
+    e._players_changed(r)
+    assert cloud_league.decision(e.store.db, r.uuid)["names"] == {"miked": "tm_a"}
+    e._week_moved(r, e.league.entry_of("wk_2"))
+    assert cloud_league.decision(e.store.db, r.uuid)["outcome"] == UNDECIDED
+
+
+def test_this_bays_rounds_count_as_played_only_while_the_worker_may_not_have_run_for_them(tmp_path):
+    from commentator import cloud_rounds
+
+    e = one(tmp_path)
+    db = e.store.db
+    db.executescript(cloud_rounds.TABLES)
+    lg = e._leagues()[0]
+    now = time.time()
+
+    def round_(uuid, days_ago, sent=None, error=None):
+        db.execute("INSERT INTO round_records (uuid, kind, started_at, state, assigned) VALUES (?, 'round', ?,"
+                   " 'finished', 'live')", (uuid, now - days_ago * 86400))
+        if sent is not None:
+            db.execute("INSERT INTO cloud_uploads (uuid, revision, error) VALUES (?, ?, ?)", (uuid, sent, error))
+        cloud_league.keep(db, uuid, LEAGUE, L1, "wk_1", {"miked": "tm_a"}, {"Mike": "tm_a"})
+        played = cloud_league.local_played(db, lg, "wk_1", "Aces", now=now)
+        db.execute("DELETE FROM cloud_league_decisions")
+        return played
+
+    assert round_("unsent", 2)                              # not sent: the server will have it
+    assert round_("sent-today", 0, sent=1)                  # sent today: the worker may not have run
+    assert not round_("sent-before", 2, sent=1)             # sent before today: the pack would list it
+    assert round_("refused", 3, sent=0, error="refused")    # refused, this week: it may yet go
+    assert not round_("refused-old", 8, sent=0, error="refused")
+
+
+def test_a_candidates_index_goes_when_the_start_hole_moves_off_its_holes(tmp_path):
+    front = {str(h): r for h, r in zip(range(1, 10), (9, 1, 5, 3, 7, 2, 8, 4, 6))}
+    e = one(tmp_path, index=[[front], [], []])
+    entry, _ = e._pick_round(["MikeD", "Sarah"], "Pebble Beach")
+    r = e._build_round(["MikeD", "Sarah"], "Pebble Beach", entry, True)
+    assert r.course_card is None and r.index[2] == 1
+    r.start_hole = 10
+    r._allocate_hole_strokes()
+    assert r.index == {}
+
+
+async def test_a_paired_league_rounds_facts_say_nothing_of_earlier_seasons_it_doesnt_know(tmp_path):
+    e = one(tmp_path)
+    r = await _start(e)
+    assert r.is_league
+    facts = " ".join(e._league_facts(r))
+    assert "new pairing" not in facts and "new to the league" not in facts
+    # (an unpaired booth with no history file still says so, as before)
+    from tests.test_round import _engine
+
+    u = _engine(tmp_path / "self")
+    ur = u._build_round(["MikeD", "Sarah"], "Pebble Beach", u._classify_round(["MikeD", "Sarah"], "Pebble Beach")[0], True)
+    assert "a new pairing this season" in " ".join(u._league_facts(ur))

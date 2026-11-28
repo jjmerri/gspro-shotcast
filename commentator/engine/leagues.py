@@ -59,14 +59,18 @@ class LeaguesMixin:
                                if e.name.endswith(".json")))
         except OSError:
             key = ()
-        # (a pair ages out with no file changing: the day is in the key too)
+        # (a pair ages out with no file changing: the hour is in the key too)
         key = (key, int(time.time() // 3600))
         if self._leagues_key != key:
             try:
-                self._cloud_leagues = cloud_league.load(logs, bound, default)
+                fresh = cloud_league.load(logs, bound, default)
             except Exception as e:   # noqa: BLE001 - what was read last stands
                 log.warning("Shotcast Cloud: the leagues kept can't be read (%s)", e)
                 return self._cloud_leagues
+            # A league read from the same setup and pack is the same object: an opener prepared under
+            # it, or the league taken up, stays its own across a sync that changed something else.
+            had = {lg.key: lg for lg in self._cloud_leagues}
+            self._cloud_leagues = [had.get(lg.key, lg) for lg in fresh]
             self._leagues_key = key
         return self._cloud_leagues
 
@@ -80,10 +84,13 @@ class LeaguesMixin:
                 log.exception("Shotcast Cloud: waiting for the league sync failed; the pick reads what's kept")
 
     def _decide_round(self, names: list[str], course: str | None, holes: tuple[int, int] | tuple[()] | None = None,
-                      at: float | None = None) -> Pick:
+                      at: float | None = None, but: str | None = None) -> Pick:
         """Which league this round is for, over every league the account has (_classify_round of each,
-        names matched exactly): exactly one live league passes and no stale or OCR-only fit could, it's
-        decided; every one fails, it's not a league round; otherwise undecided. Changes nothing."""
+        names matched exactly): exactly one live league passes and nothing else could, it's decided;
+        every one fails on fresh data (live, no newer setup waiting, the course read), it's not a league
+        round; otherwise (more than one passes, a stale league or one with a newer setup waiting, an
+        OCR-only fit, no course) undecided. `but`: a round continued, not counted as played by this bay
+        (its own decision). Changes nothing."""
         from ..cloud_league import LEAGUE, NOT_LEAGUE, UNDECIDED
 
         leagues = self._leagues() or []
@@ -92,20 +99,30 @@ class LeaguesMixin:
             entry, why = self._classify_round(names, course, holes, league=self._empty_league, at=now)
             return Pick(self._empty_league, entry, why, None)
         passes, could, whys = [], [], []
-        for lg in leagues:
-            entry, why = self._classify_round(names, course, holes, league=lg, at=now)
-            if why is None:
-                (passes if lg.live else could).append((lg, entry))
-                continue
-            whys.append((lg, why))
-            if self._classify_round(names, course, holes, league=lg, fuzzy=True, at=now)[1] is None:
-                could.append((lg, None))
-        fits = [f"{lg.name}{'' if lg.live else ' (waiting for its pack)'}{' (by a misread name)' if e is None else ''}"
-                for lg, e in passes + could]
+        self._played_but = but
+        try:
+            for lg in leagues:
+                entry, why = self._classify_round(names, course, holes, league=lg, at=now)
+                if why is None:
+                    if lg.live and not lg.pending:
+                        passes.append((lg, entry))
+                    else:
+                        could.append((lg, "waiting for its pack" if not lg.live else "a newer setup waiting"))
+                    continue
+                whys.append((lg, why))
+                if not lg.live or lg.pending:   # (its data may be about to say otherwise)
+                    could.append((lg, "waiting for its pack" if not lg.live else "a newer setup waiting"))
+                elif self._classify_round(names, course, holes, league=lg, fuzzy=True, at=now)[1] is None:
+                    could.append((lg, "by a misread name"))
+        finally:
+            self._played_but = None
+        fits = [lg.name for lg, _ in passes] + [f"{lg.name} ({how})" for lg, how in could]
         if len(passes) == 1 and not could:
             lg, entry = passes[0]
             return Pick(lg, entry, None, LEAGUE, lg.week_of(entry), fits)
         talk = self._talked_under(leagues, names)
+        if not course and not passes:   # (the course unread: no league can be ruled out)
+            return Pick(talk, {}, "which league is undecided: the course wasn't read", UNDECIDED, None, fits)
         if not passes and not could:
             why = whys[0][1] if len(whys) == 1 else "; ".join(f"{lg.name}: {w}" for lg, w in whys)
             return Pick(talk, {}, why, NOT_LEAGUE)
@@ -119,17 +136,19 @@ class LeaguesMixin:
             if not lg.live:
                 continue
             n = sum(1 for x in names if lg.match_player(x) or lg.match_team(x))
-            if n > most or (n == most and n and lg is self.league):
+            if n > most or (n == most and n and lg.cloud_id == getattr(self.league, "cloud_id", None)):
                 best, most = lg, n
         return best
 
-    def _pick_round(self, names: list[str], course: str | None) -> tuple[dict, str | None]:
+    def _pick_round(self, names: list[str], course: str | None, resume: bool = False) -> tuple[dict, str | None]:
         """A round being set up or started: its (schedule entry, practice reason). Paired, the account's
         leagues decide (_decide_round), and the league it's talked under is taken up (this is between
-        rounds), with the decided week's handicaps. Self-hosted, _classify_round, as ever."""
+        rounds), with the decided week's handicaps. `resume` (a round joined mid-way): a round a stopped
+        booth left that this one will continue goes on as it was decided (_resumed_pick). Self-hosted,
+        _classify_round, as ever."""
         if self._leagues() is None:
             return self._classify_round(names, course)
-        pick = self._decide_round(names, course)
+        pick = (self._resumed_pick(names, course) if resume else None) or self._decide_round(names, course)
         self._take_up_league(pick.league)
         if hasattr(pick.league, "week_id"):
             pick.league.week_id = pick.week_id
@@ -137,6 +156,34 @@ class LeaguesMixin:
         if pick.outcome is not None and pick.fits:
             log.info("League pick for %s on %r: %s (%s)", names, course, pick.outcome, ", ".join(pick.fits))
         return pick.entry, pick.why
+
+    def _resumed_pick(self, names: list[str], course: str | None) -> Pick | None:
+        """The pick of a round a stopped booth left that the join will continue (round_record.Live.
+        continuing): its kept decision, its league taken up by its ID (when still kept). A league
+        decision whose league or week has gone, or a practice one, is decided again with that round
+        left out of what this bay has played. None when no such round is kept."""
+        from .. import cloud_league
+
+        if self.store is None:
+            return None
+        try:
+            uuid = self.store.records.continuing(self.store.course_name(course), names)
+            kept = cloud_league.decision(self.store.db, uuid) if uuid else None
+        except Exception:
+            log.exception("Shotcast Cloud: the continued round's league decision couldn't be read")
+            return None
+        if kept is None:
+            return self._decide_round(names, course, but=uuid) if uuid else None
+        if kept["outcome"] == cloud_league.LEAGUE:
+            lg = next((lg for lg in self._leagues() or [] if lg.cloud_id == kept["league_id"]), None)
+            entry = lg.entry_of(kept["week_id"]) if lg is not None else None
+            if entry is not None:
+                log.info("Continuing a round decided for %s week %s", lg.name, entry.get("week"))
+                return Pick(lg, entry, None, cloud_league.LEAGUE, kept["week_id"], [lg.name])
+        pick = self._decide_round(names, course, but=uuid)
+        if kept["outcome"] != cloud_league.LEAGUE:   # (it stays as decided: practice)
+            pick = Pick(pick.league, {}, pick.why or f"continued as {kept['outcome']}", kept["outcome"])
+        return pick
 
     def _take_up_league(self, league: League) -> None:
         """Talk under another league (between rounds): what the engine built from its league at start
@@ -207,7 +254,7 @@ class LeaguesMixin:
             entry = lg.entry_of(kept["week_id"])
             if entry is not None and (not r.is_league or r.schedule is not entry):
                 lg.week_id = kept["week_id"]
-                r.make_league(entry, r.holes, self.cfg.commentary.round_format)
+                r.make_league(entry, entry.get("hole_count") or r.holes, self.cfg.commentary.round_format)
         elif kept["outcome"] != cloud_league.LEAGUE and r.is_league:
             r.make_practice()
         log.info("Round %s continued: its league decision stands (%s)", r.id, kept["outcome"])
@@ -228,3 +275,34 @@ class LeaguesMixin:
             return {}, f"it's {pick.league.name}'s, not {r.league.name}'s"
         entry = r.league.entry_of(pick.week_id)
         return (entry, None) if entry is not None else ({}, "its week isn't in the round's league's setup")
+
+    def _league_mismatch(self, r) -> str | None:
+        """Why a round prepared before the tee (a front-loaded opener's) isn't under the league and week
+        the latest pick is: another league (by its ID: a league read again since is the same league),
+        or another week of it. None when it is, and always self-hosted (one league)."""
+        if r is None or r.league is self.league and not getattr(r.league, "cloud_id", None):
+            return None
+        mine, now = getattr(r.league, "cloud_id", None), getattr(self.league, "cloud_id", None)
+        if mine != now:
+            return f"prepared under league {r.league.name}, the tee is {self.league.name}'s"
+        if mine and r.is_league:
+            week, pick = r.league.week_of(r.schedule), self._pick.week_id if self._pick else None
+            if week != pick:
+                return f"prepared for week {r.schedule.get('week')}, the tee's pick is another week"
+        return None
+
+    def _players_changed(self, r) -> None:
+        """A round's players changed (one added, one gone): a league round's teams in its hint follow."""
+        if r.is_league:
+            self._keep_decision(r)
+
+    def _week_moved(self, r, entry: dict) -> None:
+        """A player added to an individual league round fits a week, but not the round's: which week
+        the round is is no longer the booth's to say (undecided, no hint)."""
+        if self._cloud_from is None or entry is r.schedule:
+            return
+        from ..cloud_league import UNDECIDED
+
+        log.info("Round %s: a player added fits week %s, not the round's week %s: undecided", r.id,
+                 entry.get("week"), r.schedule.get("week"))
+        self._keep_decision(r, UNDECIDED)

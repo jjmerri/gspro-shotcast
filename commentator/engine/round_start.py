@@ -237,8 +237,8 @@ class RoundStartMixin:
         so the GSPro setup name and the HUD name agree), and the same set of league players."""
         if p.is_league != is_league:
             return f"prepared {'league' if p.is_league else 'practice'}, tee reads {'league' if is_league else 'practice'}"
-        if p.round is not None and p.round.league is not self.league:   # (paired: another of the account's)
-            return f"prepared under league {p.round.league.name}, the tee is {self.league.name}'s"
+        if why := self._league_mismatch(p.round):   # (paired: another of the account's leagues, or week)
+            return why
         if not self._same_course(p.course, course) or self._other_course(p.course, course):
             return f"course {p.course!r} != tee {course!r}"
         tee_players = frozenset(pl for n in names if (pl := self.league.match_player(n)))
@@ -376,8 +376,9 @@ class RoundStartMixin:
             # An individual league's round takes any league player who still has the week to play (the
             # setup screen unread, the tee showed them one at a time).
             if (match and r.format is None and self.league.individual and match not in r.roster.values()
-                    and self._classify_round([*(p or g for g, p in r.roster.items()), match], r.course)[1] is None):
+                    and (fit := self._classify_round([*(p or g for g, p in r.roster.items()), match], r.course))[1] is None):
                 self._add_to_round(r, raw, match)
+                self._week_moved(r, fit[0])   # (paired: another week than the round's is undecided)
                 return
             # The lineup was a scheduled league match; someone else in it makes it practice, which
             # can't be redone mid-hole. The setup screen (always read) is what classifies it right.
@@ -439,6 +440,7 @@ class RoundStartMixin:
                 continue
             new = r.slot_names or []
             self.store.round_players(r.uuid, dict(r.roster), r.slot_names)
+            self._players_changed(r)   # (paired: the league hint's teams)
             for cache in (self._pending_finish, self._finish_seq, self._last_row):
                 for k in [k for k in cache if (old[k] if k < len(old) else None) != (new[k] if k < len(new) else None)]:
                     del cache[k]
@@ -450,8 +452,7 @@ class RoundStartMixin:
             return
         new = r.slot_names or []
         self.store.round_players(r.uuid, dict(r.roster), r.slot_names)
-        if r.is_league:
-            self._keep_decision(r)   # (paired: the newcomer's team in the round's hint)
+        self._players_changed(r)   # (paired: the newcomer's team in the round's hint)
         # An index that's someone else's now: its last shot isn't this one's to finish or correct.
         for cache in (self._pending_finish, self._finish_seq, self._last_row):
             for k in [k for k in cache if (old[k] if k < len(old) else None) != (new[k] if k < len(new) else None)]:
@@ -690,7 +691,7 @@ class RoundStartMixin:
         self._ask_history(names, now=True)
         await self._bookings_ready()
         await self._leagues_ready()
-        entry, practice = self._pick_round(names, course)
+        entry, practice = self._pick_round(names, course, resume=True)
         is_league = practice is None
         if is_league:
             await self._apply_live_handicaps(self._round_players(names))

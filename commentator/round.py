@@ -618,14 +618,20 @@ class Round:
     def _apply_index_candidates(self) -> None:
         """The first of the week's stroke index candidates that ranks the round's own holes (each a
         positive rank, none twice: the server's results._ranks) is its index, as the server strokes the
-        round; none does, and the course card's stands (what the PC sends, which the server takes then)."""
+        round; none does, and the course card's stands (what the PC sends, which the server takes then).
+        What a candidate set for other holes (the start hole since moved) goes, where no card replaced it."""
+        was, self._index_set = getattr(self, "_index_set", None) or {}, {}
+        for seq, rank in was.items():
+            if self.index.get(seq) == rank and not self.course_card:
+                del self.index[seq]
         if not self.start_hole or not self.holes:
             return
         holes = [self.start_hole + seq - 1 for seq in range(1, self.holes + 1)]   # (as the course card's go on)
         for cand in self.index_candidates or []:
             ranks = [cand.get(h, 0) for h in holes]
             if all(r > 0 for r in ranks) and len(set(ranks)) == len(ranks):
-                self.index.update(zip(range(1, self.holes + 1), ranks))
+                self._index_set = dict(zip(range(1, self.holes + 1), ranks))
+                self.index.update(self._index_set)
                 return
 
     def solo(self, side: Side | None) -> bool:

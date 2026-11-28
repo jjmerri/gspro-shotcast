@@ -81,6 +81,8 @@ class LeagueRoundMixin:
         today = time.strftime("%Y-%m-%d")
         if not lg.players:
             return {}, "no league roster configured"
+        if not lg.data.get("schedule") and getattr(lg, "cloud_id", None):
+            return {}, "the league has no schedule yet"   # (a cloud round needs a week to be filed under)
         if not lg.data.get("schedule"):
             return {}, None  # no schedule configured: treat any round as the round
         forced = lg.week_entry(c.round_week) if c.round_week else None
@@ -96,6 +98,12 @@ class LeagueRoundMixin:
             if not weeks:
                 return {}, f"{course!r} {why}" if why.startswith("isn't") else why
             entry = weeks[0]
+            # The team's week before anything is checked against it (its format, its balls, its holes):
+            # two weeks on one course can be two formats.
+            if not lg.individual and (team := self._lone_team(names, lg)[0]):
+                entry = next((e for e in weeks if not self._cloud_played(lg, e, team)), None)
+                if entry is None:
+                    return {}, f"{team} already played every open week on {weeks[0].get('course')}"
         if not entry:
             # Course only: schedule_entry falls back to a date match, which would wrongly claim an
             # unscheduled course played on a scheduled day, so require the entry to match the course.
@@ -118,11 +126,6 @@ class LeagueRoundMixin:
         team, bad = self._lone_team(names, lg)
         if bad:
             return {}, bad
-        if weeks is not None and team:
-            # (the week first: its holes are what the setup must match)
-            entry = next((e for e in weeks if not self._cloud_played(lg, e, team)), None)
-            if entry is None:
-                return {}, f"{team} already played every open week on {weeks[0].get('course')}"
         if (not forced and setup_holes
                 and (bad := self._wrong_holes(entry, *setup_holes))):
             return {}, bad
@@ -185,8 +188,8 @@ class LeagueRoundMixin:
         if league.played(week, team):
             return True
         r = self.round
-        return cloud_league.local_played(self.store.db, league, week, team,
-                                         but=r.uuid if r is not None and not r.ended else None)
+        but = self._played_but or (r.uuid if r is not None and not r.ended else None)
+        return cloud_league.local_played(self.store.db, league, week, team, but=but)
 
     def _unread_holes(self) -> tuple[int, int] | None:
         """The holes to judge a setup by when its HOLES tab wasn't read. GSPro's log skipping hole 1

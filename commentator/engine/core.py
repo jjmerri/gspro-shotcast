@@ -176,6 +176,7 @@ class Engine(HudWatchMixin,
         self._leagues_key = None
         self._empty_league = league
         self._pick = None
+        self._played_but = None   # (a continued round, left out of what this bay has played: _decide_round)
         self.source = source
         if hasattr(source, "on_impact"):
             source.on_impact = self._capture_impact

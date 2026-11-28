@@ -216,13 +216,15 @@ def kept(logs: str | Path, bound: list | tuple, now: float | None = None) -> dic
 
 def kept_setups(logs: str | Path, bound: list | tuple) -> dict[str, dict[str, Any]]:
     """Every active league with a setup kept for this pairing (revision 1 on), paired or not: league
-    id -> {name, revision, setup}. The setup is the paired one where there's a pair (`kept`)."""
+    id -> {name, revision, setup, next}. The setup is the paired one where there's a pair (`kept`);
+    `next`: a newer setup is kept beside it, waiting for its pack."""
     out = {}
     for league, entry in _setups(folder_for(logs), bound).items():
         if entry.get("status") not in (None, "active") or not isinstance(entry.get("setup"), dict):
             continue
         if _int(entry.get("revision")) and entry["revision"] >= 1:
-            out[league] = {"name": entry.get("name"), "revision": entry["revision"], "setup": entry["setup"]}
+            out[league] = {"name": entry.get("name"), "revision": entry["revision"], "setup": entry["setup"],
+                           "next": isinstance(entry.get("next"), dict)}
     return out
 
 
