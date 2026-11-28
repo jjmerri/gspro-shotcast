@@ -502,10 +502,12 @@ async def test_the_booth_syncs_at_start_and_after_an_upload_and_again_once_the_w
     prof, lg, cfg = paired_up
     lg.add(L1)
     monkeypatch.setattr(cloud, "startup", prof)
-    for k, v in {"GAP_S": 0.0, "AFTER_UPLOAD_S": 0.1}.items():
+    # (long enough that the second bump below lands before the follow-up sync, even on a slow runner)
+    for k, v in {"GAP_S": 0.0, "AFTER_UPLOAD_S": 1.0}.items():
         monkeypatch.setattr(cloud_leagues, k, v)
     syncs = cloud_leagues.start(cfg)
     await _until(lambda: _pairs(prof) == {L1: (1, 1, 1)})
+    await _until(lambda: syncs.task.done())   # (a want while a sync is under way stands down)
     lg.fetched()
     lg.leagues[L1]["gen"] += 1   # (the worker's run, after the upload)
     syncs.uploaded()
