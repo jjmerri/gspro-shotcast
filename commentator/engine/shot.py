@@ -564,9 +564,7 @@ class ShotMixin:
                 season_facts.append(f"That's a new personal best: longer than {beaten}. Excitement "
                                     f"{SEASON_BEST_DRIVE_LEVEL} out of 10.")
             elif shot_round is not None and shot_round.is_league \
-                    and (best := max(filter(None, (self.store.season_longest_drive(context="league"),
-                                                   self.store.today_longest_league_drive())),
-                                     key=lambda b: b[1], default=None)) and drive > best[1]:
+                    and (best := self._league_longest_drive()) and drive > best[1]:
                 tags.append("league_best_drive")
                 score = max(score + 0.6, c.big_moment_threshold)
                 season_facts.append(f"That's the longest drive in the league this season, past {best[0]}'s "

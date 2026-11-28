@@ -7,6 +7,7 @@ from typing import Any
 
 from .common import _lie_family, _lie_prep, _misread_putt, _rate_words, _week_gap_fact, log
 from .. import recall
+from ..board import ALL, flight_label
 from ..facts import SCORE_NAMES, _fmt_to_par, _to_par_value, club_name, ordinal, putt_count_fact, to_yards
 from ..hud import Hud
 from ..round import Round, TEAM_BALL, to_par
@@ -727,15 +728,24 @@ class FactsMixin:
         for t in r.teams:
             if t and t != team and (o := r.team_net(t)):
                 facts.append(f"{self.league.team_name(t)} are net {to_par(o[0])} through {o[1]} holes.")
-        if (others := self._week_others(r)):
+        if (others := self._week_others(r, team)):
             best = self.league.team_name(others[0].team)
-            facts.append(f"The best week {r.schedule.get('week')} score posted on Squabbit: "
+            facts.append(f"The best week {r.schedule.get('week')} score posted{self._posted_on(r, team)}: "
                          f"{best} at net {to_par(others[0].net)}.")
             if tn[1] + holes_left == r.holes:   # the card is current, so "the last N holes" is exact
                 facts.append(_week_gap_fact(self.league.team_name(team), tn[0], best, others[0].net, holes_left))
         if (cf := self._closing_fact(side)):
             facts.append(cf)
         return facts
+
+    def _posted_on(self, r: Round, team: str | None) -> str:
+        """Where a week's scores are posted, as the facts say it: " on Squabbit" self-hosted; paired,
+        the league's, within `team`'s flight when the league has flights."""
+        if self._cloud_from is None:
+            return " on Squabbit"
+        board, week = self._cloud_board(r), r.schedule.get("week")
+        f = self._week_flight(board, week, team) if board is not None else ALL
+        return "" if f is ALL else f" in {flight_label(board.flights.get(f))}"
 
     def _streak_facts(self, player: str | None) -> list[str]:
         """On the tee: a run the card shows but the booth can't see in a score total (two birdies in a
@@ -891,8 +901,9 @@ class FactsMixin:
         if side and r.seq > 1 and (tn := r.team_net(side.team or side.key)):
             facts.append(f"{self.league.team_name(side.team or side.key)} are net {to_par(tn[0])} through "
                          f"{tn[1]} hole{'s' if tn[1] != 1 else ''}.")
-            if (others := self._week_others(r)):
-                facts.append(f"The best week {r.schedule.get('week')} score posted on Squabbit is "
+            if (others := self._week_others(r, side.team or side.key)):
+                facts.append(f"The best week {r.schedule.get('week')} score posted"
+                             f"{self._posted_on(r, side.team or side.key)} is "
                              f"{self.league.team_name(others[0].team)} at net {to_par(others[0].net)}.")
         return facts
 
@@ -918,7 +929,7 @@ class FactsMixin:
             avgs: dict[int, tuple[Fraction, list[int]]] = {}   # exact, so tied holes compare equal
             for seq, p in r.par.items():
                 if (h := r.hole_number(seq)) is not None and p and \
-                        len(sc := self.store.hole_scoring(r.course, h, context="league")) >= self.FIELD_MIN_SCORES:
+                        len(sc := self._league_hole_scoring(r.course, h)) >= self.FIELD_MIN_SCORES:
                     avgs[seq] = (Fraction(sum(sc) - p * len(sc), len(sc)), sc)
             state["field_avgs"] = (key, avgs)
         avgs = state["field_avgs"][1]

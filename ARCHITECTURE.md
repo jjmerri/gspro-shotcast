@@ -55,7 +55,8 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   - `leagues.py` paired: which of the account's leagues a round is for, taking it up, the decision kept, and "League round?" asked
   - `round_start.py` starting a round: building it, its players, and the shots hit before it was known
   - `setup_watch.py` gSPro's setup screen before a round: its players, format, holes and teams, and the round prepared from them
-  - `week.py` the league week: Squabbit's leaderboard and the sim's closest to the pin
+  - `week.py` the league week: Squabbit's leaderboard and the sim's closest to the pin (paired, the
+    league pack's: `cloud_talk.py`)
   - `round_end.py` the scorecard, the end of a hole and of the round, and the sign-off
   - `live.py` the live stream
   - `upkeep.py` publishing the stats page, backing up the season file, and health checks
@@ -176,6 +177,13 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   the history views from the leagues read (`Store.history_leagues`): with none, every row is
   practice; with one, the cloud's rows as it says, this PC's own by the packs' word on their round,
   else the booth's decision, and a league round's side read by the league's team and player names.
+  A league round's talk (the week board and standings, closest to the pin, the league's longest drive,
+  how the league has scored a hole: `engine/week.py`'s paired branches, `cloud_talk.py`) is the pack's
+  when the account has the Booth too: places and standings within each flight as the league's page
+  shows them, a week final when the server closed it or its due date passed by the league's day, and
+  this bay's own rounds the pack doesn't have yet (unsent, sent today, refused this week) added from
+  the season file. Without the pack's talk section, or where it was trimmed, those facts are silent:
+  never Squabbit, or the season file's own league reads.
   Self-hosted, nothing is kept or imported, and `tests/test_golden_unpaired.py` holds an unpaired
   booth to what it did before.
 - **`stats_web.py`** / **`stats_web.html`** / **`season_analytics.py`** the `stats-web` viewer: a
