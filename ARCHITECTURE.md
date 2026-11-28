@@ -169,8 +169,9 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   decides it, every one failing makes it not a league round, anything else leaves it undecided.
   Undecided with a league and week the players could confirm (two leagues passing, one on a stale
   setup, a misread name, a week moved by a player added), "League round?" goes up on the sim's
-  screen (`popup.Choice`): their answer decides it (the league's week from then on, or practice),
-  and no answer by the round's end leaves it undecided. The decision is kept with the round record
+  screen (`popup.Choice`): their answer decides it (the league's week from then on, a misread name
+  taken as the member for the round, or practice), and no answer by the round's end leaves it
+  undecided. The decision is kept with the round record
   (`cloud_league_decisions`, with how it was made) and sent as the upload's `round.league` hint. Self-hosted, nothing is kept or imported, and `tests/test_golden_unpaired.py`
   holds an unpaired booth to what it did before.
 - **`stats_web.py`** / **`stats_web.html`** / **`season_analytics.py`** the `stats-web` viewer: a

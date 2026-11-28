@@ -299,7 +299,8 @@ _TABLE = """CREATE TABLE IF NOT EXISTS cloud_league_decisions (
     outcome TEXT NOT NULL,                       -- league / not_league / undecided
     league_id TEXT,                              -- the league decided for (league)
     week_id TEXT,                                -- its week
-    teams TEXT NOT NULL DEFAULT '{}',            -- {"names": {gspro name, casefolded: team id}, "players": {roster name: team id}}
+    teams TEXT NOT NULL DEFAULT '{}',            -- {"names": {gspro name, casefolded: team id}, "players": {roster name: team id},
+                                                 --  "aliases": {misread gspro name, casefolded: roster name} (confirmed by asking)}
     at REAL NOT NULL,
     how TEXT NOT NULL DEFAULT 'auto',            -- auto (the booth's checks) / asked (the players' answer)
     asked TEXT NOT NULL DEFAULT '[]'             -- the leagues the players were asked about: [league id]
@@ -317,7 +318,7 @@ def _columns(db: sqlite3.Connection) -> set[str]:
 
 def keep(db: sqlite3.Connection, uuid: str, outcome: str, league_id: str | None = None, week_id: str | None = None,
          names: dict[str, str] | None = None, players: dict[str, str] | None = None, how: str = "auto",
-         asked: list[str] | None = None) -> None:
+         asked: list[str] | None = None, aliases: dict[str, str] | None = None) -> None:
     """A round's decision, kept (replacing what it had)."""
     db.execute(_TABLE)
     have = _columns(db)
@@ -327,13 +328,14 @@ def keep(db: sqlite3.Connection, uuid: str, outcome: str, league_id: str | None 
     db.execute("INSERT OR REPLACE INTO cloud_league_decisions (uuid, outcome, league_id, week_id, teams, at, how, asked)"
                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                (uuid, outcome, league_id, week_id,
-                json.dumps({"names": names or {}, "players": players or {}}, sort_keys=True), time.time(),
+                json.dumps({"names": names or {}, "players": players or {}}
+                           | ({"aliases": aliases} if aliases else {}), sort_keys=True), time.time(),
                 how, json.dumps(sorted(set(asked or [])))))
     db.commit()
 
 
 def decision(db: sqlite3.Connection, uuid: str) -> dict[str, Any] | None:
-    """A round's decision kept: {outcome, league_id, week_id, names, players, how, asked}, or None."""
+    """A round's decision kept: {outcome, league_id, week_id, names, players, aliases, how, asked}, or None."""
     if not _table(db):
         return None
     extra = [c for c in _ADDED if c in _columns(db)]
@@ -352,7 +354,7 @@ def decision(db: sqlite3.Connection, uuid: str) -> dict[str, Any] | None:
         asked = []
     return {"outcome": row[0], "league_id": row[1], "week_id": row[2],
             "names": teams.get("names") or {}, "players": teams.get("players") or {},
-            "how": got.get("how") or "auto", "asked": asked}
+            "aliases": teams.get("aliases") or {}, "how": got.get("how") or "auto", "asked": asked}
 
 
 def local_played(db: sqlite3.Connection, league: CloudLeague, week_id: str, team: str, but: str | None = None,
@@ -394,14 +396,15 @@ def hint(db: sqlite3.Connection, uuid: str, slots: list[dict[str, Any]]) -> dict
     """The upload's `round.league` for a round (shotcast-cloud's league-setup.md, "From the PC"):
     decided, {how: auto, league_id, week_id, teams: {slot id: team id}}; not a league round,
     {how: auto, league_id: null}; undecided, or no decision (no league loaded), None. Decided by the
-    players' answer to "League round?": how `asked`, with the leagues they were asked about (`asked`;
-    league_id null is their "Practice"). Asked but not answered sends none: the server would read a
-    hint with no league as a decision (assignment.apply_hint)."""
+    players' answer to "League round?": how `asked` (league_id null is their "Practice"). Whenever the
+    players were asked, `asked` names the leagues (an auto decision after a question nobody answered
+    is one the leagues' admins see as unconfirmed). Asked but not answered and not decided sends
+    none: the server would read a hint with no league as a decision (assignment.apply_hint)."""
     d = decision(db, uuid)
     if d is None or d["outcome"] == UNDECIDED:
         return None
     how = "asked" if d["how"] == "asked" else "auto"
-    asked = {"asked": d["asked"]} if how == "asked" and d["asked"] else {}
+    asked = {"asked": d["asked"]} if d["asked"] else {}
     if d["outcome"] == NOT_LEAGUE or not d["league_id"]:
         return {"how": how, "league_id": None} | asked
     teams = {}

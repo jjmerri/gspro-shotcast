@@ -57,6 +57,18 @@ class StatsMixin:
         self.db.commit()
         return n
 
+    def shots_to_member(self, old: str, new: str, after_id: int, record: str | None = None) -> int:
+        """A round's shots under a misread GSPro name the players confirmed as a member (cloud mode's
+        "League round?"): they go to the member's roster name, each to the slot that holds it, and the
+        slot keeps the GSPro name. Returns how many."""
+        where, arg = self._scope(after_id, record)
+        ids = [i for (i,) in self.db.execute(f"SELECT id FROM shots WHERE player = ? AND {where}", (old, *arg))]
+        if ids:
+            self.db.execute(f"UPDATE shots SET player = ? WHERE id IN ({', '.join('?' * len(ids))})", (new, *ids))
+            self.records.reslot(ids)
+        self.db.commit()
+        return len(ids)
+
     def last_shot_id(self) -> int:
         return self.db.execute("SELECT COALESCE(MAX(id), 0) FROM shots").fetchone()[0]
 

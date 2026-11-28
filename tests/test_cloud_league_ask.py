@@ -60,6 +60,18 @@ def _slots(e, r):
     return dict(e.store.db.execute("SELECT name, slot_id FROM round_slots WHERE round_uuid = ?", (r.uuid,)).fetchall())
 
 
+def _shot(e, r, who):
+    """A shot of the round's, stored and in memory, under `who`."""
+    from commentator.models import Shot
+    from commentator.state import ShotRecord
+
+    e.store.record_shot(player=who, hole="hole 1 par 4", shot=Shot(club="Dr"), before=Hud(shot_number=1),
+                        after=Hud(), tags=[], carry_game_yards=None, total_yards=None, offline_yards=None,
+                        course="Pebble Beach", is_league=False, record=r.uuid)
+    e.state.shots.append(ShotRecord(player=who, shot=Shot(club="Dr"), hole="hole 1 par 4", hud=Hud(), tags=[],
+                                    round_id=r.id, hole_seq=1))
+
+
 async def _end(e):
     async def no_sign_off(rr, stats):
         pass
@@ -110,11 +122,38 @@ async def test_a_misread_name_is_asked_and_a_yes_takes_the_member_and_their_team
     q = asked.all[0]
     assert q.options == ["Yes, it's league", "No, practice"]
     assert "Aces's week 1 round of Tuesday League on Pebble Beach" in q.detail
+    _shot(e, r, "Mikee D")
     await q.press("Yes, it's league")
     assert r.is_league and r.roster["Mikee D"] == "Mike" and r.schedule["week"] == 1
     slots = _slots(e, r)
     assert _hint(e, r)["teams"] == {slots["Mikee D"]: "tm_a", slots["Sarah"]: "tm_a"}
     assert _hint(e, r)["how"] == "asked"
+    # Every read of the name is the member's from here, and so are the shots so far, stored and in
+    # memory; the slot keeps GSPro's name.
+    assert e._player("Mikee D E Shot 2 120.0 YDS") == "Mike"
+    assert [x.player for x in e.state.shots] == ["Mike"]
+    assert e.store.db.execute("SELECT s.player, t.name, t.player FROM shots s JOIN round_slots t ON t.slot_id = s.slot_id"
+                              " WHERE s.record_uuid = ?", (r.uuid,)).fetchall()[0][:] == ("Mike", "Mikee D", "Mike")
+    assert cloud_league.decision(e.store.db, r.uuid)["aliases"] == {"mikee d": "Mike"}
+
+
+async def test_a_misread_answered_yes_is_the_member_after_a_restart(tmp_path, asked):
+    e = one(tmp_path)
+    r = await _start(e, player_text="Mikee D E Shot 1 400.3 YDS")
+    await asked.all[0].press("Yes, it's league")
+    e2 = booth(tmp_path)
+    e2.store = e.store
+    e2.store.records.mine.discard(r.uuid)
+    e2.gspro.first_hole = e2.gspro.current_hole = 0
+    e2.current_course = "Pebble Beach"
+    await e2._join_round(Hud(player_text="Mikee D E Shot 1 400.3 YDS", shot_number=1, hole_number=1,
+                             others=[OtherPlayer("Sarah", "400 yards", "E")]))
+    r2 = e2.round
+    assert r2.uuid == r.uuid and r2.is_league and r2.roster["Mikee D"] == "Mike" and len(asked.all) == 1
+    assert e2._player("Mikee D E Shot 3") == "Mike" and r2.side_for("Mike") is not None
+    assert {s.team for s in r2.sides} == {"Aces"}
+    slots = _slots(e2, r2)
+    assert _hint(e2, r2)["teams"] == {slots["Mikee D"]: "tm_a", slots["Sarah"]: "tm_a"}
 
 
 async def test_a_league_passing_on_a_stale_or_soon_replaced_setup_is_asked(tmp_path, asked):
@@ -146,21 +185,46 @@ async def test_nothing_to_confirm_is_never_asked(tmp_path, asked):
     assert asked.all == []
 
 
-async def test_a_player_added_moving_the_week_is_asked_about_the_new_week(tmp_path, asked):
+WEEKS = ["Tuesday League, week 1", "Tuesday League, week 2", "Practice"]
+
+
+async def test_a_player_added_moving_the_week_is_asked_which_week(tmp_path, asked):
     e = one(tmp_path)
     r = await _start(e)
     assert r.is_league and asked.all == []
     e._week_moved(r, e.league.entry_of("wk_2"))
     q = asked.all[0]
-    assert "week 2" in q.detail and cloud_league.decision(e.store.db, r.uuid)["outcome"] == UNDECIDED
-    await q.press("Yes, it's league")
+    assert q.options == WEEKS and cloud_league.decision(e.store.db, r.uuid)["outcome"] == UNDECIDED
+    await q.press("Tuesday League, week 2")
     assert r.is_league and r.schedule["week"] == 2 and _hint(e, r)["week_id"] == "wk_2"
+    # The round's own week.
+    e = one(tmp_path / "own")
+    r = await _start(e)
+    e._week_moved(r, e.league.entry_of("wk_2"))
+    await asked.all[1].press("Tuesday League, week 1")
+    assert r.is_league and r.schedule["week"] == 1
+    assert cloud_league.decision(e.store.db, r.uuid)["how"] == "asked" and _hint(e, r)["week_id"] == "wk_1"
     # Practice instead: the league round is made practice.
     e = one(tmp_path / "practice")
     r = await _start(e)
     e._week_moved(r, e.league.entry_of("wk_2"))
-    await asked.all[1].press("No, practice")
+    await asked.all[2].press("Practice")
     assert not r.is_league and _hint(e, r) == {"how": "asked", "league_id": None, "asked": [L1]}
+
+
+async def test_an_answered_round_whose_week_moves_is_asked_once_more_its_answer_standing(tmp_path, asked):
+    e = two(tmp_path)
+    r = await _start(e)
+    await asked.all[0].press("A League, week 1")
+    e._week_moved(r, e.league.entry_of("wk_2"))
+    q = asked.all[1]
+    assert q.options == ["A League, week 1", "A League, week 2", "Practice"]
+    kept = cloud_league.decision(e.store.db, r.uuid)
+    assert (kept["outcome"], kept["week_id"], kept["how"]) == (LEAGUE, "wk_1", "asked")   # (until they answer)
+    await q.press("A League, week 2")
+    assert r.schedule["week"] == 2 and cloud_league.decision(e.store.db, r.uuid)["week_id"] == "wk_2"
+    e._week_moved(r, e.league.entry_of("wk_1"))   # (once more only: then undecided, as the booth's own)
+    assert len(asked.all) == 2 and cloud_league.decision(e.store.db, r.uuid)["outcome"] == UNDECIDED
 
 
 # ---- once, and no answer -------------------------------------------------------------------------
@@ -177,6 +241,44 @@ async def test_asked_once_and_no_answer_by_the_end_is_no_decision(tmp_path, aske
     assert kept["outcome"] == UNDECIDED and kept["asked"] == sorted([L1, L2])
     assert _hint(e, r) is None   # (the server would read an asked-only hint as a decision)
     await q.press("A League, week 1")   # too late
+    assert not r.is_league and cloud_league.decision(e.store.db, r.uuid)["outcome"] == UNDECIDED
+
+
+async def test_an_auto_decision_after_an_unanswered_question_still_names_the_leagues_asked(tmp_path, asked):
+    e = two(tmp_path)
+    r = await _start(e)
+    e._keep_decision(r, LEAGUE, L1, "wk_1")
+    assert _hint(e, r)["how"] == "auto" and _hint(e, r)["asked"] == sorted([L1, L2])
+    e._keep_decision(r, NOT_LEAGUE)
+    assert _hint(e, r) == {"how": "auto", "league_id": None, "asked": sorted([L1, L2])}
+
+
+async def test_an_answer_takes_up_the_league_as_kept_then_a_sync_since_or_not(tmp_path, asked):
+    a, b = setup("A League"), setup("B League")
+    e = two(tmp_path)
+    r = await _start(e)
+    before = next(lg for lg in e._leagues() if lg.cloud_id == L2)
+    keep(tmp_path, {L1: a, L2: b}, {L1: pack(L1, a), L2: pack(L2, b, generation=2)})   # (L2's pack moved on)
+    await asked.all[0].press("B League, week 1")
+    now = next(lg for lg in e._leagues() if lg.cloud_id == L2)
+    assert now is not before and r.league is now and e.league is now and r.schedule is now.entry_of("wk_1")
+    # A league gone from what's kept since: the round's left as it was.
+    e = two(tmp_path / "gone")
+    r = await _start(e)
+    keep(tmp_path / "gone", {L1: a}, {L1: pack(L1, a)})
+    await asked.all[1].press("B League, week 1")
+    assert not r.is_league and cloud_league.decision(e.store.db, r.uuid)["outcome"] == UNDECIDED
+
+
+async def test_an_answer_that_fails_leaves_the_round_as_it_was(tmp_path, asked):
+    e = two(tmp_path)
+    r = await _start(e)
+
+    def boom(*a, **kw):
+        raise RuntimeError("no")
+
+    e._take_up_league = boom
+    await asked.all[0].press("B League, week 1")
     assert not r.is_league and cloud_league.decision(e.store.db, r.uuid)["outcome"] == UNDECIDED
 
 
@@ -221,12 +323,28 @@ async def test_an_answer_is_kept_across_a_restart_and_an_unanswered_question_is_
     await asked.all[1].press("Practice")
     e2 = await _restarted(tmp_path / "practice", e, r.uuid)
     assert not e2.round.is_league and len(asked.all) == 2
+    # Not answered, and a fresh pick decides it now (its pack came, or a league's gone): asked with that.
+    s = setup()
+    e = booth(tmp_path / "pack", {L1: s}, {})
+    r = await _start(e)
+    keep(tmp_path / "pack", {L1: s}, {L1: pack(L1, s)})
+    e2 = await _restarted(tmp_path / "pack", e, r.uuid)
+    assert len(asked.all) == 4 and asked.all[3].options == ["Yes, it's league", "No, practice"]
+    assert not e2.round.is_league   # (practice till they say)
+    await asked.all[3].press("Yes, it's league")
+    assert e2.round.is_league and cloud_league.decision(e2.store.db, r.uuid)["how"] == "asked"
+    a = setup("A League")
+    e = two(tmp_path / "one-left")
+    r = await _start(e)
+    keep(tmp_path / "one-left", {L1: a}, {L1: pack(L1, a)})
+    await _restarted(tmp_path / "one-left", e, r.uuid)
+    assert len(asked.all) == 6 and "A League" in asked.all[5].detail
     # Not answered when the booth stopped: the question's back.
     e = two(tmp_path / "unanswered")
     r = await _start(e)
     e2 = await _restarted(tmp_path / "unanswered", e, r.uuid)
-    assert len(asked.all) == 4 and asked.all[3].options[-1] == "Practice"
-    await asked.all[3].press("A League, week 1")
+    assert len(asked.all) == 8 and asked.all[7].options[-1] == "Practice"
+    await asked.all[7].press("A League, week 1")
     assert e2.round.is_league and cloud_league.decision(e2.store.db, r.uuid)["league_id"] == L1
 
 
@@ -256,9 +374,11 @@ def test_a_decision_kept_before_asking_existed_reads_as_auto_and_takes_the_new_c
     assert cloud_league.decision(db, "u1")["how"] == "auto"
 
 
-def test_the_choice_box_has_a_button_per_answer_the_last_the_way_out():
+def test_the_choice_box_has_a_button_per_answer_the_last_the_way_out_stacked_past_two():
     from commentator.popup import NO_GREY, YES_GREEN, Choice
 
     q = Choice("League round?", "", ["A League, week 1", "B League, week 1", "Practice"], on_answer=lambda i: None)
     assert q._buttons() == [("A League, week 1", YES_GREEN, 0), ("B League, week 1", YES_GREEN, 1),
                             ("Practice", NO_GREY, 2)]
+    assert q._placed(20)["side"] == "top"
+    assert Choice("League round?", "", ["Yes", "No"], on_answer=lambda i: None)._placed(20)["side"] == "left"

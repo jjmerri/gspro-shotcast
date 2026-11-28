@@ -278,6 +278,10 @@ class SquabbitMixin:
                      "not a league round, but it's over (or changed) already: left as it is")
             return
         self._made_practice(r)
+        if self._cloud_from is not None:   # (paired: the round's decision follows)
+            from ..cloud_league import NOT_LEAGUE
+
+            self._keep_decision(r, NOT_LEAGUE, how="asked")
 
     def _made_practice(self, r: Round) -> None:
         """A league round the players say is only practice (here, or cloud mode's "League round?",

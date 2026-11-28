@@ -180,6 +180,7 @@ class Engine(HudWatchMixin,
         # "League round?" on screen (_ask_league_round): the question up, and the rounds asked about.
         self._league_ask = None
         self._asked_rounds: set[str] = set()
+        self._asked_again: set[str] = set()   # (answered rounds asked once more: a player added moved the week)
         self.source = source
         if hasattr(source, "on_impact"):
             source.on_impact = self._capture_impact

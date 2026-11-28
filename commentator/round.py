@@ -257,6 +257,9 @@ class Round:
         self.arrivals: list[tuple[str, str | None, int, int]] = []
 
         self.roster = {g: league.match_player(g) for g in gspro_players}
+        # GSPro names (casefolded) read a letter off that the players confirmed as a member (cloud mode's
+        # "League round?"): the member's, for every read of the name this round (Engine._player).
+        self.league_aliases: dict[str, str] = {}
         teams: dict[str, list[str]] = {}
         for g, player in self.roster.items():
             team = league.player_team.get(player) if player else league.match_team(g)
