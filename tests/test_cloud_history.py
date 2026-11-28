@@ -1530,3 +1530,26 @@ def test_the_opener_tells_a_course_played_before_the_rows_year_from_the_record(t
     e._start_round(Round(league=LEAGUE, gspro_players=["Mike"], course="Pebble", scheduled_format=None,
                          holes=18, start_hole=1, is_league=True))
     assert e._recall_opener_facts(e.round) == []
+
+
+def test_a_rows_count_through_the_views_counts_todays_pc_round_once_and_an_older_file_takes_the_record(tmp_path):
+    from commentator import recall
+
+    path = str(tmp_path / "season.db")
+    season(path, random.Random(9), [(0, "r9", "Ann", ["Ann"])])   # (today's, this PC's: not in the record)
+    s = paired_store(path)
+    hist = cloud_history.path_for(path)
+    # A history file from before the record: no all_time table.
+    s.db.execute("DROP TABLE hist.all_time")
+    s.db.commit()
+    s.db.close()
+    s = paired_store(path)   # (attach makes it)
+    held = _solo("Ann", "r1", day=2)
+    held["side"]["course"] = "c1"
+    cloud_history.load(hist, "Ann", answer([held]) | {"all_time": _all_time(
+        ("c1", 3, 0, _day(2), None, None, None, None), rounds=3)}, TODAY.isoformat())
+    rows, rec = s.side_rounds("Ann"), s.all_time("Ann")
+    assert sorted(r["id"] > 0 for r in rows) == [False, True] and rec.since == _day(2)
+    # The record's three (the held round among them) and today's: four, not five.
+    assert recall.course_fact("Ann", rows, "c1", TODAY, record=rec).startswith(
+        "Ann has played c1 4 times before, most recently earlier today")

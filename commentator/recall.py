@@ -49,7 +49,11 @@ class AllTime:
     `rounds`: their own-side rounds on every course; `courses` by the course's name case-folded; `cut`:
     the cloud's list left courses out, so one missing from it may not be a first visit; `since`: the
     first day the answer's rows covered, from which on this PC's own rows the answer didn't hold aren't
-    in the record (today's, ones not sent or not counted yet)."""
+    in the record (today's, ones not sent or not counted yet).
+
+    Accepted: a round the cloud counts but its caps cut from the rows on the `since` day itself, and
+    still in this PC's season file, is counted twice; a round never sent from before `since` (a PC
+    offline for a year) isn't counted at all."""
     rounds: int
     courses: dict[str, Course]
     cut: bool
@@ -232,9 +236,15 @@ def _course_record(who: str, rows: list[dict], here: list[dict], team: list[dict
         return f"This is {who}'s first recorded round at {course}." if total >= BASELINE_ROUNDS else None
     times = f"{own} time{'s' if own != 1 else ''}"
     last = date.fromisoformat(at.last) if at is not None and at.own else None
-    if here and (last is None or (_day(here[0]) or today) >= last):
+    first = _day(here[0]) or today if here else None
+    long_ago = last is not None and (today - last).days > 365
+    if here and (last is None or first > last or first == last and not long_ago):
         fact = f"{who} has played {here[0]['course']} {times} before, most recently {when(here[0], today)}"
-    elif (today - last).days > 365:
+    elif long_ago and (at.team or any((_day(t) or today) > last for t in team)):
+        # (a team round here since, or one the record has whose day isn't known: not a first time back)
+        fact = (f"{who} has played {at.course} {times} before, most recently on their own in "
+                f"{_month(last, today)}")
+    elif long_ago:
         fact = f"This is {who}'s first time back at {at.course} since {_month(last, today)}; they've played it {times} before"
     else:
         fact = f"{who} has played {at.course} {times} before, most recently on {_on(last, today)}"

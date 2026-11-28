@@ -327,7 +327,8 @@ def _age(db: sqlite3.Connection) -> None:
 
 def record(db: sqlite3.Connection, player: str) -> Any:
     """A player's all-time record from their kept answer (attached), a recall.AllTime; None without one
-    (an older server's answer, or none kept): the booth then talks from the rows alone, as before."""
+    (an older server's answer, or none kept): the booth then talks from the rows alone, as before.
+    Read unguarded: what's kept was checked whole before it was stored (`all_time`)."""
     from .recall import AllTime, Course
 
     row = db.execute(f"SELECT doc, since FROM {SCHEMA}.all_time WHERE player = ?", (player,)).fetchone()
@@ -497,8 +498,8 @@ def load(path: str | Path, name: str, got: Any, before: str | None = None) -> fl
     at = all_time(got)
     # (the record's rounds are the cloud's before `before`: this PC's own rows the answer didn't hold
     # from the first day its rows covered on aren't in it, recall.AllTime.adds)
-    since = min(r["day"] for r in rounds) if rounds else (
-        date.fromisoformat(before) if before else date.today()) - timedelta(days=DAYS)
+    since = (min(r["date"] for r in rounds) if rounds else (
+        date.fromisoformat(before) if before else date.today()) - timedelta(days=DAYS)).isoformat()
     con = sqlite3.connect(str(path), timeout=30)
     try:
         with con:
@@ -508,7 +509,7 @@ def load(path: str | Path, name: str, got: Any, before: str | None = None) -> fl
                 con.execute("DELETE FROM all_time WHERE player = ?", (name,))
             else:
                 con.execute("INSERT OR REPLACE INTO all_time (player, doc, since) VALUES (?, ?, ?)",
-                            (name, json.dumps(at), str(since)))
+                            (name, json.dumps(at), since))
             con.execute("INSERT OR REPLACE INTO asked (player, at, idx) VALUES (?, ?, ?)", (name, time.time(), index))
     finally:
         con.close()

@@ -164,7 +164,25 @@ def test_a_first_round_only_off_a_whole_list_and_team_rounds_kept_apart():
                   "side": "Dan & Corey", "id": -9}]
     assert recall.course_fact("Dan", rows, "Bethpage", TODAY, team_rows, record=team).startswith(
         "Dan has played Bethpage before only as part of Dan & Corey in a scramble")
-    # Team rounds don't count toward their own.
+    # Team rounds don't count toward their own; and with team rounds there (their days past the rows
+    # unknown) it isn't a first time back: when they last played it on their own.
     both = _record(("Bethpage", 2, 5, "2024-08-01", None))
     assert recall.course_fact("Dan", rows, "Bethpage", TODAY, record=both) == \
-        "This is Dan's first time back at Bethpage since August 2024; they've played it 2 times before."
+        "Dan has played Bethpage 2 times before, most recently on their own in August 2024."
+    # Own rounds two years ago and a team round there since (in the rows): not a first time back.
+    own_only = _record(("Bethpage", 2, 0, "2024-08-01", None))
+    assert recall.course_fact("Dan", rows, "Bethpage", TODAY, team_rows, record=own_only) == \
+        "Dan has played Bethpage 2 times before, most recently on their own in August 2024."
+    # A team round there before their last own one: a first time back still.
+    earlier = [{**team_rows[0], "date": "2023-05-01"}]
+    assert recall.course_fact("Dan", rows, "Bethpage", TODAY, earlier, record=own_only).startswith(
+        "This is Dan's first time back at Bethpage since August 2024")
+
+
+def test_this_pcs_own_row_of_the_records_last_visit_a_year_ago_is_told_as_a_first_time_back():
+    # (the season file still holds the round the record's last is: told by its date, not "N weeks ago")
+    old = _row(day="2024-08-01", gross=40, id=4)
+    rec = _record(("Pebble", 3, 0, "2024-08-01", None), since="2025-11-04")
+    assert recall.course_fact("Dan", [old], "Pebble", TODAY, record=rec) == \
+        "This is Dan's first time back at Pebble since August 2024; they've played it 3 times before; best: " \
+        "40 (4 over par) for 9 holes."
