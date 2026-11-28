@@ -54,6 +54,10 @@ REFUSED_DAYS = 7       # a round the cloud refused (or that keeps failing) count
 # The setup's keys the booth's commentators don't need (IDs and the scoring's settings).
 CLOUD_ONLY = ("flights", "handicap_updates", "handicap_allowances", "points_table", "timezone", "stroke_index")
 
+# The pack's talk section, there only with the Booth (shotcast-cloud's league_pack.TALK, WEEK_TALK).
+TALK = ("flights", "ctp", "longest_drive", "holes")
+WEEK_TALK = ("net", "flight")
+
 LEAGUE, NOT_LEAGUE, UNDECIDED = "league", "not_league", "undecided"
 
 
@@ -123,7 +127,24 @@ class CloudLeague(League):
         self._teams = {t: i for i, t in enumerate(pack.get("teams") or [])} if pack else {}
         weeks = (pack or {}).get("weeks") or {}
         self._weeks = {w: i for i, w in enumerate(weeks.get("id") or [])}
-        self._listed = set((((pack or {}).get("rounds") or {}).get("id")) or [])
+        rounds = (pack or {}).get("rounds") or {}
+        ids = rounds.get("id") or []
+        self._listed = set(ids)
+
+        def column(name: str) -> list:
+            got = rounds.get(name)
+            return got if isinstance(got, list) and len(got) == len(ids) else [0] * len(ids)
+
+        # The pack's word on each of this bay's rounds it lists: (counted, its stats in the drive).
+        self._word = {u: (bool(c), bool(c) and bool(d)) for u, c, d in zip(ids, column("counted"), column("drive"))}
+
+    @property
+    def talk(self) -> bool:
+        """The pack has its talk section (the week board, closest to the pin, the longest drive, the
+        holes): the account has the Booth as well as league play (cloud_talk)."""
+        pack = self.pack or {}
+        weeks = pack.get("weeks") or {}
+        return all(k in pack for k in TALK) and all(k in weeks for k in WEEK_TALK)
 
     @property
     def live(self) -> bool:
@@ -208,6 +229,15 @@ class CloudLeague(League):
     def listed(self, uuid: str) -> bool:
         """The pack lists this round of the bay's (its word on it is in `played` already)."""
         return uuid in self._listed
+
+    def in_drive(self, uuid: str) -> bool:
+        """The pack's longest drive has this round of the bay's stats in it (listed, counted and its
+        stats counted: a round can be in `played`, `ctp` and `holes` before the drive)."""
+        return self._word.get(uuid, (False, False))[1]
+
+    def drive_waits(self, uuid: str) -> bool:
+        """The pack counts this round of the bay's, but its stats aren't in the longest drive yet."""
+        return self._word.get(uuid, (False, False)) == (True, False)
 
     # ---- dates ----------------------------------------------------------------------------------
 
@@ -357,39 +387,59 @@ def decision(db: sqlite3.Connection, uuid: str) -> dict[str, Any] | None:
             "aliases": teams.get("aliases") or {}, "how": got.get("how") or "auto", "asked": asked}
 
 
-def local_played(db: sqlite3.Connection, league: CloudLeague, week_id: str, team: str, but: str | None = None,
-                 now: float | None = None) -> bool:
-    """This bay has a round decided for `team` in this league's week that the pack doesn't list yet
-    and the worker may not have run for: it counts as played, as the server will count it. That is a
-    round not sent yet, or sent and played today (by the PC's date); one the cloud refused, or that
-    keeps failing, only while it was played within REFUSED_DAYS. One sent before today the pack would
-    list if the server counted it. `but`: the round being decided (or continued)."""
-    team_id = league.team_ids.get(team)
-    if not team_id or not _table(db):
-        return False
+def unlisted(db: sqlite3.Connection, league: CloudLeague, week_id: str | None = None, but: str | None = None,
+             now: float | None = None, drive: bool = False, refused: bool = True,
+             since: str | None = None) -> list[tuple[str, str | None, dict[str, Any]]]:
+    """This bay's rounds decided for `league` (for `week_id`, when given) that the pack doesn't list
+    yet and the worker may not have run for: what the booth adds to the pack's word itself, as the
+    server will count them. That is a round not sent yet, or sent and played today (by the PC's date);
+    one the cloud refused, or that keeps failing, only while it was played within REFUSED_DAYS. One
+    sent before today the pack would list if the server counted it. `but`: a round left out (the one
+    being decided or continued). `drive`: for the longest drive, a round the pack counts but whose
+    stats it hasn't yet (drive_waits) is added too, by the same rules. `refused` False: a round the
+    cloud refused or that keeps failing never (a stand-in net for the board). `since` (YYYY-MM-DD):
+    only rounds played on or after it (the season's). Each (uuid, week id, its teams: {"names",
+    "players"}), oldest decision first."""
+    if not _table(db):
+        return []
     now = time.time() if now is None else now
     uploads = db.execute("SELECT 1 FROM sqlite_master WHERE name = 'cloud_uploads'").fetchone() is not None
     today = time.strftime("%Y-%m-%d", time.localtime(now))
-    for uuid, teams in db.execute("SELECT uuid, teams FROM cloud_league_decisions WHERE outcome = 'league'"
-                                  " AND league_id = ? AND week_id = ? AND uuid IS NOT ?",
-                                  (league.cloud_id, week_id, but)).fetchall():
-        if league.listed(uuid):
+    out = []
+    for uuid, week, teams in db.execute(
+            "SELECT uuid, week_id, teams FROM cloud_league_decisions WHERE outcome = 'league' AND league_id = ?"
+            " AND (? IS NULL OR week_id = ?) AND uuid IS NOT ? ORDER BY at, uuid",
+            (league.cloud_id, week_id, week_id, but)).fetchall():
+        if league.listed(uuid) and not (drive and league.drive_waits(uuid)):
             continue
         played = db.execute("SELECT started_at FROM round_records WHERE uuid = ?", (uuid,)).fetchone()
         at = played[0] if played and played[0] is not None else now
         up = db.execute("SELECT revision, error FROM cloud_uploads WHERE uuid = ?", (uuid,)).fetchone() if uploads else None
+        if since is not None and time.strftime("%Y-%m-%d", time.localtime(at)) < since:
+            continue
         if up is not None and up[0]:
             if time.strftime("%Y-%m-%d", time.localtime(at)) != today:
                 continue   # (sent before today: the pack has the server's word on it)
-        elif up is not None and up[1] and at < now - REFUSED_DAYS * 86400:
+        elif up is not None and up[1] and (not refused or at < now - REFUSED_DAYS * 86400):
             continue
         try:
             got = json.loads(teams)
         except ValueError:
             continue
-        if team_id in {*(got.get("names") or {}).values(), *(got.get("players") or {}).values()}:
-            return True
-    return False
+        out.append((uuid, week, got if isinstance(got, dict) else {}))
+    return out
+
+
+def local_played(db: sqlite3.Connection, league: CloudLeague, week_id: str, team: str, but: str | None = None,
+                 now: float | None = None) -> bool:
+    """This bay has a round decided for `team` in this league's week that the pack doesn't list yet
+    and the worker may not have run for (`unlisted`): it counts as played, as the server will count
+    it. `but`: the round being decided (or continued)."""
+    team_id = league.team_ids.get(team)
+    if not team_id:
+        return False
+    return any(team_id in {*(got.get("names") or {}).values(), *(got.get("players") or {}).values()}
+               for _, _, got in unlisted(db, league, week_id, but, now))
 
 
 def hint(db: sqlite3.Connection, uuid: str, slots: list[dict[str, Any]]) -> dict[str, Any] | None:

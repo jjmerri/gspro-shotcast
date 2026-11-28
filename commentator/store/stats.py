@@ -106,6 +106,63 @@ class StatsMixin:
                 marks.append((hole, who, yards))
         return ctp.closest(marks, holes)
 
+    # ---- a paired booth's own league rounds, beside the league's pack (cloud_talk) ------------------
+
+    def records_ctp_marks(self, records: list[str], before_id: int | None = None,
+                          team_of: Callable[[str], str | None] | None = None) -> list[tuple[int, str, float]]:
+        """These rounds' (by record) tee shots that count for closest to the pin, as week_ctp counts
+        them: (hole number, who, yards) in the order hit. `before_id`: none recorded after it."""
+        from shotcast_scoring import ctp
+
+        if not records:
+            return []
+        rows = self.db.execute(
+            f"""SELECT player, hole, finish_yards, attributed, outcome, shot_number, mulligan, is_putt, lie_after
+                FROM shots WHERE record_uuid IN ({', '.join('?' * len(records))}) AND is_league = 1 AND excluded = 0
+                     AND left_out = 0 AND shot_number = 1 AND player IS NOT NULL AND player != 'unknown'
+                     AND (? IS NULL OR id <= ?) ORDER BY id""",
+            (*records, before_id, before_id)).fetchall()
+        marks = []
+        for r in rows:
+            hole, yards = ctp.hole_number(r["hole"]), ctp.mark(dict(r))
+            if hole is None or yards is None:
+                continue
+            who = r["player"] if r["attributed"] else (team_of(r["player"]) if team_of else None)
+            if who:
+                marks.append((hole, who, yards))
+        return marks
+
+    def records_longest_drive(self, records: list[str]) -> tuple[str, float] | None:
+        """The longest league drive in these rounds (by record), anyone's: (player, yards), as
+        today_longest_league_drive reads one."""
+        if not records:
+            return None
+        r = self.db.execute(
+            f"""SELECT player, {_DRIVE} AS d FROM shots
+               WHERE record_uuid IN ({', '.join('?' * len(records))}) AND {DRIVE_SQL} AND player IS NOT NULL
+                     AND player != 'unknown' AND mulligan = 0 AND left_out = 0{_ctx_sql('league')}
+                     AND {_DRIVE} IS NOT NULL
+               ORDER BY d DESC, id LIMIT 1""",
+            tuple(records)).fetchone()
+        return (r["player"], r["d"]) if r else None
+
+    def records_hole_scores(self, records: list[str], course: str, hole: int) -> list[int]:
+        """Each league side's gross on this hole of this course in these rounds (by record), as
+        hole_scoring reads them."""
+        if not records:
+            return []
+        out = []
+        for row in self.db.execute(
+                f"SELECT scores FROM rounds WHERE round_uuid IN ({', '.join('?' * len(records))})"
+                " AND course = ? COLLATE NOCASE AND scores IS NOT NULL" + _ctx_sql("league"), (*records, course)):
+            try:
+                scores = json.loads(row["scores"])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(scores, dict) and isinstance(v := scores.get(str(hole)), int) and not isinstance(v, bool):
+                out.append(v)
+        return out
+
     def players_after(self, after_id: int, record: str | None = None) -> list[str]:
         """The named players on a round's shots (`record`'s; or those recorded after `after_id`)."""
         where, arg = self._scope(after_id, record)
