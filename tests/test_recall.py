@@ -83,3 +83,106 @@ def test_missing_counts_and_partial_pars_say_nothing_rather_than_something_wrong
                 pars={str(h): 4 for h in range(1, 12)}, scores={**{str(h): 4 for h in range(1, 11)}, "11": 12})
     assert recall.course_fact("Dan", [_row(gross=37), quit], "Pebble", TODAY).endswith(
         "; best: 37 (1 over par) for 9 holes.")
+
+
+# ---- a paired booth's all-time record (Shotcast Cloud's, past the rows' year) ---------------------------
+
+def _record(*courses, rounds=12, total=None, since="2025-11-04"):
+    """An all-time record: each course (name, own, team, last, best (day, gross, par, holes) or None)."""
+    return recall.AllTime(rounds, {c[0].casefold(): recall.Course(*c) for c in courses},
+                          total is not None and total > len(courses), since)
+
+
+def test_a_course_played_before_the_rows_year_is_told_from_the_all_time_record():
+    elsewhere = [_row(course="Augusta", id=-1), _row(course="Augusta", id=-2)]
+    old = _record(("Pebble Beach", 9, 0, "2024-06-03", ("2023-05-10", 74, 72, 18)))
+    # Not a first round: the first time back, with its best and when.
+    assert recall.course_fact("Dan", elsewhere, "pebble beach", TODAY, record=old) == (
+        "This is Dan's first time back at Pebble Beach since June 2024; they've played it 9 times before; "
+        "best: 74 (2 over par) for 18 holes, in May 2023.")
+    # With no rows at all, the same (the opener tells it without a last round).
+    assert recall.course_fact("Dan", [], "Pebble Beach", TODAY, record=old).startswith(
+        "This is Dan's first time back at Pebble Beach since June 2024")
+    # A last visit within the year the rows don't hold (a busy player's, past their cap): its date.
+    capped = _record(("Pebble", 3, 0, "2025-12-01", None))
+    assert recall.course_fact("Dan", elsewhere, "Pebble", TODAY, record=capped) == \
+        "Dan has played Pebble 3 times before, most recently on December 1, 2025."
+    # Once: no best.
+    once = _record(("Pebble", 1, 0, "2026-03-01", ("2026-03-01", 70, 72, 18)))
+    assert recall.course_fact("Dan", elsewhere, "Pebble", TODAY, record=once) == \
+        "Dan has played Pebble 1 time before, most recently on March 1."
+
+
+def test_the_best_is_the_lower_of_the_rows_and_the_record_and_the_count_the_records():
+    recent = [_row(day="2026-10-20", gross=40, id=-1), _row(day="2026-10-10", gross=41, id=-2)]
+    old_best = _record(("Pebble", 5, 0, "2026-10-20", ("2024-05-01", 70, 72, 18)))
+    assert recall.course_fact("Dan", recent, "Pebble", TODAY, record=old_best) == (
+        "Dan has played Pebble 5 times before, most recently on October 20, 2 weeks ago; "
+        "best: 70 (2 under par) for 18 holes, in May 2024.")
+    # A better round in the rows than the record's best: the rows' (it's among them), no date.
+    worse = _record(("Pebble", 5, 0, "2026-10-20", ("2024-05-01", 80, 72, 18)))
+    assert recall.course_fact("Dan", recent, "Pebble", TODAY, record=worse).endswith(
+        "; best: 40 (4 over par) for 9 holes.")
+    # Never fewer than the rows hold.
+    short = _record(("Pebble", 1, 0, "2026-10-20", None))
+    assert recall.course_fact("Dan", recent, "Pebble", TODAY, record=short).startswith("Dan has played Pebble 2 times")
+
+
+def test_this_pcs_own_rows_the_record_doesnt_count_are_added():
+    rec = _record(("Pebble", 2, 0, "2026-06-01", None), rounds=2)
+    today = _row(day="2026-11-03", gross=38, id=5)          # (earlier today: not in the record)
+    unsent = _row(day="2026-10-01", gross=39, id=6)         # (not sent, or not counted yet)
+    sent = _row(day="2025-01-01", gross=50, id=7)           # (before the rows' year: the record has it)
+    held = _row(day="2026-06-01", gross=41, id=-3)          # (the cloud's row: the record has it)
+    assert recall.course_fact("Dan", [today, unsent, held, sent], "Pebble", TODAY, record=rec) == (
+        "Dan has played Pebble 4 times before, most recently earlier today; best: 38 (2 over par) for 9 holes.")
+    # The first-round bar: the record's rounds and this PC's own it doesn't count.
+    elsewhere = [_row(course="Augusta", day="2026-11-03", id=8), _row(course="Augusta", day="2026-10-30", id=9)]
+    assert recall.course_fact("Dan", elsewhere, "Bethpage", TODAY, record=_record(rounds=1)) == \
+        "This is Dan's first recorded round at Bethpage."
+    assert recall.course_fact("Dan", elsewhere[:1], "Bethpage", TODAY, record=_record(rounds=1)) is None
+    # Only this PC's own today on a course the record doesn't have: not a first round.
+    assert recall.course_fact("Dan", [today], "Pebble", TODAY, record=_record(rounds=5)) == \
+        "Dan has played Pebble 1 time before, most recently earlier today."
+
+
+def test_a_first_round_only_off_a_whole_list_and_team_rounds_kept_apart():
+    rows = [_row(course="Augusta", id=-1)]
+    whole = _record(("Augusta", 12, 0, "2026-11-02", None), rounds=12)
+    assert recall.course_fact("Dan", rows, "Bethpage", TODAY, record=whole) == \
+        "This is Dan's first recorded round at Bethpage."
+    # The cloud's list was cut at its most played: a course missing from it may not be a first visit.
+    cut = _record(("Augusta", 12, 0, "2026-11-02", None), rounds=300, total=250)
+    assert recall.course_fact("Dan", rows, "Bethpage", TODAY, record=cut) is None
+    # Only ever as part of a team, two years ago: not a first visit, and not their own rounds.
+    team = _record(("Augusta", 12, 0, "2026-11-02", None), ("Bethpage", 0, 3, "2024-08-01", None))
+    assert recall.course_fact("Dan", rows, "Bethpage", TODAY, record=team) == (
+        "Dan has played Bethpage before only as part of a team, most recently on August 1, 2024; "
+        "this is the first time on their own.")
+    # A team round in the rows: told as the rows tell it.
+    team_rows = [{"course": "Bethpage", "date": "2026-10-28", "ended_at": None, "format": "scramble",
+                  "side": "Dan & Corey", "id": -9}]
+    assert recall.course_fact("Dan", rows, "Bethpage", TODAY, team_rows, record=team).startswith(
+        "Dan has played Bethpage before only as part of Dan & Corey in a scramble")
+    # Team rounds don't count toward their own; and with team rounds there (their days past the rows
+    # unknown) it isn't a first time back: when they last played it on their own.
+    both = _record(("Bethpage", 2, 5, "2024-08-01", None))
+    assert recall.course_fact("Dan", rows, "Bethpage", TODAY, record=both) == \
+        "Dan has played Bethpage 2 times before, most recently on their own in August 2024."
+    # Own rounds two years ago and a team round there since (in the rows): not a first time back.
+    own_only = _record(("Bethpage", 2, 0, "2024-08-01", None))
+    assert recall.course_fact("Dan", rows, "Bethpage", TODAY, team_rows, record=own_only) == \
+        "Dan has played Bethpage 2 times before, most recently on their own in August 2024."
+    # A team round there before their last own one: a first time back still.
+    earlier = [{**team_rows[0], "date": "2023-05-01"}]
+    assert recall.course_fact("Dan", rows, "Bethpage", TODAY, earlier, record=own_only).startswith(
+        "This is Dan's first time back at Bethpage since August 2024")
+
+
+def test_this_pcs_own_row_of_the_records_last_visit_a_year_ago_is_told_as_a_first_time_back():
+    # (the season file still holds the round the record's last is: told by its date, not "N weeks ago")
+    old = _row(day="2024-08-01", gross=40, id=4)
+    rec = _record(("Pebble", 3, 0, "2024-08-01", None), since="2025-11-04")
+    assert recall.course_fact("Dan", [old], "Pebble", TODAY, record=rec) == \
+        "This is Dan's first time back at Pebble since August 2024; they've played it 3 times before; best: " \
+        "40 (4 over par) for 9 holes."

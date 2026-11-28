@@ -25,6 +25,14 @@ In those league rounds a side is read by the league's labels (the answer's `leag
 `league_players`: its team's name, its players' roster names), so the team reads find the team
 under the name the booth uses for it tonight; the released `team`, `side` and `players` otherwise.
 
+Each answer's all-time record (`all_time`: the player's rounds by course, every one the cloud counts,
+past the rows' year) is kept with it (`all_time`, `record`) and replaced with each answer; an older
+server's answer has none, and the booth talks from the rows alone, as before. It gives a solo player's
+practice opener their record on the course (recall.course_fact): "first time back at X since June 2024"
+rather than "first recorded round" for a course last played two years ago. This PC's own rows the
+answer didn't hold from the first day its rows covered on (today's, ones not sent or not counted yet)
+are added to it (recall.AllTime.adds).
+
 Asked at the setup screen's names (`DEBOUNCE_S` after they settle) and again at the tee for a name
 the setup didn't have (`Asks`): at most `AT_ONCE` calls at once, a call for a name no longer set up
 dropped, each given `CALL_S` (a cold server's answer still lands for the round); the opener waits
@@ -92,6 +100,7 @@ AGE_DAYS = 30              # a name not asked for this long: its answer is dropp
 DEBOUNCE_S = 1.0           # the setup screen's names stand this long before they're asked for
 AT_ONCE = 2
 PRACTICE_DAYS = 30         # a practice stretch (never sent: the cloud never has it) is kept on this PC this long
+DAYS = 365                 # the answer's rows are of this many days before `before` at most (the cloud's history.DAYS)
 PLAYER = "Player"          # a venue's word for a teammate the answer doesn't name (the cloud's erasure.PLAYER)
 TABLES = ("sessions", "shots", "player_rounds", "rounds")
 
@@ -114,6 +123,8 @@ SHOT_COLUMNS = ("round", "uid", "ts", "course", "hole", "shot_number", "club", "
                 "club_speed", "launch_angle", "total_spin", "spin_axis", "start_direction", "outcome", "mulligan",
                 "attributed")
 _HOLES = ("scores", "hole_pars")   # hole number -> a whole number, kept as JSON text as the season file has it
+# The answer's all-time record by course (`all_time.courses`, the cloud's S5): an older server's answer has none.
+ALL_TIME_COLUMNS = ("course", "own", "team", "last", "best_day", "best_gross", "best_par", "best_holes")
 
 # What the history file has beyond the season file's shapes: which rounds each name's answer holds
 # (and on which side), what the views leave the season file's own rows out by; and the keys a
@@ -133,6 +144,11 @@ CREATE TABLE IF NOT EXISTS {SCHEMA}.asked (     -- when each name's answer last 
     player TEXT PRIMARY KEY,
     at REAL NOT NULL,
     idx REAL                                     -- the answer's handicap index (`indexes`)
+);
+CREATE TABLE IF NOT EXISTS {SCHEMA}.all_time (  -- each name's answer's all-time record (`record`), when it had one
+    player TEXT PRIMARY KEY,
+    doc TEXT NOT NULL,                           -- the answer's `all_time`, as JSON
+    since TEXT NOT NULL                          -- the first day its rows covered (recall.AllTime.since)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS {SCHEMA}.shots_player_uid ON shots(player, uid);
 CREATE INDEX IF NOT EXISTS {SCHEMA}.player_rounds_player ON player_rounds(player, round_uuid);
@@ -193,7 +209,7 @@ def attach(db: sqlite3.Connection, path: str | Path) -> dict[str, str]:
         # Made by an older Shotcast, before a column the season file has now: it holds only what the
         # cloud said, which is asked for again.
         log.info("History file made in an older shape: emptied, and asked for again")
-        for t in (*TABLES, "held", "asked"):
+        for t in (*TABLES, "held", "asked", "all_time"):
             db.execute(f"DROP TABLE IF EXISTS {SCHEMA}.{t}")
     for t in TABLES:
         (sql,) = db.execute("SELECT sql FROM main.sqlite_master WHERE type = 'table' AND name = ?", (t,)).fetchone()
@@ -303,10 +319,29 @@ def _age(db: sqlite3.Connection) -> None:
     cloud's word on them is that old."""
     since = time.time() - AGE_DAYS * 86400
     gone = f"player NOT IN (SELECT player FROM {SCHEMA}.asked WHERE at >= ?)"
-    for t in ("held", "shots", "player_rounds", "asked"):
+    for t in ("held", "shots", "player_rounds", "all_time", "asked"):
         db.execute(f"DELETE FROM {SCHEMA}.{t} WHERE {gone}", (since,))
     db.execute(f"DELETE FROM {SCHEMA}.rounds WHERE NOT EXISTS (SELECT 1 FROM {SCHEMA}.held AS h"
                f" WHERE h.round_uuid = rounds.round_uuid AND h.side_id = rounds.side_id)")
+
+
+def record(db: sqlite3.Connection, player: str) -> Any:
+    """A player's all-time record from their kept answer (attached), a recall.AllTime; None without one
+    (an older server's answer, or none kept): the booth then talks from the rows alone, as before.
+    Read unguarded: what's kept was checked whole before it was stored (`all_time`)."""
+    from .recall import AllTime, Course
+
+    row = db.execute(f"SELECT doc, since FROM {SCHEMA}.all_time WHERE player = ?", (player,)).fetchone()
+    if row is None:
+        return None
+    doc = json.loads(row[0])
+    c = doc["courses"]
+    courses: dict[str, Course] = {}
+    for i, name in enumerate(c["course"]):
+        best = (c["best_day"][i], c["best_gross"][i], c["best_par"][i], c["best_holes"][i])
+        courses.setdefault(name.casefold(), Course(name, c["own"][i], c["team"][i], c["last"][i],
+                                                   best if None not in best else None))
+    return AllTime(doc["rounds"], courses, doc["courses_total"] > len(c["course"]), row[1])
 
 
 def indexes(db: sqlite3.Connection) -> dict[str, float]:
@@ -388,6 +423,45 @@ def check(got: Any) -> tuple[list[dict], list[dict], float | None]:
     return out, shots, index
 
 
+def _count(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def _date(v: Any) -> bool:
+    try:
+        date.fromisoformat(v)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def all_time(got: dict) -> dict | None:
+    """The answer's all-time record (`all_time`), checked; None when it has none (an older server's) or
+    it isn't whole (logged): the rest of the answer stands, and the booth talks from the rows alone."""
+    at = got.get("all_time")
+    if at is None:
+        return None
+    c = at.get("courses") if isinstance(at, dict) else None
+    try:
+        if not (isinstance(c, dict) and _count(at.get("rounds")) and _count(at.get("courses_total"))):
+            raise Bad("its counts aren't")
+        cols, n = _table(c, ALL_TIME_COLUMNS)
+        if at["courses_total"] < n:
+            raise Bad("it has more courses than it counts")
+        for i in range(n):
+            if not (isinstance(cols["course"][i], str) and cols["course"][i] and _count(cols["own"][i])
+                    and _count(cols["team"][i]) and _date(cols["last"][i])):
+                raise Bad("a course isn't one")
+            best = [cols[k][i] for k in ("best_gross", "best_par", "best_holes")]
+            if not (cols["best_day"][i] is None or _date(cols["best_day"][i])) or not all(
+                    b is None or _count(b) for b in best):
+                raise Bad("a course's best isn't one")
+    except Bad as e:
+        log.warning("Shotcast Cloud's all-time record left out of a history answer: %s", e)
+        return None
+    return {"rounds": at["rounds"], "courses_total": at["courses_total"], "courses": cols}
+
+
 def _value(k: str, v: Any) -> Any:
     """A value as the season file keeps it: a flag as 0/1, a hole map as JSON text."""
     if isinstance(v, bool):
@@ -416,16 +490,26 @@ def _noon(d: date) -> float:
     return time.mktime((d.year, d.month, d.day, 12, 0, 0, 0, 0, -1))
 
 
-def load(path: str | Path, name: str, got: Any) -> float | None:
+def load(path: str | Path, name: str, got: Any, before: str | None = None) -> float | None:
     """One player's answer into the history file, in place of what it held for `name` (the booth's name
     for them tonight, which their rows take), in one transaction: a bad answer (Bad) changes nothing.
-    Returns the answer's handicap index."""
+    `before`: the day it was asked for (else today). Returns the answer's handicap index."""
     rounds, shots, index = check(got)
+    at = all_time(got)
+    # (the record's rounds are the cloud's before `before`: this PC's own rows the answer didn't hold
+    # from the first day its rows covered on aren't in it, recall.AllTime.adds)
+    since = (min(r["date"] for r in rounds) if rounds else (
+        date.fromisoformat(before) if before else date.today()) - timedelta(days=DAYS)).isoformat()
     con = sqlite3.connect(str(path), timeout=30)
     try:
         with con:
             con.execute("BEGIN IMMEDIATE")
             _replace(con, name, rounds, shots)
+            if at is None:
+                con.execute("DELETE FROM all_time WHERE player = ?", (name,))
+            else:
+                con.execute("INSERT OR REPLACE INTO all_time (player, doc, since) VALUES (?, ?, ?)",
+                            (name, json.dumps(at), since))
             con.execute("INSERT OR REPLACE INTO asked (player, at, idx) VALUES (?, ?, ?)", (name, time.time(), index))
     finally:
         con.close()
@@ -739,7 +823,7 @@ class Asks:
                         raise cloud.Unreachable(f"no answer in {CALL_S:.0f}s") from None
                     if name not in self.wanted:   # (set up no more: its answer is dropped)
                         return
-                    index = await _daemon(lambda: load(self.path, name, got))
+                    index = await _daemon(lambda: load(self.path, name, got, before))
                 finally:
                     self.flying.discard(name)
             self.answered[name] = before

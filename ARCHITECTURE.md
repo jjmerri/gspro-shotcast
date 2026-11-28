@@ -156,6 +156,10 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   file; `cloud_history.py`) holding what the cloud answered for each player set up, and the reads of
   a player's or side's earlier rounds (`rounds.py`'s, `booth_history.py`'s nights before today) go
   through temp views of both files (`Store.attach_history`). Self-hosted, nothing is attached.
+  Each answer's all-time record by course (`all_time`, kept with it: `cloud_history.record`) gives a
+  solo player's practice opener their record on the course past the rows' year (`recall.course_fact`
+  with a `recall.AllTime`: "first time back at X since June 2024", a first round only off a whole list),
+  this PC's own rows it doesn't count added.
   As a paired booth starts, the season file drops the rows of the rounds the cloud has from earlier
   days that the history file already holds for every player (unchanged since sent), and of practice
   stretches over 30 days old, which the cloud never has (`cloud_history.forget`):

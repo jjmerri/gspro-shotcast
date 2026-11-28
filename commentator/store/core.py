@@ -102,6 +102,15 @@ class Store(ShotsMixin,
         self.past_rounds, self.past_player_rounds = views["rounds"], views["player_rounds"]
         self.history.past_shots, self.history.attached = views["shots"], cloud_history.SCHEMA
 
+    def all_time(self, player: str):
+        """A paired booth's all-time record of a player from Shotcast Cloud (cloud_history.record, a
+        recall.AllTime), else None: self-hosted, or no answer with one kept."""
+        if not self.history.attached:
+            return None
+        from .. import cloud_history
+
+        return cloud_history.record(self.db, player)
+
     def history_leagues(self, loaded: list[tuple[str, dict | None]]) -> None:
         """A paired booth's leagues now (each one's id and pack, cloud_history.leagues): which of its past
         rows the views give as league rounds. Nothing without the history file attached."""
