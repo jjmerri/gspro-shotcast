@@ -911,6 +911,8 @@ def test_consoles_the_paired_tray_opens_dont_carry_the_profiles_keys(tmp_path, a
 
     monkeypatch.setenv("OPENAI_API_KEY", "the-profiles-key")   # (as the paired tray loaded it)
     monkeypatch.setenv("AZURE_SPEECH_KEY", "the-profiles-voice-key")
+    # (the PC's id isn't asked of the OS here: on a Mac that's a process of its own, `ioreg`)
+    monkeypatch.setattr(cloud, "_platform_id", lambda: "machine")
     opened = []
     monkeypatch.setattr(tray.subprocess, "Popen", lambda *a, **kw: opened.append(kw))
     t, _ = _tray(api, monkeypatch)
