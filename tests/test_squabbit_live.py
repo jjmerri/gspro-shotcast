@@ -537,6 +537,49 @@ def test_a_read_queued_behind_a_timed_out_one_waits_for_its_thread(tmp_path, mon
     assert most == [1]
 
 
+def test_leaderboards_in_on_time_stand_when_the_players_rounds_read_runs_out_of_time(tmp_path, monkeypatch):
+    import time
+
+    import commentator.squabbit as sq
+    from tests.test_board import week
+
+    t, lb = week(6, [("x1", ["a", "b"], "Team 1", -4)])
+
+    class Client:
+        def __init__(self, *a):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+        def league_by_invite(self, code):
+            return {"_id": "L"}
+
+        def tournaments(self, league_id):
+            return [t]
+
+        def leaderboard(self, tid):
+            return lb
+
+        def league_rounds(self, league_id):
+            time.sleep(0.2)
+            return []
+
+    monkeypatch.setattr(sq, "SquabbitClient", Client)
+
+    async def go():
+        e = _engine(tmp_path, League({**LEAGUE_DATA, "squabbit_invite": "X"}))
+        e.cfg.squabbit.timeout_seconds = 0.05
+        await e._refresh_board()
+        return e.board
+
+    board = asyncio.run(go())
+    assert [(x.team, x.net) for x in board.weeks[6]] == [("Aces", -4)]
+
+
 def test_turning_squabbit_down_asks_if_its_a_league_round_and_no_makes_it_practice(tmp_path, monkeypatch):
     import commentator.popup as popup
     import commentator.squabbit as sq

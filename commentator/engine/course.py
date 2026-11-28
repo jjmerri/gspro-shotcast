@@ -8,7 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .common import BOARD_REREAD_SECONDS, BOARD_WAIT_SECONDS, LAYOUT_WAIT_SECONDS, _own_handicaps, _own_handicaps_from, log
-from ..board import Board
+from ..board import Board, week_of
 
 
 class CourseMixin:
@@ -282,27 +282,57 @@ class CourseMixin:
         """Read every league week's Squabbit leaderboard into self.board. Best-effort: on failure the
         last board read (or the history file's standings) stands."""
         try:
+            from ..handicap import week_card
             from ..squabbit import SquabbitClient
 
-            def fetch() -> list | None:
+            season = self.history.current() or {}
+            read: dict[str, list] = {}   # the leaderboards, once they're in
+
+            def fetch() -> Board | None:
                 with SquabbitClient() as client:
                     league = client.league_by_invite(self.league.squabbit_invite)
-                    return [(t, client.leaderboard(t["_id"])) for t in client.tournaments(league["_id"])] \
-                        if league else None
+                    if not league:
+                        return None
+                    items = [(t, client.leaderboard(t["_id"])) for t in client.tournaments(league["_id"])]
+                    read["items"] = items
+
+                    def card(t: dict) -> dict | None:
+                        if saved := self.league.week_card(week_of(t)):
+                            return saved
+                        try:
+                            rounds = client.tournament_rounds(t["_id"])
+                        except Exception as e:
+                            log.warning("Squabbit week card fetch failed (%s); that week's leaderboard stands", e)
+                            return None
+                        return week_card(t, rounds[0]) if rounds else None
+
+                    # The players' rounds: a team that's posted every hole is scored from them while
+                    # Squabbit's stored leaderboard hasn't caught up (Board.from_squabbit). Best-effort:
+                    # without them the leaderboards stand as they are.
+                    try:
+                        rounds = client.league_rounds(league["_id"])
+                    except Exception as e:
+                        log.warning("Squabbit player rounds fetch failed (%s); using the leaderboards as stored", e)
+                        rounds = None
+                    return Board.from_squabbit(items, self.league, season.get("points_table"), rounds, card)
 
             # A read that's taken too long is dropped, but this waits out its thread (it can't be stopped)
             # so a read queued behind it (_board_reads) never runs alongside it.
             work = asyncio.ensure_future(asyncio.to_thread(fetch))
             try:
-                items = await asyncio.wait_for(asyncio.shield(work), timeout=self.cfg.squabbit.timeout_seconds)
+                board = await asyncio.wait_for(asyncio.shield(work), timeout=self.cfg.squabbit.timeout_seconds)
             except asyncio.TimeoutError:
+                in_time = read.get("items")   # the leaderboards were in before the deadline
                 await asyncio.wait({work})
                 work.cancelled() or work.exception()   # its own failure, if any, is the timeout's now
-                raise
-            if items is None:
+                if in_time is None:
+                    raise
+                # Out of time scoring posted rounds: the leaderboards as stored, rather than none.
+                log.warning("Squabbit player rounds read timed out; using the leaderboards as stored")
+                board = Board.from_squabbit(in_time, self.league, season.get("points_table"))
+            if board is None:
                 return
-            season = self.history.current() or {}
-            self.board = Board.from_squabbit(items, self.league, season.get("points_table"))
+            self.board = board
             self._publish_league_page()
             log.info("Squabbit leaderboards: %s", "; ".join(
                 f"week {w} {len(self.board.posted(w))}/{self.board.team_count(w)} posted"

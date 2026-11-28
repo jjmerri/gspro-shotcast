@@ -361,6 +361,52 @@ def test_the_sims_finished_rounds_stand_in_until_a_team_posts_on_squabbit():
     assert b.weeks[6][1].net is None                     # the Squabbit board itself is untouched
 
 
+def test_a_team_that_posted_every_hole_is_scored_from_its_rounds_while_the_leaderboard_lags():
+    league = League(LEAGUE_DATA)
+    t = tournament("AlternateShot", {"handicapPercentagesPerPlayer": [25.0, 20.0]})
+    t["formatsV2"]["f"]["teams"] = {"x1": {"name": "Team 1", "userIds": ["a", "b"]},
+                                    "x2": {"name": "Team 2", "userIds": ["c", "d"]},
+                                    "x3": {"name": "Hackers", "userIds": ["e", "f"]}}
+    card = H.week_card(t, ROUND)
+    scores = [5, 6, 4, 5, 4, 4, 5, 6, 5]
+
+    def posted(uid, index, holes=9):
+        return {**player(uid, index, scores[:holes]), "numHoles": 9, "startingHole": 10}
+
+    aces = [posted("a", 12.0), posted("b", 2.0)]
+    rounds = [*aces, posted("c", 6.0, holes=4), posted("d", 9.0, holes=4), posted("e", 10.0), posted("f", 10.0)]
+    want = H.team_net(card, aces, "AlternateShot")
+    lb = {"leaderboards": {"x": {"teamEntries": [
+        # Squabbit's stored board, last rescored after Aces' first hole and part way through Duffers'
+        {"entityId": "x1", "entityName": "Team 1", "total": 1.0, "tournamentRoundResults": [{"thru": 1}]},
+        {"entityId": "x2", "entityName": "Team 2", "total": 2.0, "tournamentRoundResults": [{"thru": 4}]},
+        {"entityId": "x3", "entityName": "Hackers", "total": 3.0, "tournamentRoundResults": [{"thru": 9}]}]}}}
+    asked = []
+
+    def card_for(tour):
+        asked.append(tour["id"])
+        return card
+
+    b = Board.from_squabbit([(t, lb)], league, POINTS, rounds, card_for)
+    assert want != 1
+    # Aces have posted all nine: their rounds' net. Duffers are part way: the board's. Hackers' board is current.
+    assert [(e.team, e.net) for e in b.weeks[6]] == [("Aces", want), ("Duffers", 2), ("Hackers", 3)]
+    assert asked == ["t1"]                               # the card, once, for the one team that needed it
+    # Without the rounds, or a card to score them on, the leaderboard's number stands.
+    for args in ((), (rounds, lambda tour: None)):
+        assert Board.from_squabbit([(t, lb)], league, POINTS, *args).weeks[6][0].net == 1
+    # A blank slot off the nine, or no starting hole on record, is still every hole posted.
+    blank = [{**m, "holeScoresV2": {**m["holeScoresV2"], "1": None}} for m in aces]
+    unstarted = [{k: v for k, v in m.items() if k != "startingHole"} for m in aces]
+    for some in (blank, unstarted):
+        assert Board.from_squabbit([(t, lb)], league, POINTS, [*some, *rounds[2:]], card_for).weeks[6][0].net == want
+    # So it does with a teammate's round missing, a player with two rounds in the week, or one on the wrong holes.
+    wrong_nine = {**aces[1], "holeScoresV2": {str(h): 4 for h in range(9, 18)}}   # hole 9 for 18
+    for some in ([aces[0], *rounds[2:]], [*rounds, posted("b", 2.0, holes=3)], [aces[0], wrong_nine, *rounds[2:]],
+                 [{k: v for k, v in m.items() if k != "startingHole"} for m in (aces[0], wrong_nine)] + rounds[2:]):
+        assert Board.from_squabbit([(t, lb)], league, POINTS, some, card_for).weeks[6][0].net == 1
+
+
 def test_a_finished_league_round_is_kept_by_week_and_puts_the_league_cards_up(tmp_path):
     import asyncio
     import json

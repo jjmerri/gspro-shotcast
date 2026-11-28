@@ -4,6 +4,11 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.172
+
+### Stats page
+- A team's week score now shows once they've posted every hole on Squabbit, even if nobody has opened Squabbit's leaderboard since; it showed the leaderboard's out-of-date number (like +1 thru 1) until then.
+
 ## 0.1.171
 
 ### Booth
