@@ -33,6 +33,15 @@ def ctp_wins(season: dict[str, Any], player: str) -> int:
 
 
 class History:
+    # Hooks a cloud booth's History turns (cloud_league.CloudHistory, from the league's seasons part):
+    # `flights`, a season's flights read (a title per flight, the field the team's flight); `newcomers`
+    # off, no "new pairing" or "new to the league" line (earlier seasons may be missing, or a name not
+    # linked); `unknowns` off, an unknown place, course, week or format left out, not said as "unknown"
+    # or "None". A history file has none of these: it reads as it always has.
+    flights = False
+    newcomers = True
+    unknowns = True
+
     def __init__(self, data: dict[str, Any]) -> None:
         self.current_year = data.get("current_year")
         self.seasons = data.get("seasons", [])
@@ -59,16 +68,17 @@ class History:
         pair = set(players)
         same_course = same_course or (lambda name: _same_course(name, course))
         facts = []
-        titles = [s["year"] for s in self.past() if s.get("complete") and (t := self._entry(s, pair)) and t.get("rank") == 1]
+        won = [(s, t) for s in self.past() if s.get("complete") and (t := self._entry(s, pair)) and t.get("rank") == 1]
+        titles = [s["year"] for s, _ in won]
         if titles:
-            years = _join([str(y) for y in sorted(titles)])
-            facts.append(f"{label} won the league in {years}" + (", so they're the defending champions." if
-                         max(titles) == max(s["year"] for s in self.past()) else "."))
+            facts.append(f"{label} won {self._titles(won)}" + (f", so they're the defending {self._champions(won)}." if
+                         self._defends(titles) else "."))
         seasons = [(s, t) for s in self.past() if (t := self._entry(s, pair))]
         if seasons:
             s, t = seasons[0]
-            facts.append(f"In {s['year']} {label} finished {_place(t.get('rank'), t.get('rank_tied'))} of "
-                         f"{s.get('team_count')} teams.")
+            if self.unknowns or t.get("rank"):
+                facts.append(f"In {s['year']} {label} finished {_place(t.get('rank'), t.get('rank_tied'))} of "
+                             f"{self._field(s, t)}.")
             wins = sum(1 for s, t in seasons for w in t["weeks"] if w["place"] == 1)
             if wins:
                 facts.append(f"{label} have won or tied for first in {wins} league weeks over "
@@ -79,18 +89,21 @@ class History:
                     avg = sum(w["place"] for _, w in weeks) / len(weeks)
                     year, best = min(weeks, key=lambda yw: yw[1]["place"])
                     facts.append(f"In {len(weeks)} earlier {FORMAT_NAMES.get(fmt, fmt)} weeks {label} averaged about "
-                                 f"{ordinal(round(avg))} place; best: {_place(best['place'], best['tied'])} at "
-                                 f"{best['course']} in {year}.")
+                                 f"{ordinal(round(avg))} place; best: {_place(best['place'], best['tied'])}"
+                                 + (f" at {best['course']}" if self.unknowns or best.get("course") else "")
+                                 + f" in {year}.")
         else:
-            facts.append(f"{label} are a new pairing this season.")
+            if self.newcomers:
+                facts.append(f"{label} are a new pairing this season.")
             for p in players:
                 past = [(s, t) for s in self.past() for t in s.get("teams", []) if p in t.get("players", [])]
                 if past:
                     s, t = past[0]
                     partner = [x for x in t["players"] if x != p]
-                    facts.append(f"{p} finished {_place(t.get('rank'), t.get('rank_tied'))} in {s['year']}"
-                                 + (f" playing with {partner[0]}." if partner else "."))
-                else:
+                    if self.unknowns or t.get("rank"):
+                        facts.append(f"{p} finished {_place(t.get('rank'), t.get('rank_tied'))} in {s['year']}"
+                                     + (f" playing with {partner[0]}." if partner else "."))
+                elif self.newcomers:
                     facts.append(f"{p} is new to the league this season.")
         if course:
             for s in self.past():
@@ -98,9 +111,8 @@ class History:
                     if pair & set(t.get("players", [])):
                         for w in t["weeks"]:
                             if w.get("course") and same_course(w["course"]) and w["place"]:
-                                facts.append(f"{t['label'].replace('/', ' and ')} played {w['course']} in {s['year']} (week {w['week']}, "
-                                             f"{FORMAT_NAMES.get(w['format'], w['format'])}) and placed "
-                                             f"{_place(w['place'], w['tied'])}.")
+                                facts.append(f"{t['label'].replace('/', ' and ')} played {w['course']} in {s['year']}"
+                                             f"{self._which(w)} and placed {_place(w['place'], w['tied'])}.")
         for p in players:
             by_year = [(s.get("year"), n) for s in self.seasons if (n := ctp_wins(s, p))]
             total = sum(n for _, n in by_year)
@@ -109,6 +121,53 @@ class History:
                 facts.append(f"{p} has won {total} closest-to-the-pin prize{'s' if total > 1 else ''} "
                              f"in league play ({years}).")
         return facts
+
+    # ---- the hooks (a history file's reading by default) ----------------------------------------------
+
+    def _defends(self, titles: list) -> bool:
+        """The latest title is the latest season's: "so they're the defending champions"."""
+        return max(titles) == max(s["year"] for s in self.past())
+
+    def _which(self, week: dict) -> str:
+        """A past week's " (week 3, best ball)"; with `unknowns` off, only what's known of it."""
+        if self.unknowns:
+            return f" (week {week['week']}, {FORMAT_NAMES.get(week['format'], week['format'])})"
+        known = ([f"week {week['week']}"] if week.get("week") is not None else []) + \
+                ([FORMAT_NAMES.get(week["format"], week["format"])] if week.get("format") else [])
+        return f" ({', '.join(known)})" if known else ""
+
+    def _flight(self, season: dict, team: dict) -> str | None:
+        """The name of the flight a team played in that season, with `flights` on and the season's
+        flights known; else None (the whole league)."""
+        names = season.get("flights") if self.flights else None
+        name = names.get(team.get("flight")) if isinstance(names, dict) and team.get("flight") else None
+        return str(name) if name else None
+
+    def _titles(self, won: list[tuple[dict, dict]]) -> str:
+        """What a team won and when: "the league in 2023 and 2025"; by flight, "the A flight in 2025"
+        ("the league in 2023 and the A flight in 2025")."""
+        if not self.flights:
+            return "the league in " + _join([str(y) for y in sorted(s["year"] for s, _ in won)])
+        what: dict[str, list[str]] = {}
+        for s, t in sorted(won, key=lambda st: st[0]["year"]):
+            name = self._flight(s, t)
+            years = what.setdefault(f"the {name} flight" if name else "the league", [])
+            if str(s["year"]) not in years:   # (two undated seasons say "an earlier season" once)
+                years.append(str(s["year"]))
+        return _join([f"{k} in {_join(v)}" for k, v in what.items()])
+
+    def _champions(self, won: list[tuple[dict, dict]]) -> str:
+        """The latest title's: "champions", by flight "A flight champions"."""
+        name = self._flight(*max(won, key=lambda st: st[0]["year"])) if self.flights else None
+        return f"{name} flight champions" if name else "champions"
+
+    def _field(self, season: dict, team: dict) -> str:
+        """The field a team finished in: "12 teams", by flight "6 teams in the A flight" (the flight's)."""
+        name = self._flight(season, team)
+        if name is None:
+            return f"{season.get('team_count')} teams"
+        n = sum(1 for t in season.get("teams", []) if t.get("flight") == team.get("flight"))
+        return f"{n} teams in the {name} flight"
 
     def standings_facts(self, label: str, players: list[str]) -> list[str]:
         season = self.current()

@@ -516,6 +516,8 @@ class Engine(HudWatchMixin,
         self._opener_gen = 0
         # Set when a round opens so the one redundant, late pre-shot on the opening tee shot is skipped.
         self._skip_opening_preshot = False
+        # Earlier seasons and the standings: the history file's. Paired, the league's taken up instead
+        # (_use_league; _start_league_picks sets it as the booth's leagues are read).
         self.history = History.load(cfg.history_file)
         # The league's week results and standings from Squabbit, refreshed with the handicaps at each
         # round start and once a finished round is all posted (_reread_board). None until a fetch works; the history file's standings stand in.
@@ -595,8 +597,12 @@ class Engine(HudWatchMixin,
         stakes: see system_prompt; the `system` property picks per the current round, each
         byte-identical across calls within a round type, so provider prompt-caching still holds), the
         league notes, the example lines, and each player's personal-note keywords. At start, and again
-        when a paired booth takes up another league between rounds (_take_up_league)."""
+        when a paired booth takes up another league between rounds (_take_up_league). Paired, the
+        league's history too (its earlier seasons: cloud_league.CloudLeague.history; the empty
+        league's, none); self-hosted, the history file read at start stands."""
         cfg = self.cfg
+        if self._cloud_from is not None:
+            self.history = getattr(league, "history", None) or History({})
         if self.speech is not None:
             self.speech.spoken = league.spoken
         self._system_league = system_prompt(cfg, league, is_league=True)

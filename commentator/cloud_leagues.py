@@ -22,6 +22,17 @@ for again). Each file is written whole (a temporary file, then renamed over), an
 the setups that pair it, so a reader always finds a pair by the pack's revision (`kept`); a sync
 that stopped between the two writes is put right first thing at the next (`_settle`).
 
+**A league's seasons part** (its earlier seasons, for the booth's league history; shotcast-cloud's
+docs/dev/league-seasons.md, A4), with league play and the Booth: fetched when the sync's
+`seasons_generation` moves (`GET /api/devices/leagues/{id}/seasons`, with its ETag), kept as
+`<id>.seasons.json` and noted in the league's entry (`seasons`: {generation, etag, checked}). It isn't
+paired with a setup: the part read is the one held. A `seasons_generation` of 0 (none, or not both
+gates) drops it, as does the route's 403 `not_in_plan` (the league's setup and pack stay); its 404
+`not_found` forgets the league, as the pack route's does; its 404 `no_seasons` (none built yet) keeps
+what's held. A generation that doesn't come (a failed call, a part that isn't whole) is asked for once
+a run; a part of a format this PC doesn't read is left (what's held stays, no failure). It goes with
+its league, and ages out on its own `checked` as a league does.
+
 Forgotten: a league's copies on the cloud's own word, a 403 `not_in_plan` or a 404 `not_found`, for
 it (a 404 `no_pack`, its pack not built yet, or a proxy's or firewall's 403 or 404 page, is a failed
 call); every league's when sync no longer lists it (or it isn't active), or the account has no league
@@ -69,6 +80,7 @@ SETUPS = "setups.json"
 FORMAT = 1                          # setups.json's own shape
 SETUP_FORMAT = 1                    # GET /api/setup's `format`: another is ignored
 PACK_FORMAT = 1                     # the pack's `v`: another is ignored
+SEASONS_FORMAT = 1                  # the seasons part's `v`: another is ignored
 SYNC_PATH = "/api/sync"
 AGE_DAYS = 30                       # a league's copies not known current this long are dropped
 CALL_S = 10.0                       # a call's longest
@@ -100,6 +112,10 @@ def lock_path(folder: Path) -> Path:
 
 def pack_path(folder: Path, league: str) -> Path:
     return folder / f"{league}.pack.json"
+
+
+def seasons_path(folder: Path, league: str) -> Path:
+    return folder / f"{league}.seasons.json"
 
 
 # ---- the files ---------------------------------------------------------------------------------------
@@ -166,26 +182,54 @@ def _pack_of(folder: Path, league: str) -> dict[str, Any] | None:
         return None
 
 
+def _seasons_of(folder: Path, league: str) -> dict[str, Any] | None:
+    got = _read(seasons_path(folder, league))
+    try:
+        return check_seasons(got, league)
+    except Bad:
+        return None
+
+
 def _drop(folder: Path, leagues: dict[str, dict[str, Any]], league: str) -> None:
-    """A league's copies forgotten: its pack file now, its setups at the next save."""
+    """A league's copies forgotten: its pack and seasons files now, its setups at the next save."""
     leagues.pop(league, None)
     pack_path(folder, league).unlink(missing_ok=True)
+    seasons_path(folder, league).unlink(missing_ok=True)
+
+
+def _drop_seasons(folder: Path, entry: dict[str, Any], league: str) -> bool:
+    """A league's seasons part forgotten (its setup and pack stay). True: there was one."""
+    had = entry.pop("seasons", None) is not None or seasons_path(folder, league).exists()
+    seasons_path(folder, league).unlink(missing_ok=True)
+    return had
 
 
 def _tidy(folder: Path, leagues: dict[str, dict[str, Any]]) -> None:
-    """Pack files of leagues no longer kept, and temporary files left by a crash, deleted."""
+    """Pack files of leagues no longer kept, seasons files of leagues holding none, and temporary
+    files left by a crash, deleted."""
     if not folder.is_dir():
         return
     for p in folder.iterdir():
-        if p.name.endswith(".tmp") or (p.name.endswith(".pack.json") and p.name[:-len(".pack.json")] not in leagues):
+        if (p.name.endswith(".tmp") or (p.name.endswith(".pack.json") and p.name[:-len(".pack.json")] not in leagues)
+                or (p.name.endswith(".seasons.json")
+                    and not isinstance(leagues.get(p.name[:-len(".seasons.json")], {}).get("seasons"), dict))):
             p.unlink(missing_ok=True)
 
 
+def _fresh(v: Any, now: float) -> bool:
+    """Known current within AGE_DAYS (`v`: an entry with `checked`)."""
+    return isinstance(v, dict) and _number(v.get("checked")) and v["checked"] >= now - AGE_DAYS * 86400
+
+
 def _age(folder: Path, leagues: dict[str, dict[str, Any]], now: float) -> list[str]:
-    """Leagues not known current in AGE_DAYS, dropped. Returns them."""
-    old = [k for k, v in leagues.items() if not _number(v.get("checked")) or v["checked"] < now - AGE_DAYS * 86400]
+    """Leagues not known current in AGE_DAYS, dropped (and a seasons part not known current, alone).
+    Returns the leagues."""
+    old = [k for k, v in leagues.items() if not _fresh(v, now)]
     for k in old:
         _drop(folder, leagues, k)
+    for k, v in leagues.items():
+        if "seasons" in v and not _fresh(v["seasons"], now):
+            _drop_seasons(folder, v, k)
     return old
 
 
@@ -211,6 +255,18 @@ def kept(logs: str | Path, bound: list | tuple, now: float | None = None) -> dic
                 out[league] = ({"name": entry.get("name"), "status": entry.get("status"),
                                 "revision": setup["revision"], "setup": setup["setup"]}, pack)
                 break
+    return out
+
+
+def kept_seasons(logs: str | Path, bound: list | tuple, now: float | None = None) -> dict[str, dict[str, Any]]:
+    """The seasons parts kept for this pairing: league id -> its part (check_seasons'), each known
+    current within AGE_DAYS (its league's too). Not paired with a setup: the one held is read."""
+    folder = folder_for(logs)
+    now = time.time() if now is None else now
+    out = {}
+    for league, entry in _setups(folder, bound).items():
+        if _fresh(entry, now) and _fresh(entry.get("seasons"), now) and (part := _seasons_of(folder, league)):
+            out[league] = part
     return out
 
 
@@ -250,7 +306,8 @@ def _int(v: Any) -> bool:
 
 
 def check_sync(got: Any) -> tuple[bool, dict[str, dict[str, Any]]]:
-    """GET /api/sync's answer: (league play, league id -> {name, status, setup_revision, pack_generation})."""
+    """GET /api/sync's answer: (league play, league id -> {name, status, setup_revision, pack_generation,
+    seasons_generation})."""
     if not isinstance(got, dict) or not isinstance(got.get("leagues"), list):
         raise Bad("not a sync answer")
     out = {}
@@ -259,10 +316,11 @@ def check_sync(got: Any) -> tuple[bool, dict[str, dict[str, Any]]]:
             raise Bad("a league in the sync answer isn't whole")
         if not _ID.match(lg["id"]):
             continue   # (not an id this PC can name a file by: never one of the cloud's)
-        gen = lg.get("pack_generation", 0)
+        gen, seasons = lg.get("pack_generation", 0), lg.get("seasons_generation", 0)
         out[lg["id"]] = {"name": lg.get("name") if isinstance(lg.get("name"), str) else None,
                          "status": lg.get("status"), "setup_revision": lg["setup_revision"],
-                         "pack_generation": gen if _int(gen) else 0}
+                         "pack_generation": gen if _int(gen) else 0,
+                         "seasons_generation": seasons if _int(seasons) else 0}
     return got.get("league_play") is True, out
 
 
@@ -287,6 +345,48 @@ def check_pack(got: Any, league: str) -> dict[str, Any]:
     return got
 
 
+def check_seasons(got: Any, league: str) -> dict[str, Any]:
+    """A seasons part of this league in the format this PC reads, every field History reads there and
+    of its type (a part that isn't is dropped whole: what's kept stays)."""
+    if not isinstance(got, dict) or got.get("v") != SEASONS_FORMAT:
+        raise Bad(f"not a seasons part of format {SEASONS_FORMAT}")
+    if got.get("league") != league or not _int(got.get("generation")) or not isinstance(got.get("seasons"), list):
+        raise Bad("the seasons part isn't this league's, or has no generation or seasons")
+
+    def text(v: Any, null: bool = False) -> bool:
+        return isinstance(v, str) or (null and v is None)
+
+    def whole(v: Any, null: bool = True) -> bool:
+        return _int(v) or (null and v is None)
+
+    def number(v: Any) -> bool:
+        return _number(v) or v is None
+
+    for s in got["seasons"]:
+        flights = s.get("flights") if isinstance(s, dict) else None
+        if (not isinstance(s, dict) or not _int(s.get("seq")) or not text(s.get("year"), True)
+                or not whole(s.get("team_count")) or not isinstance(s.get("teams"), list)
+                or not isinstance(s.get("awards", []), list) or not isinstance(s.get("payouts", []), list)
+                or not all(text(x) for x in s.get("payouts", []))
+                or not (flights is None or (isinstance(flights, dict) and all(text(v) for v in flights.values())))
+                or not ("unmatched" not in s or (_int(s["unmatched"]) and s["unmatched"] >= 0))):
+            raise Bad("a season in the seasons part isn't whole")
+        for t in s["teams"]:
+            if (not isinstance(t, dict) or not text(t.get("label")) or not isinstance(t.get("players"), list)
+                    or not all(text(p) for p in t["players"]) or not isinstance(t.get("weeks"), list)
+                    or not whole(t.get("rank")) or not text(t.get("flight"), True)):
+                raise Bad("a team in the seasons part isn't whole")
+            for w in t["weeks"]:
+                if (not isinstance(w, dict) or any(k not in w for k in ("week", "place", "tied", "course", "format"))
+                        or not whole(w["week"]) or not whole(w["place"]) or not isinstance(w["tied"], bool)
+                        or not text(w["course"], True) or not text(w["format"], True)):
+                    raise Bad("a week in the seasons part isn't whole")
+        for a in s.get("awards", []):
+            if not isinstance(a, dict) or not text(a.get("kind")) or not text(a.get("player")) or not number(a.get("amount")):
+                raise Bad("an award in the seasons part isn't whole")
+    return got
+
+
 def _wait(r: Any) -> float:
     try:
         wait = float(r.headers.get("Retry-After", ""))
@@ -301,6 +401,17 @@ def _get(cl: Any, path: str, headers: dict | None = None) -> Any:
     if r.status_code == 429:
         raise Throttled(_wait(r))
     return r
+
+
+def _error(r: Any) -> str | None:
+    """A 403's or 404's error code, when the answer is the cloud's own (JSON with `error`)."""
+    if r.status_code not in (403, 404):
+        return None
+    try:
+        got = r.json()
+    except ValueError:
+        return None
+    return got.get("error") if isinstance(got, dict) and isinstance(got.get("error"), str) else None
 
 
 def _gone(r: Any) -> bool:
@@ -331,6 +442,7 @@ class Done:
     def __init__(self) -> None:
         self.setups: list[str] = []      # leagues whose setup was fetched
         self.packs: list[str] = []       # leagues whose pack was fetched (a 304 isn't)
+        self.seasons: list[str] = []     # leagues whose seasons part was fetched (a 304 isn't)
         self.dropped: list[str] = []     # leagues forgotten
         self.failed: list[str] = []      # leagues a call failed for (their copies kept)
         self.held: dict[str, float] = {} # leagues whose pack route said 429: its wait (their copies kept)
@@ -423,6 +535,8 @@ def _league(cl: Any, folder: Path, bound: list, leagues: dict[str, dict[str, Any
         if new and not isinstance(entry.get("setup"), dict):   # (its first setup never came: nothing kept)
             leagues.pop(league, None)
         raise
+    if leagues.get(league) is entry and isinstance(entry.get("setup"), dict):   # (not forgotten meanwhile)
+        _seasons_call(cl, folder, bound, leagues, league, lg, entry, asked, now, done, holds)
 
 
 def _league_calls(cl: Any, folder: Path, bound: list, leagues: dict[str, dict[str, Any]], league: str,
@@ -505,6 +619,71 @@ def _league_calls(cl: Any, folder: Path, bound: list, leagues: dict[str, dict[st
     _save(folder, bound, leagues)   # (the pair on the disk as soon as it's whole)
 
 
+def _seasons_call(cl: Any, folder: Path, bound: list, leagues: dict[str, dict[str, Any]], league: str,
+                  lg: dict[str, Any], entry: dict[str, Any], asked: set[str], now: Callable[[], float],
+                  done: Done, holds: dict[str, float]) -> None:
+    """A league's seasons part, when its generation moved (or isn't held), asked for once a run for a
+    generation; dropped at a generation of 0."""
+    from .cloud import CloudError, _message
+
+    gen, held = lg["seasons_generation"], entry.get("seasons")
+    if gen < 1:   # (none, or not both league play and the Booth)
+        if _drop_seasons(folder, entry, league):
+            _save(folder, bound, leagues)
+        return
+    have = isinstance(held, dict) and _seasons_of(folder, league) is not None
+    if have and held.get("generation") == gen:
+        held["checked"] = now()
+        return
+    hold, once = f"{league}/seasons", f"{league}/seasons@{gen}"
+    if holds.get(hold, 0.0) > time.monotonic():   # (its 429's wait: what's held stands meanwhile)
+        return
+    if once in asked:   # (asked for this run already and it didn't come: the next run asks again)
+        return
+    etag = held.get("etag") if have else None
+    try:
+        r = _get(cl, f"/api/devices/leagues/{league}/seasons", {"If-None-Match": etag} if etag else None)
+    except Throttled as e:
+        holds[hold] = time.monotonic() + e.wait
+        done.held[hold] = e.wait
+        return
+    asked.add(once)
+    error = _error(r)
+    if error == "not_found" and r.status_code == 404:   # (not this tenant's league: forgotten, as the pack's)
+        _drop(folder, leagues, league)
+        done.dropped.append(league)
+        return
+    if error == "not_in_plan" and r.status_code == 403:   # (not both gates: the part goes, the league stays)
+        if _drop_seasons(folder, entry, league):
+            _save(folder, bound, leagues)
+        return
+    if error == "no_seasons" and r.status_code == 404:   # (none built yet: what's held stays)
+        return
+    if r.status_code == 304 and have:
+        held["checked"] = now()
+        return
+    if r.status_code != 200:
+        raise CloudError(f"its seasons part wasn't given (HTTP {r.status_code}: {_message(r)})")
+    got = _json(r, "the seasons part")
+    if isinstance(got, dict) and got.get("v") != SEASONS_FORMAT:   # (a newer format: what's held stays)
+        log.info("Shotcast Cloud: league %s's seasons part is of format %r, which this PC doesn't read; left",
+                 league, got.get("v"))
+        return
+    part = check_seasons(got, league)
+    done.seasons.append(league)
+    _write(seasons_path(folder, league), part)   # (before the entry that names it)
+    entry["seasons"] = {"generation": part["generation"], "etag": r.headers.get("ETag"), "checked": now()}
+    _save(folder, bound, leagues)
+
+
+def held_text(held: dict[str, float]) -> str:
+    """Done.held said: "pack allowance for X", "seasons allowance for Y" (a part's key: "<id>/seasons")."""
+    packs = [k for k in held if not k.endswith("/seasons")]
+    seasons = [k[:-len("/seasons")] for k in held if k.endswith("/seasons")]
+    return " and ".join(([f"pack allowance for {', '.join(packs)}"] if packs else [])
+                        + ([f"seasons allowance for {', '.join(seasons)}"] if seasons else []))
+
+
 # ---- the booth's syncs ---------------------------------------------------------------------------------
 
 class Syncs:
@@ -585,12 +764,12 @@ class Syncs:
                 raise cloud.Unreachable("the league sync took too long") from None
             self.said.clear()
             if done.held:
-                self._say("held", f"Shotcast Cloud: this PC's league pack allowance is spent for "
-                                  f"{', '.join(done.held)}; asking again in {int(max(done.held.values()))}s")
-            if done.setups or done.packs or done.dropped:
-                log.info("Shotcast Cloud: leagues brought up to date (%s): %d setup(s) and %d pack(s) fetched, "
-                         "%d forgotten; %d league(s) ready", why, len(done.setups), len(done.packs),
-                         len(done.dropped), done.pairs)
+                self._say("held", f"Shotcast Cloud: this PC's league {held_text(done.held)} is spent; asking "
+                                  f"again in {int(max(done.held.values()))}s")
+            if done.setups or done.packs or done.seasons or done.dropped:
+                log.info("Shotcast Cloud: leagues brought up to date (%s): %d setup(s), %d pack(s) and %d seasons "
+                         "part(s) fetched, %d forgotten; %d league(s) ready", why, len(done.setups), len(done.packs),
+                         len(done.seasons), len(done.dropped), done.pairs)
         except asyncio.CancelledError:
             raise
         except Throttled as e:

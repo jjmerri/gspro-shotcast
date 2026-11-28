@@ -190,6 +190,13 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   file to closest to the pin, the drive and the holes, and its finished ones only say where tonight's
   net would place for the week. A tee shot claims nothing of the week when the pack can't say. Without the pack's talk section, or where it was trimmed, those facts are silent:
   never Squabbit, or the season file's own league reads.
+  A league's earlier seasons (titles, finishes, week wins, a pairing's past, closest-to-the-pin
+  prizes) are its seasons part (the history.json its admin imported in the cloud; with league play
+  and the Booth), synced beside the setup and pack when `seasons_generation` moves but not paired with
+  them, and read by `History` (`cloud_seasons.CloudHistory`, the league's `history`, taken up with the
+  league): every season an earlier one, ordered by the league's order, a title and a field per flight,
+  and no "new pairing" or "new to the league" line unless every earlier season is held. The profile's
+  history file is never read.
   Self-hosted, nothing is kept or imported, and `tests/test_golden_unpaired.py` holds an unpaired
   booth to what it did before.
 - **`stats_web.py`** / **`stats_web.html`** / **`season_analytics.py`** the `stats-web` viewer: a
@@ -223,7 +230,8 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
 - **`state.py`** small in-session state (`ShotRecord`, `SessionState`).
 - **`league.py`** the league file model (teams, players, `gspro_name`/`aliases`, handicaps,
   schedule, storylines) and the course-name matcher.
-- **`history.py`** earlier-season standings as facts, built by `import-league`.
+- **`history.py`** earlier-season standings as facts, built by `import-league` (paired, from the league's
+  seasons part: `cloud_seasons.py`).
 - **`league_import.py`** builds `league.json` and history from the yearly spreadsheets.
 
 ### External data
