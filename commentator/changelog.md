@@ -4,6 +4,11 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.174
+
+### Stats page
+- In a league where everyone plays for themselves, league rounds no longer show the player's last name twice (like "Lucas Winker Winker").
+
 ## 0.1.173
 
 ### Stats page
