@@ -150,13 +150,25 @@ def test_the_dates_are_the_servers_started_by_tomorrow_morning_and_due_by_the_le
     assert weeks(None, today)[0]                    # due today: open all the PC's day
     assert "was due by" in weeks(None, yesterday)[1]
     # With a time zone, the league's own day (01:00 UTC is the 19th's afternoon in Kiritimati, the
-    # 18th's in Pago Pago): a week due the 18th is closed in the one and open in the other.
-    assert CloudLeague(L1, setup(tz="Pacific/Kiritimati"), None).day(at) == "2026-11-19"
-    assert CloudLeague(L1, setup(tz="Pacific/Pago_Pago"), None).day(at) == "2026-11-18"
-    assert "was due by" in weeks(None, "2026-11-18", tz="Pacific/Kiritimati")[1]
-    assert weeks(None, "2026-11-18", tz="Pacific/Pago_Pago")[0]
+    # 18th's in Pago Pago): a week due the 18th is closed in the one and open in the other. (Only with
+    # the zone data: Windows' Python has none without the tzdata package, and goes by the PC's date.)
+    if _zones_known():
+        assert CloudLeague(L1, setup(tz="Pacific/Kiritimati"), None).day(at) == "2026-11-19"
+        assert CloudLeague(L1, setup(tz="Pacific/Pago_Pago"), None).day(at) == "2026-11-18"
+        assert "was due by" in weeks(None, "2026-11-18", tz="Pacific/Kiritimati")[1]
+        assert weeks(None, "2026-11-18", tz="Pacific/Pago_Pago")[0]
     # A zone this PC doesn't know: its own date, never stricter.
     assert CloudLeague(L1, setup(tz="Nowhere/Atlantis"), None).day(at) == today
+
+
+def _zones_known() -> bool:
+    from zoneinfo import ZoneInfo
+
+    try:
+        ZoneInfo("Pacific/Pago_Pago")
+    except Exception:
+        return False
+    return True
 
 
 # ---- the pick ---------------------------------------------------------------------------------
