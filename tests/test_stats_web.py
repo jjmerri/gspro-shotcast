@@ -1658,16 +1658,22 @@ def test_the_page_shows_the_league_file_s_names_for_courses_and_players(tmp_path
     db.execute("INSERT INTO rounds (session_id, ended_at, date, course, side, players, team, holes, is_league,"
                " is_tournament, complete, excluded) VALUES (1, 0, '2026-11-01', 'Pebble', 'Winks',"
                " '[\"Winks\", \"O''Neil\"]', NULL, 9, 0, 0, 1, 0)")
+    db.execute("INSERT INTO rounds (session_id, ended_at, date, course, side, players, team, holes, is_league,"
+               " is_tournament, complete, excluded) VALUES (1, 1, '2026-11-01', 'Pebble', 'O''Neil',"
+               " '[\"O''Neil\"]', 'O''Neil', 9, 1, 0, 1, 0)")
     db.execute("INSERT INTO hole_layouts (course, hole) VALUES ('Pebble', 1)")
     db.commit()
-    league = League({"teams": [{"name": "Winker", "players": [{"name": "Lucas Winker", "aliases": ["Winks"]}]},
+    league = League({"teams": [{"name": "Winker", "players": [{"name": "Lucas Winker", "aliases": ["Winks"]},
+                                                               {"name": "Sam Smith"}]},
                                {"name": "O'Neil", "players": [{"name": "Pat O'Neil", "aliases": ["O'Neil"]}]}],
                      "schedule": [{"week": 1, "course": "Pebble Beach Golf Links", "gspro_course": "Pebble - Spring"}]})
     with stats_web.connect(path, league) as ro:
         assert stats_web.player(ro, "Lucas Winker")["rounds"] == 1
         assert ro.execute("SELECT DISTINCT course FROM shots").fetchone()[0] == "Pebble Beach Golf Links"
-        r = ro.execute("SELECT course, side, team, players FROM rounds").fetchone()
+        r = ro.execute("SELECT course, side, team, players FROM rounds ORDER BY ended_at").fetchone()
         assert tuple(r) == ("Pebble Beach Golf Links", "Lucas Winker", "Winker", '["Lucas Winker","Pat O\'Neil"]')
+        # A one-player team's name would only repeat its player's ("Pat O'Neil O'Neil"): none shown.
+        assert [(r["side"], r["team"]) for r in stats_web.rounds(ro)] == [("Pat O'Neil", None), ("Lucas Winker", "Winker")]
         assert ro.execute("SELECT course FROM hole_layouts").fetchone()[0] == "Pebble Beach Golf Links"
         assert ro.execute("SELECT player FROM main.shots").fetchone()[0] == "Winks"   # the file is untouched
         named = stats_cache._stamp(ro)

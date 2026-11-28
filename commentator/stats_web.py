@@ -75,8 +75,12 @@ def _shown_sql(col: str, table: str, shown: dict[str, dict[str, str]]) -> str:
     if (table, col) == ("rounds", "players") and players:
         return (f"CASE WHEN json_valid(players) THEN (SELECT json_group_array({_case('value', players)}) FROM "
                 "(SELECT value FROM json_each(players) ORDER BY key)) ELSE players END")
-    if (table, col) == ("rounds", "team") and (teams := shown.get("team")):
-        return f"COALESCE(team, {_case('side', teams, default='NULL')})"
+    if (table, col) == ("rounds", "team"):
+        teams, solo = shown.get("team"), shown.get("solo_team")
+        expr = f"COALESCE(team, {_case('side', teams, default='NULL')})" if teams else col
+        if solo:
+            expr = f"CASE WHEN {expr} IN ({', '.join(_sql_text(t) for t in sorted(solo))}) THEN NULL ELSE {expr} END"
+        return expr
     return col
 
 
@@ -84,7 +88,9 @@ def league_names(db: sqlite3.Connection, league: Any) -> dict[str, dict[str, str
     """How the league file names what the database has under other names, by kind: "course" (a
     course's name as stored -> the schedule's, League.course_shown), "player" (a GSPro name or alias
     stored for a player since on the roster -> their roster name, as the booth would match them now)
-    and "team" (a round's side stored with no team -> the team its player is on now)."""
+    and "team" (a round's side stored with no team -> the team its player is on now). "solo_team" lists
+    the one-player teams (an individual league's), whose rounds show no team: its name only repeats
+    the player's."""
     def column(table: str, col: str) -> set[str]:
         if col not in {r[1] for r in db.execute(f"PRAGMA main.table_info({table})")}:
             return set()
@@ -103,7 +109,8 @@ def league_names(db: sqlite3.Connection, league: Any) -> dict[str, dict[str, str
         for (side,) in db.execute("SELECT DISTINCT side FROM main.rounds WHERE team IS NULL AND side IS NOT NULL"):
             if (t := league.player_team.get(league.exact_player(side) or "")):
                 team[side] = t
-    return {"course": course, "player": player, "team": team}
+    solo = {t: t for t, ps in league.team_players.items() if t and len(ps) == 1}
+    return {"course": course, "player": player, "team": team, "solo_team": solo}
 
 
 def connect(path: str | Path, league: Any = None) -> sqlite3.Connection:
