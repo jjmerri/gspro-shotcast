@@ -571,7 +571,7 @@ def test_self_hosted_nothing_is_attached_and_every_read_is_the_season_files(tmp_
     reads(s, "Ann", ["Ann"])
     assert sql and not [q for q in sql if "temp.history_" in q or "hist." in q]
     assert s.past_rounds == "rounds" and s.past_player_rounds == "player_rounds" and s.history.past_shots == "main.shots"
-    assert s.history.attached is None
+    assert s.history.attached is None and s.all_time("Ann") is None
 
 
 def test_a_replay_or_a_self_hosted_booth_starts_no_history(tmp_path, monkeypatch):
@@ -1440,3 +1440,93 @@ def test_5_the_leagues_tables_are_whole_or_as_they_were(tmp_path):
     assert [r[0] for r in s.db.execute("SELECT league_id FROM temp.history_leagues")] == [L1]
     assert [tuple(r) for r in s.db.execute("SELECT * FROM temp.history_listed")] == [("a", 1)]
     assert not s.db.in_transaction
+
+
+# ---- the all-time record (A5) ----------------------------------------------------------------------------
+
+def _all_time(*courses, rounds=10, total=None):
+    """The answer's `all_time`: each course (name, own, team, last, best_day, best_gross, best_par, best_holes)."""
+    cols = ("course", "own", "team", "last", "best_day", "best_gross", "best_par", "best_holes")
+    return {"rounds": rounds, "courses_total": len(courses) if total is None else total,
+            "courses": {k: [c[i] for c in courses] for i, k in enumerate(cols)}}
+
+
+def test_the_all_time_record_is_kept_with_each_answer_and_an_older_servers_has_none(tmp_path):
+    from commentator.recall import Course
+
+    path = tmp_path / "season.db"
+    s = paired_store(path)
+    hist = cloud_history.path_for(str(path))
+    got = _one("Ann", day=40) | {"all_time": _all_time(
+        ("Pebble Beach", 7, 1, "2024-06-03", "2023-05-10", 74, 72, 18), ("c1", 1, 0, _day(40), None, None, None, None),
+        rounds=8, total=2)}
+    cloud_history.load(hist, "Ann", got, TODAY.isoformat())
+    rec = s.all_time("Ann")
+    assert rec.rounds == 8 and not rec.cut and rec.since == _day(40)   # (the first day its rows covered)
+    assert rec.courses["pebble beach"] == Course("Pebble Beach", 7, 1, "2024-06-03", ("2023-05-10", 74, 72, 18))
+    assert rec.courses["c1"].best is None and s.all_time("Bo") is None
+    # No rows: the year before the day it was asked for.
+    cloud_history.load(hist, "Bo", answer() | {"all_time": _all_time(total=3)}, "2026-06-01")
+    assert s.all_time("Bo").since == "2025-06-01" and s.all_time("Bo").cut
+    # An older server's answer: none kept, the one before dropped (the booth talks from the rows, as before).
+    cloud_history.load(hist, "Ann", _one("Ann"))
+    assert s.all_time("Ann") is None and s.season_rounds("Ann")["rounds"] == 1
+    # Dropped with the name's answer.
+    s.db.close()
+    old = sqlite3.connect(hist)
+    old.execute("UPDATE asked SET at = ? WHERE player = 'Bo'", (time.time() - 31 * 86400,))
+    old.commit()
+    old.close()
+    s = paired_store(path)
+    assert s.all_time("Bo") is None and not s.db.execute("SELECT COUNT(*) FROM hist.all_time").fetchone()[0]
+
+
+@pytest.mark.parametrize("bad", [
+    "no", {"rounds": 1}, {"rounds": -1, "courses_total": 0, "courses": {}},
+    _all_time(("Pebble", 1, 0, "June", None, None, None, None)),
+    _all_time(("Pebble", 1, 0, "2024-06-03", None, None, None, None), total=0),
+    _all_time(("", 1, 0, "2024-06-03", None, None, None, None)),
+    _all_time(("Pebble", 1, 0, "2024-06-03", "2024-06-03", "74", 72, 18)),
+    _all_time(("Pebble", 1, 0, "2024-06-03", None, None, None, None)) | {"courses": {"course": ["Pebble"]}},
+])
+def test_an_all_time_record_that_isnt_whole_is_left_out_and_the_answer_stands(tmp_path, bad, caplog):
+    path = tmp_path / "season.db"
+    s = paired_store(path)
+    cloud_history.load(cloud_history.path_for(str(path)), "Ann", _one("Ann") | {"all_time": bad})
+    assert s.all_time("Ann") is None and s.season_rounds("Ann")["rounds"] == 1
+    assert "all-time record left out" in caplog.text
+
+
+def test_the_opener_tells_a_course_played_before_the_rows_year_from_the_record(tmp_path):
+    from commentator.round import Round
+    from tests.test_round import LEAGUE, _engine
+
+    e = _engine(tmp_path)
+    e.store = paired_store(tmp_path / "season.db")
+    hist = cloud_history.path_for(str(tmp_path / "season.db"))
+    old = _all_time(("Pebble", 6, 0, "2024-06-03", "2023-05-10", 74, 72, 18), rounds=6)
+
+    def opener():
+        e._start_round(Round(league=LEAGUE, gspro_players=["Mike"], course="Pebble", scheduled_format=None,
+                             holes=18, start_hole=1, is_league=False))
+        return e._recall_opener_facts(e.round)
+
+    # Nothing in the rows (every round of theirs two years ago): the record alone.
+    cloud_history.load(hist, "Mike", answer() | {"all_time": old})
+    assert opener() == ["This is Mike's first time back at Pebble since June 2024; they've played it 6 times "
+                        "before; best: 74 (2 over par) for 18 holes, in May 2023."]
+    # An older server's answer: as before (no rows, nothing said).
+    cloud_history.load(hist, "Mike", answer())
+    assert opener() == []
+    # With a round elsewhere in the rows: its last round, then the record here, not "first recorded".
+    elsewhere = _solo("Mike", day=3)
+    cloud_history.load(hist, "Mike", answer([elsewhere]) | {"all_time": old})
+    last, here = opener()
+    assert last.startswith("Mike's last round: 3 days ago") and here.startswith("This is Mike's first time back")
+    cloud_history.load(hist, "Mike", answer([elsewhere, _solo("Mike", "r2", 4), _solo("Mike", "r3", 5)]))
+    assert opener()[1] == "This is Mike's first recorded round at Pebble."   # (as an older server's answer has it)
+    # In a league round: no course record.
+    cloud_history.load(hist, "Mike", answer() | {"all_time": old})
+    e._start_round(Round(league=LEAGUE, gspro_players=["Mike"], course="Pebble", scheduled_format=None,
+                         holes=18, start_hole=1, is_league=True))
+    assert e._recall_opener_facts(e.round) == []

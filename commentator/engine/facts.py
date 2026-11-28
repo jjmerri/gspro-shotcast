@@ -811,21 +811,27 @@ class FactsMixin:
 
     def _recall_opener_facts(self, r: Round) -> list[str]:
         """Each side's last round (when, where, the score) plus one more: what stood out about the
-        round as a whole, else their record on this course (a league round has the team's already)."""
+        round as a whole, else their record on this course (a league round has the team's already;
+        paired, a solo player's all-time record, Store.all_time)."""
         today = datetime.date.today()
         course = self.store.course_name(r.course)
         facts: list[str] = []
         for side in r.sides:
             rows = self._recall_rows(r, side)
-            if not (last := recall.last_round_fact(side.label, rows, today)):
+            solo = len(side.players) == 1
+            # (paired: a solo player's record past the rows' year, so a course last played two years
+            # ago is told even with no round of theirs in the rows)
+            record = self.store.all_time(side.players[0]) if solo and not r.is_league else None
+            if last := recall.last_round_fact(side.label, rows, today):
+                facts.append(last)
+            elif record is None:
                 continue
-            facts.append(last)
             st = recall.standout(side.label, rows)
             if st and st.moment == "score":
                 facts.append(st.text)
             elif not r.is_league and (cf := recall.course_fact(
                     side.label, rows, course, today,
-                    self.store.player_team_rounds(side.players[0]) if len(side.players) == 1 else ())):
+                    self.store.player_team_rounds(side.players[0]) if solo else (), record)):
                 facts.append(cf)
         return facts
 

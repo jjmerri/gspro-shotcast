@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import date
+from typing import NamedTuple
 
 from .round import to_par
 
@@ -28,6 +29,37 @@ class Standout:
     round as a whole, for the opener), 'putt', 'tee' (a par 4 or 5's tee shot) or 'approach'."""
     moment: str
     text: str
+
+
+class Course(NamedTuple):
+    """A course in an all-time record: its latest spelling, the player's rounds there on their own side
+    and as part of a team, the latest of them (an ISO date: the own rounds', else the team's), and the
+    best of the own ones finished with every par known, (day, gross, par, holes), or None."""
+    course: str
+    own: int
+    team: int
+    last: str
+    best: tuple[str, int, int, int] | None
+
+
+@dataclass(frozen=True)
+class AllTime:
+    """A player's record by course from every round Shotcast Cloud counts of theirs, past the year its
+    rows cover (the history answer's `all_time`, cloud_history.record), for a paired booth's course_fact.
+    `rounds`: their own-side rounds on every course; `courses` by the course's name case-folded; `cut`:
+    the cloud's list left courses out, so one missing from it may not be a first visit; `since`: the
+    first day the answer's rows covered, from which on this PC's own rows the answer didn't hold aren't
+    in the record (today's, ones not sent or not counted yet)."""
+    rounds: int
+    courses: dict[str, Course]
+    cut: bool
+    since: str
+
+    def adds(self, row: dict) -> bool:
+        """Whether a row (Store.side_rounds, player_team_rounds) is one the record doesn't count: this
+        PC's own (the cloud's rows in the history views have ids below 0) from `since` on. One before
+        it is a round the cloud has counted (sent, and past the rows' reach), or one it never will."""
+        return (row.get("id") or 0) > 0 and (row.get("date") or "") >= self.since
 
 
 def _day(row: dict) -> date | None:
@@ -140,18 +172,35 @@ def standout(who: str, rows: list[dict]) -> Standout | None:
     return max(found, key=lambda f: f[0])[1] if found else None
 
 
+def _on(d: date, today: date) -> str:
+    """A day as a date: "June 3", with the year when it isn't this one."""
+    return f"{d:%B} {d.day}" + (f", {d.year}" if d.year != today.year else "")
+
+
+def _month(d: date, today: date) -> str:
+    return f"{d:%B}" + (f" {d.year}" if d.year != today.year else "")
+
+
+def _team_fact(who: str, team: dict, today: date) -> str:
+    fmt = {"scramble": " in a scramble", "alternate": " in alternate shot"}.get(team.get("format") or "", "")
+    return (f"{who} has played {team['course']} before only as part of {team['side']}{fmt}, most recently "
+            f"{when(team, today)}; this is the first time on their own.")
+
+
 def course_fact(who: str, rows: list[dict], course: str | None, today: date,
-                team_rows: list[dict] = ()) -> str | None:
+                team_rows: list[dict] = (), record: AllTime | None = None) -> str | None:
     """Their record here: how often, when last, and their best; or a first visit, once they've played
     enough elsewhere for that to mean something. `team_rows`: a solo player's rounds as part of a team
-    (Store.player_team_rounds), so a course they've only played in a scramble isn't a first visit."""
+    (Store.player_team_rounds), so a course they've only played in a scramble isn't a first visit.
+    `record`: a paired booth's all-time record of a solo player (_course_record), past the rows' year."""
     if not course:
         return None
     here = [r for r in rows if (r.get("course") or "").casefold() == course.casefold()]
-    if not here and (team := [t for t in team_rows if (t.get("course") or "").casefold() == course.casefold()]):
-        fmt = {"scramble": " in a scramble", "alternate": " in alternate shot"}.get(team[0].get("format") or "", "")
-        return (f"{who} has played {team[0]['course']} before only as part of {team[0]['side']}{fmt}, most recently "
-                f"{when(team[0], today)}; this is the first time on their own.")
+    team = [t for t in team_rows if (t.get("course") or "").casefold() == course.casefold()]
+    if record is not None:
+        return _course_record(who, rows, here, team, course, today, record)
+    if not here and team:
+        return _team_fact(who, team[0], today)
     if not here:
         return f"This is {who}'s first recorded round at {course}." if len(rows) >= BASELINE_ROUNDS else None
     times = f"{len(here)} time{'s' if len(here) != 1 else ''}"
@@ -159,6 +208,44 @@ def course_fact(who: str, rows: list[dict], course: str | None, today: date,
     known = [r for r in here if _finished(r)]
     if len(here) > 1 and known:
         best = min(known, key=lambda r: r["to_par9"])
+        fact += f"; best: {best['gross']} ({to_par(best['gross'] - best['par'])}) for {best['played']} holes"
+    return fact + "."
+
+
+def _course_record(who: str, rows: list[dict], here: list[dict], team: list[dict], course: str, today: date,
+                   record: AllTime) -> str | None:
+    """course_fact from the all-time record, with this PC's rows it doesn't count (AllTime.adds) added:
+    a course last played before the rows' year is told by its date ("first time back at X since June
+    2024", its best "in May 2023"), and a first visit only for a course the record has no round on
+    (nothing said when its list was cut). Never fewer rounds than the rows themselves hold."""
+    at = record.courses.get(course.casefold())
+    if at is None and record.cut:
+        return None   # (past the cloud's most played courses: how often they've been here isn't known)
+    own = max((at.own if at else 0) + sum(map(record.adds, here)), len(here))
+    if not own:
+        if team:
+            return _team_fact(who, team[0], today)
+        if at is not None:   # (only team rounds, all before the rows' year)
+            return (f"{who} has played {at.course} before only as part of a team, most recently on "
+                    f"{_on(date.fromisoformat(at.last), today)}; this is the first time on their own.")
+        total = max(record.rounds + sum(map(record.adds, rows)), len(rows))
+        return f"This is {who}'s first recorded round at {course}." if total >= BASELINE_ROUNDS else None
+    times = f"{own} time{'s' if own != 1 else ''}"
+    last = date.fromisoformat(at.last) if at is not None and at.own else None
+    if here and (last is None or (_day(here[0]) or today) >= last):
+        fact = f"{who} has played {here[0]['course']} {times} before, most recently {when(here[0], today)}"
+    elif (today - last).days > 365:
+        fact = f"This is {who}'s first time back at {at.course} since {_month(last, today)}; they've played it {times} before"
+    else:
+        fact = f"{who} has played {at.course} {times} before, most recently on {_on(last, today)}"
+    known = [r for r in here if _finished(r)]
+    best = min(known, key=lambda r: r["to_par9"]) if known else None
+    if own > 1 and at is not None and at.best is not None:
+        day, gross, par, holes = at.best
+        if holes and (best is None or (gross - par) * 9 / holes < best["to_par9"]):
+            return (fact + f"; best: {gross} ({to_par(gross - par)}) for {holes} holes, in "
+                    f"{_month(date.fromisoformat(day), today)}.")
+    if own > 1 and best is not None:
         fact += f"; best: {best['gross']} ({to_par(best['gross'] - best['par'])}) for {best['played']} holes"
     return fact + "."
 
