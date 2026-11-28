@@ -276,6 +276,9 @@ class History:
                 "avg_drive": self._avg(drives), "nights": len(set().union(*(c.sessions for c in cs)))}
 
     def season_longest_drive(self, context: str | None) -> tuple[str, float] | None:
+        """The season's longest drive by anyone, in `context`: this file's shots alone (main.shots),
+        paired too. A paired booth's league longest drive is the league pack's (league facts in cloud
+        mode, A3), not the history views'."""
         sid = self._fresh()
         if self.drives is None:
             best: dict[str, tuple] = {}

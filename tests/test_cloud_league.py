@@ -498,6 +498,21 @@ def test_the_leagues_read_tell_the_history_views_which_rounds_are_league_rounds(
     keep(tmp_path, {L1: s}, {L1: pack(L1, s, rounds={"id": ["mine"], "week": ["wk_1"], "counted": [1], "drive": [1]})})
     e._leagues()
     assert slices()[0] == [0, 2]
+    # (review 155) Telling the views fails: the leagues are read, and told, again next time.
+    calls = []
+
+    def fails(loaded):
+        calls.append(loaded)
+        raise OSError("disk")
+
+    real, e.store.history_leagues = e.store.history_leagues, fails
+    keep(tmp_path, {L1: s}, {L1: pack(L1, s, rounds={"id": ["mine"], "week": ["wk_1"], "counted": [0], "drive": [0]})})
+    e._leagues()
+    e._leagues()
+    assert len(calls) == 2 and slices()[0] == [0, 2]
+    e.store.history_leagues = real
+    e._leagues()
+    assert slices()[0] == [1, 1]
     # Self-hosted: no history file, so nothing to tell.
     plain = Store(str(tmp_path / "plain.db"))
     plain.history_leagues([(L1, None)])

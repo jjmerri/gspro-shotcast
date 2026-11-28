@@ -1349,3 +1349,94 @@ def test_an_answer_with_bad_league_columns_is_dropped_whole(tmp_path, bad):
     with pytest.raises(cloud_history.Bad):
         cloud_history.load(cloud_history.path_for(str(tmp_path / "season.db")), "Ann", got)
     assert s.db.execute("SELECT COUNT(*) FROM hist.held").fetchone()[0] == 0
+
+
+# ---- review pass 155 -----------------------------------------------------------------------------------
+
+def _league_team(day, is_league, league_team, gross=38, players=("Ann", "Bo"), league=True):
+    r = _team(day, players) | {"is_league": is_league}
+    r["side"] = r["side"] | {"gross": gross}
+    if league:
+        r |= {"league_id": L1 if is_league else None,
+              "side": r["side"] | {"league_team": league_team,
+                                   "league_players": list(players) if league_team else None}}
+    return r
+
+
+def _answer_league(rounds):
+    """answer(), with the league columns of the rounds that give them (the S3 server's shape)."""
+    a = answer(rounds)
+    if any("league_id" in r for r in rounds):
+        a["rounds"]["league_id"] = [r.get("league_id") for r in rounds]
+        for k in ("league_team", "league_players"):
+            a["rounds"]["side"][k] = [r["side"].get(k) for r in rounds]
+    return a
+
+
+def test_1_a_side_two_teammates_hold_is_as_the_newest_answer_has_it(tmp_path):
+    s = paired_store(tmp_path / "season.db")
+    path = cloud_history.path_for(str(tmp_path / "season.db"))
+    s.history_leagues([(L1, None)])
+    cloud_history.load(path, "Ann", _answer_league([_league_team(_day(3), 0, None)]))
+    cloud_history.load(path, "Bo", _answer_league([_league_team(_day(3), 0, None)]))
+
+    def row():
+        return tuple(s.db.execute("SELECT side, team, players, is_league, gross FROM temp.history_rounds").fetchone())
+
+    assert row() == ("Ann & Bo", None, '["Ann", "Bo"]', 0, 38)
+    # An admin makes it a league round (and corrects its card): Ann's next answer says so.
+    cloud_history.load(path, "Ann", _answer_league([_league_team(_day(3), 1, "Aces", gross=41)]))
+    assert row() == ("Aces", "Aces", '["Ann", "Bo"]', 1, 41)
+    # The team renamed in the setup: Bo's next answer has its new name.
+    cloud_history.load(path, "Bo", _answer_league([_league_team(_day(3), 1, "Aces High", gross=41)]))
+    assert row() == ("Aces High", "Aces High", '["Ann", "Bo"]', 1, 41)
+    assert s.season_rounds("Aces High", "league")["rounds"] == 1 and s.season_rounds("Aces", "league")["rounds"] == 0
+    # Made practice again: no league columns' names, and its released labels.
+    cloud_history.load(path, "Ann", _answer_league([_league_team(_day(3), 0, None)]))
+    assert row() == ("Ann & Bo", None, '["Ann", "Bo"]', 0, 38)
+    assert tuple(s.db.execute("SELECT league_team, league_players FROM hist.rounds").fetchone()) == (None, None)
+
+
+def test_1_a_history_file_written_before_league_columns_takes_them_with_the_next_answers(tmp_path):
+    path = tmp_path / "season.db"
+    s = paired_store(path)
+    hist = cloud_history.path_for(str(path))
+    cloud_history.load(hist, "Ann", _answer_league([_league_team(_day(3), 1, None, league=False)]))
+    cloud_history.load(hist, "Bo", _answer_league([_league_team(_day(3), 1, None, league=False)]))
+    s.db.close()
+    old = sqlite3.connect(hist)   # (as the release before this wrote it: every row practice, no league columns)
+    old.executescript("UPDATE rounds SET is_league = 0; UPDATE shots SET is_league = 0;"
+                      " UPDATE player_rounds SET is_league = 0; ALTER TABLE rounds DROP COLUMN league_team;"
+                      " ALTER TABLE rounds DROP COLUMN league_players; ALTER TABLE held DROP COLUMN league_id;")
+    old.close()
+    s = paired_store(path)
+    s.history_leagues([(L1, None)])
+    assert s.season_rounds("Ann & Bo", "league")["rounds"] == 0 and s.season_rounds("Ann & Bo")["rounds"] == 1
+    cloud_history.load(hist, "Bo", _answer_league([_league_team(_day(3), 1, "Aces")]))
+    assert s.season_rounds("Aces", "league")["rounds"] == 1 and s.season_rounds("Ann & Bo")["rounds"] == 0
+    assert [tuple(r) for r in s.db.execute("SELECT player, league_id FROM hist.held ORDER BY 1")] == \
+        [("Ann", None), ("Bo", L1)]
+
+
+def test_2_an_undecided_round_of_this_pcs_is_as_it_was_recorded(tmp_path):
+    from commentator import cloud_league
+
+    path = str(tmp_path / "season.db")
+    season(path, random.Random(8), [(2, "on", "Ann", ["Ann"]), (3, "off", "Ann", ["Ann"])])
+    _league_rows(path, ["on"])   # (a league round whose week moved: A2a keeps it undecided, it plays on as league)
+    s = paired_store(path)
+    for u in ("on", "off"):
+        cloud_league.keep(s.db, u, cloud_league.UNDECIDED)
+    s.history_leagues([(L1, None)])
+    assert dict(s.db.execute("SELECT round_uuid, is_league FROM temp.history_rounds")) == {"on": 1, "off": 0}
+
+
+def test_5_the_leagues_tables_are_whole_or_as_they_were(tmp_path):
+    s = paired_store(tmp_path / "season.db")
+    s.history_leagues([(L1, {"rounds": {"id": ["a"], "counted": [1]}})])
+    s.db.execute("CREATE TEMP TRIGGER boom BEFORE INSERT ON history_listed BEGIN SELECT RAISE(ABORT, 'boom'); END")
+    with pytest.raises(sqlite3.Error):
+        cloud_history.leagues(s.db, [("qrstuvwxyzabcdef", {"rounds": {"id": ["b"], "counted": [0]}})])
+    assert [r[0] for r in s.db.execute("SELECT league_id FROM temp.history_leagues")] == [L1]
+    assert [tuple(r) for r in s.db.execute("SELECT * FROM temp.history_listed")] == [("a", 1)]
+    assert not s.db.in_transaction
