@@ -27,6 +27,10 @@ its name), with what the setup and pack add:
   week that the pack doesn't list yet and the worker may not have run for: `local_played`).
 `prompt_text` leaves the setup's cloud-only keys out.
 
+Its earlier seasons: `history`, a cloud_seasons.CloudHistory of the league's seasons part as
+cloud_leagues kept it (none held: an empty one). The engine takes it up with the league
+(Engine._use_league).
+
 The decision (a round's league and week, "not a league round" or "undecided", and its teams) is kept
 in the profile's season.db (`cloud_league_decisions`, made the first time it's used), so a restarted
 booth resumes it and the upload sends it as the round's hint (`hint`, cloud_rounds.body). With it,
@@ -88,7 +92,7 @@ class CloudLeague(League):
 
     def __init__(self, league_id: str, setup: dict[str, Any], pack: dict[str, Any] | None = None,
                  name: str | None = None, default: bool = False, revision: int | None = None,
-                 pending: bool = False) -> None:
+                 pending: bool = False, seasons: dict[str, Any] | None = None) -> None:
         data = league_data(setup)
         if not str(data.get("league_name") or "").strip() and name:
             data["league_name"] = name
@@ -100,8 +104,12 @@ class CloudLeague(League):
         # (a pack's generation is the server's build; this bay's round list and the Booth's talk can
         # differ within one, as its ETag says)
         self.key = (league_id, revision, (pack or {}).get("generation"), pack is not None, pending,
-                    json.dumps((pack or {}).get("rounds"), sort_keys=True), "ctp" in (pack or {}))
+                    json.dumps((pack or {}).get("rounds"), sort_keys=True), "ctp" in (pack or {}),
+                    (seasons or {}).get("generation"))
         self.setup = setup
+        from .cloud_seasons import CloudHistory   # (here: the uploader reads leagues without History's imports)
+
+        self.history = CloudHistory(seasons)   # (its earlier seasons: the seasons part's)
         self.week_id: str | None = None   # the week a round was decided for: its handicaps (Engine._pick_round)
         self._fuzzy = False
         flights = {f["id"]: str(f.get("name") or "") for f in setup.get("flights") or []
@@ -306,6 +314,7 @@ def load(logs: str | Path, bound: list | tuple, default: str | None = None,
     from . import cloud_leagues
 
     pairs = cloud_leagues.kept(logs, bound, now)
+    seasons = cloud_leagues.kept_seasons(logs, bound, now)
     out = []
     for league_id, entry in cloud_leagues.kept_setups(logs, bound).items():
         if league_id in pairs:
@@ -316,7 +325,7 @@ def load(logs: str | Path, bound: list | tuple, default: str | None = None,
         try:
             out.append(CloudLeague(league_id, setup, pack, name=entry.get("name"), default=league_id == default,
                                    revision=entry["revision"] if pack is None else setup_entry["revision"],
-                                   pending=bool(entry.get("next"))))
+                                   pending=bool(entry.get("next")), seasons=seasons.get(league_id)))
         except Exception as e:   # noqa: BLE001 - a setup this app can't read: that league is left out
             log.warning("Shotcast Cloud: league %s's setup can't be read (%s); left out", league_id, e)
     return sorted(out, key=lambda lg: (not lg.default, lg.name.lower(), lg.cloud_id))

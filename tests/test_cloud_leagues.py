@@ -19,8 +19,9 @@ L1, L2 = "abcdefghijklmnop", "qrstuvwxyzabcdef"   # (the cloud's league ids: 16 
 
 
 class Leagues:
-    """The cloud's league routes as shotcast-cloud's league_setup.py and league_pack.py answer them
-    (GET /api/sync, GET /api/setup/{id}, GET /api/devices/leagues/{id}/pack), on a FakeAPI."""
+    """The cloud's league routes as shotcast-cloud's league_setup.py, league_pack.py and
+    league_seasons.py answer them (GET /api/sync, GET /api/setup/{id}, GET /api/devices/leagues/{id}/pack
+    and .../seasons), on a FakeAPI."""
 
     def __init__(self, api):
         self.api, self.play, self.booth = api, True, True
@@ -28,6 +29,7 @@ class Leagues:
         self.calls = []         # (path, If-None-Match)
         self.answers = {}       # path -> a scripted httpx.Response, once
         self.synced_rev = {}    # id -> the setup_revision sync says (else the newest)
+        self.seasons = {}       # id -> its seasons part's {gen, seasons, trimmed} (none: generation 0)
         api.hook = self
 
     def add(self, league, rev=1, gen=1, pack_rev=None, status="active"):
@@ -75,13 +77,17 @@ class Leagues:
             return httpx.Response(200, json={"format": 1, "league_play": self.play, "settings_revision": 0, "leagues": [
                 {"id": i, "name": lg["name"], "status": lg["status"],
                  "setup_revision": self.synced_rev.get(i, max(lg["setups"])),
-                 "pack_generation": lg["gen"] if self.play else 0} for i, lg in sorted(self.leagues.items())]})
+                 "pack_generation": lg["gen"] if self.play else 0,
+                 "seasons_generation": self.seasons[i]["gen"] if i in self.seasons and self.play and self.booth else 0}
+                for i, lg in sorted(self.leagues.items())]})
         if not self.play:
             return httpx.Response(403, json={"error": "not_in_plan", "action": "fix", "message": "no league play"})
         league = path.split("/")[3] if path.startswith("/api/setup/") else path.split("/")[4]
         if league not in self.leagues:
             return httpx.Response(404, json={"error": "not_found", "action": "fix", "message": "no such league"})
         lg = self.leagues[league]
+        if path.endswith("/seasons"):
+            return self.seasons_answer(league, req.headers.get("If-None-Match"))
         if path.startswith("/api/setup/"):
             rev = max(lg["setups"])
             return httpx.Response(200, json={"format": 1, "revision": rev, "setup": lg["setups"][rev],
@@ -92,6 +98,20 @@ class Leagues:
         if req.headers.get("If-None-Match") == tag:
             return httpx.Response(304, headers={"ETag": tag})
         return httpx.Response(200, content=gzip.compress(json.dumps(self.pack(league)).encode()),
+                              headers={"Content-Encoding": "gzip", "Content-Type": "application/json", "ETag": tag})
+
+    def seasons_answer(self, league, etag):
+        if not self.booth:
+            return httpx.Response(403, json={"error": "not_in_plan", "action": "fix", "message": "no booth"})
+        part = self.seasons.get(league)
+        if part is None:
+            return httpx.Response(404, json={"error": "no_seasons", "action": "retry", "message": "none yet"})
+        tag = f'"{part["gen"]}"'
+        if etag == tag:
+            return httpx.Response(304, headers={"ETag": tag})
+        body = {"v": 1, "league": league, "generation": part["gen"], "trimmed": part.get("trimmed", False),
+                "seasons": part["seasons"]}
+        return httpx.Response(200, content=gzip.compress(json.dumps(body).encode()),
                               headers={"Content-Encoding": "gzip", "Content-Type": "application/json", "ETag": tag})
 
     def fetched(self):

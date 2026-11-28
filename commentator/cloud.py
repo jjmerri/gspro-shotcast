@@ -1577,10 +1577,11 @@ def main(argv: list[str] | None = None) -> None:
                 sys.exit(str(e))
             except OSError as e:   # (the profile's files: what was kept stays as it was on the disk)
                 sys.exit(f"The leagues kept in {prof.logs / cloud_leagues.FOLDER} couldn't be read or written: {e}")
-            print(f"Leagues: {len(done.setups)} setup(s) and {len(done.packs)} pack(s) fetched, "
-                  f"{len(done.dropped)} forgotten; {done.pairs} ready")
+            print(f"Leagues: {len(done.setups)} setup(s) and {len(done.packs)} pack(s) fetched"
+                  + (f" (and {len(done.seasons)} seasons part(s))" if done.seasons else "")
+                  + f", {len(done.dropped)} forgotten; {done.pairs} ready")
             if done.held:
-                print(f"Packs not asked for (the allowance is spent; try again in "
+                print(f"Packs or seasons parts not asked for (the allowance is spent; try again in "
                       f"{int(max(done.held.values()))}s): {', '.join(done.held)}")
             if done.failed:
                 sys.exit(f"Not brought up to date (what's kept stays): {', '.join(done.failed)}")

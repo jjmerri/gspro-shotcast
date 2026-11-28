@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .common import log
+from ..history import History
 from ..league import League
 
 
@@ -45,6 +46,8 @@ class LeaguesMixin:
             return
         self._cloud_from = (prof.logs, prof.bound, prof.rec.get("league_id"))
         self._empty_league = self.league   # (the booth's league with none loaded: cloud.booth_config's)
+        # (the profile's history file, read at start, is never a paired booth's: the empty league's history)
+        self.history = getattr(self.league, "history", None) or History({})
         leagues = self._leagues()
         log.info("Shotcast Cloud: %s", "; ".join(
             f"league {lg.name} ({lg.cloud_id}, {'ready' if lg.live else 'waiting for its pack'})" for lg in leagues)
