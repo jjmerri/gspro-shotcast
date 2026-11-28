@@ -153,28 +153,70 @@ def test_a_week_is_final_when_the_server_closed_it_or_its_due_date_passed_by_the
     assert t.board().final(2, t.today)
 
 
-def test_this_bays_finished_round_the_pack_doesnt_have_yet_stands_in_for_its_team(tmp_path):
-    e = paired(tmp_path)
-    local_round(e, "r-mine", net=-5)
+def test_this_bays_finished_rounds_place_tonights_net_but_are_never_posted_final_or_standings(tmp_path):
+    # The Hackers' week 2 round here, unsent: not on the board, not final, not in the standings.
+    e = paired(tmp_path, net=[[-3, -1, -1, 2], [None, -4, None, -6]])
+    r = league_round(e)
+    local_round(e, "r-hackers", net=-5, team="Hackers")
     b = talk(e).board()
-    aces = next(x for x in b.entries(2) if x.team == "Aces")
-    assert (aces.net, aces.sim, aces.flight) == (-5, True, "fl_a")   # (its flight now: the pack had none)
-    # Listed by the pack, its word stands: the pack's net (none yet) and nothing added.
+    hackers = next(x for x in b.entries(2) if x.team == "Hackers")
+    assert hackers.net is None and not hackers.sim and hackers.flight == "fl_a"   # (yet to post: its flight now)
+    assert not any(x.sim for w in b.weeks for x in b.entries(w))
+    assert "Week 2 so far in the A flight: 1 of the other 2 teams have posted. Duffers have the best at net 4 " \
+           "under par." in e._league_facts(r)
+    # Where tonight's net would place for the week: against the Duffers' posted -4 and the Hackers' -5 here.
+    r.team_net = lambda team: (-3, r.holes) if team == "Aces" else None
+    assert "By the booth's count Aces finish week 2 at net 3 under par. Against the 2 other teams in the A " \
+           "flight with a week 2 score so far, that would be 3rd for the week (the league's results page posts " \
+           "the official result)." in e._week_board_facts(r, True)
+    assert talk(e).sim_nets("wk_1", but=r.uuid) == {"Hackers": -5}
+    # A refused round never stands in; listed by the pack, its word stands (no figure of this bay's).
+    e.store.db.execute("INSERT INTO cloud_uploads (uuid, revision, error) VALUES ('r-hackers', 0, 'refused')")
+    assert talk(e).sim_nets("wk_1") == {}
+    e.store.db.execute("DELETE FROM cloud_uploads")
     s = setup()
-    keep(tmp_path, {L1: s}, {L1: pack(s, rounds={"id": ["r-mine"], "week": ["wk_1"], "counted": [1], "drive": [0]})})
-    aces = next(x for x in talk(e).board().entries(2) if x.team == "Aces")
-    assert aces.net is None and not aces.sim
-    # Sent before today, never added.
+    keep(tmp_path, {L1: s}, {L1: pack(s, net=[[-3, -1, -1, 2], [None, -4, None, -6]],
+                                      rounds={"id": ["r-hackers"], "week": ["wk_1"], "counted": [1], "drive": [0]})})
+    assert talk(e).sim_nets("wk_1") == {}
+    # Sent before today, never.
     e = paired(tmp_path / "old")
     local_round(e, "r-old", days_ago=2, sent=1, net=-5)
-    assert next(x for x in talk(e).board().entries(2) if x.team == "Aces").net is None
+    assert talk(e).sim_nets("wk_1") == {}
+
+
+def test_a_null_flight_is_no_flight_that_week_and_a_week_with_none_is_one_table(tmp_path):
+    # Week 1 played before the flights were set up (every posted team in none); flights now.
+    e = paired(tmp_path, flight=[[None, None, None, None], ["fl_a", "fl_a", "fl_a", "fl_b"]])
+    b = talk(e).board()
+    assert {x.flight for x in b.entries(1)} == {None} and next(x for x in b.entries(2) if x.team == "Aces").flight == "fl_a"
+    tables, weeks = b.season(b.today)
+    assert weeks == 1 and len(tables) == 1 and tables[0][0] is None
+    r = league_round(e)
+    assert "Season standings after 1 final week: 1st Aces with 10 points, tied 2nd Duffers with 4.5 points, tied " \
+           "2nd Hackers with 4.5 points, of 4 teams." in e._league_facts(r)
+    # A posted team in no flight among flighted teams: said naturally.
+    e = paired(tmp_path / "b", flight=[["fl_a", "fl_a", "fl_a", "fl_b"], [None, None, "fl_a", "fl_b"]])
+    r = league_round(e)
+    r.team_net = lambda team: (-1, r.holes - 3) if team == "Aces" else None
+    assert e._posted_on(r, "Duffers") == " among the teams in no flight"
+    assert e._posted_on(r, "Aces") == " in the A flight"
+
+
+def test_the_leagues_day_without_a_time_zone_is_utcs_as_the_results_page(tmp_path):
+    import datetime
+
+    e = paired(tmp_path)
+    lg = e._leagues()[0]
+    for now in (NOW, NOW + 6 * 3600, NOW + 13 * 3600, NOW + 20 * 3600):
+        assert Talk(lg, e.store, now=now).today == \
+            datetime.datetime.fromtimestamp(now, datetime.timezone.utc).date().isoformat()
 
 
 def test_the_opener_speaks_the_week_and_standings_within_the_teams_flight(tmp_path):
     e = paired(tmp_path)
     r = league_round(e)
     facts = e._league_facts(r)
-    assert "Season standings for the A flight after 1 final week: 1st Aces with 10 points, tied 2nd Duffers " \
+    assert "Season standings in the A flight after 1 final week: 1st Aces with 10 points, tied 2nd Duffers " \
            "with 4.5 points, tied 2nd Hackers with 4.5 points, of 3 teams." in facts
     assert not any("Birdies" in f and "standings" in f for f in facts)   # (the B flight's table isn't theirs)
     assert "Week 2 so far in the A flight: 2 of the other 2 teams have posted. Duffers have the best at net 4 under " \
@@ -203,8 +245,8 @@ def test_the_closer_places_the_teams_net_in_its_flight_and_measures_tonights_ctp
     r = league_round(e)
     r.team_net = lambda team: (-3, r.holes) if team == "Aces" else None
     facts = e._league_facts(r, closing=True)
-    assert "By the booth's count Aces finish week 2 at net 3 under par. Against the 2 other teams in the A flight posted " \
-           "so far, that would be 2nd for the week (the league's results page posts the official result)." in facts
+    assert "By the booth's count Aces finish week 2 at net 3 under par. Against the 2 other teams in the A flight with " \
+           "a week 2 score so far, that would be 2nd for the week (the league's results page posts the official result)." in facts
     assert e._closer_week_ctp(r) == {5: ("Tony", "12 feet", 4.0), 7: ("Birdies", "27 feet", 9.0)}
 
 
@@ -289,6 +331,9 @@ def test_a_trimmed_part_is_unknown_not_empty(tmp_path):
     assert e._week_ctp_facts(r) == [] and e._closer_week_ctp(r) is None   # never "nobody has one yet"
     assert e._league_hole_scoring("Pebble Beach", 5) == []
     assert e._board_standings(r)   # (the board isn't trimmed)
+    # The longest drive is never trimmed: null is none yet, so this bay's own stands.
+    local_round(e, "r-2", shots=[("Mike", 1, None, "DR", 280.0)])
+    assert e._league_longest_drive() == ("Mike", 280.0)
     # Not trimmed, an empty week's closest to the pin is known: nobody yet.
     e = paired(tmp_path / "b", ctp={})
     r = league_round(e)
@@ -325,3 +370,36 @@ def test_the_league_best_drive_callout_reads_the_pack(tmp_path):
     # (an unpaired booth reads the season file's, as before: tests/test_golden_unpaired.py)
     e._cloud_from = None
     assert e._league_longest_drive() is None
+
+
+def test_this_bays_rows_for_the_drive_and_the_holes_are_the_seasons(tmp_path):
+    e = paired(tmp_path, holes={"Pebble Beach": {}})
+    league_round(e)
+    local_round(e, "r-last-season", days_ago=30, shots=[("Mike", 1, None, "DR", 330.0)], scores={"5": 1})
+    assert e._league_longest_drive() is None and e._league_hole_scoring("Pebble Beach", 5) == []
+    local_round(e, "r-now", shots=[("Mike", 1, None, "DR", 290.0)], scores={"5": 2})
+    assert e._league_longest_drive() == ("Mike", 290.0) and e._league_hole_scoring("Pebble Beach", 5) == [2]
+
+
+def _ctp_tee(e, r, hole_seq: int):
+    """The round on a CTP hole (seq), its card's par 3."""
+    r.seq = hole_seq
+    r.par[hole_seq] = 3
+
+
+def test_the_tee_shot_claims_nothing_of_the_week_when_the_pack_cant_say(tmp_path):
+    from commentator.hud import Hud
+
+    for kw, known in (({}, True), ({"ctp": {}, "trimmed": True}, False), ({"talk": False}, False)):
+        e = paired(tmp_path / str(len(kw)) / str(known), **kw)
+        r = league_round(e)
+        _ctp_tee(e, r, 5)
+        on_tee = e._ctp_facts(1, player="Mike")
+        assert any(f.startswith("This is one of the week's closest-to-the-pin holes") for f in on_tee)
+        assert any("The one to beat this week: Tony" in f for f in on_tee) is known
+        e._ctp_tee_shot = lambda rr, player: ("Mike", None)
+        landed = e._ctp_facts(2, hud=Hud(lie="green", to_pin="20 feet"), player="Mike")
+        assert landed[0] == "Mike's tee shot on this closest-to-the-pin hole finished on the green, 20 feet from the hole."
+        assert any("this week" in f for f in landed) is known, landed
+        if known:   # (20 feet is outside Tony's 12: his is still the closest)
+            assert "Tony's 12 feet is still the closest this week." in landed

@@ -180,9 +180,11 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   A league round's talk (the week board and standings, closest to the pin, the league's longest drive,
   how the league has scored a hole: `engine/week.py`'s paired branches, `cloud_talk.py`) is the pack's
   when the account has the Booth too: places and standings within each flight as the league's page
-  shows them, a week final when the server closed it or its due date passed by the league's day, and
-  this bay's own rounds the pack doesn't have yet (unsent, sent today, refused this week) added from
-  the season file. Without the pack's talk section, or where it was trimmed, those facts are silent:
+  shows them, the official record only, a week final when the server closed it or its due date passed
+  by the league's day (UTC's without a time zone, as the results page). This bay's own rounds the pack
+  doesn't have yet (unsent, sent today, refused this week; the season's) are added from the season
+  file to closest to the pin, the drive and the holes, and its finished ones only say where tonight's
+  net would place for the week. A tee shot claims nothing of the week when the pack can't say. Without the pack's talk section, or where it was trimmed, those facts are silent:
   never Squabbit, or the season file's own league reads.
   Self-hosted, nothing is kept or imported, and `tests/test_golden_unpaired.py` holds an unpaired
   booth to what it did before.

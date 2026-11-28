@@ -552,10 +552,11 @@ class OnAirMixin:
             return []
         prize = self.league.data.get("ctp_prize")
         hole = r.hole_number(r.seq)
+        week = self._ctp_week(r)   # (None: the week can't be known, so nothing's claimed of it)
         if shot_number == 1:
             facts = ["This is one of the week's closest-to-the-pin holes: the closest tee shot across the whole "
                      "league this week wins" + (f" ${prize:g}." if prize else " the prize.")]
-            if (lead := self._ctp_leader(r, hole)):
+            if week is not None and (lead := self._ctp_leader(r, hole, week=week)):
                 facts.append(f"The one to beat this week: {lead[0]}, {lead[1]} from the hole.")
                 facts += self._ctp_mark_source(lead)
             facts += self._ctp_group_facts(r, exclude=self._display(player) if player else None)
@@ -566,7 +567,7 @@ class OnAirMixin:
             # Whose tee shot the way the league week has it: a practice round only for its holes has
             # GSPro's teams, not the league's (see _squabbit_view).
             who, tee = self._ctp_tee_shot(self._squabbit_view(r, sq) if sq and sq["round"] == r.id else r, player)
-            lead = self._ctp_leader(r, hole, exclude=who)
+            lead = self._ctp_leader(r, hole, exclude=who, week=week) if week is not None else None
             group = self._ctp_group_facts(r, exclude=who)
             mine = to_yards(hud.to_pin)
             dist = ctp_feet(hud.to_pin)
@@ -580,7 +581,7 @@ class OnAirMixin:
                 facts.append(f"That's the new closest this week, inside {lead[0]}'s {lead[1]}." if mine < lead[2]
                              else f"{lead[0]}'s {lead[1]} is still the closest this week.")
                 facts += self._ctp_mark_source(lead)
-            elif not lead and r.is_league:
+            elif not lead and r.is_league and week is not None:
                 facts.append("That's the closest tee shot on this hole this week so far.")
             return facts + group
         return []
@@ -613,15 +614,15 @@ class OnAirMixin:
         return [f"Earlier on this hole in this round, {who}'s tee shot finished on the green, {ctp_feet(dist)} from the hole."
                 for who, dist in (r.ctp_results.get(r.seq) or {}).items() if who != exclude]
 
-    def _ctp_leader(self, r: Round, hole: int | None,
-                    exclude: str | None = None) -> tuple[str, str, float, bool] | None:
+    def _ctp_leader(self, r: Round, hole: int | None, exclude: str | None = None,
+                    week: dict | None = None) -> tuple[str, str, float, bool] | None:
         """The closest tee shot on the green on this hole this week (who, distance text, yards, whether it
         came from an earlier round): earlier rounds from the season store (everything recorded before
         this round started), and this round's own greens as the HUD read them."""
         if hole is None:
             return None
         options = []
-        if (db := self._week_ctp(r, before_id=r.shot_floor).get(hole)):
+        if (db := ((self._ctp_week(r) if week is None else week) or {}).get(hole)):
             options.append((db[0], _ctp_text(db[1]), db[1], True))
         for who, dist in (r.ctp_results.get(r.seq) or {}).items():
             if who != exclude and (y := to_yards(dist)) is not None:

@@ -7,7 +7,6 @@ from typing import Any
 
 from .common import _lie_family, _lie_prep, _misread_putt, _rate_words, _week_gap_fact, log
 from .. import recall
-from ..board import ALL, flight_label
 from ..facts import SCORE_NAMES, _fmt_to_par, _to_par_value, club_name, ordinal, putt_count_fact, to_yards
 from ..hud import Hud
 from ..round import Round, TEAM_BALL, to_par
@@ -744,8 +743,10 @@ class FactsMixin:
         if self._cloud_from is None:
             return " on Squabbit"
         board, week = self._cloud_board(r), r.schedule.get("week")
-        f = self._week_flight(board, week, team) if board is not None else ALL
-        return "" if f is ALL else f" in {flight_label(board.flights.get(f))}"
+        if board is None:
+            return ""
+        flighted = any(e.flight is not None for e in board.entries(week))
+        return self._flight_words(board, self._week_flight(board, week, team), flighted)
 
     def _streak_facts(self, player: str | None) -> list[str]:
         """On the tee: a run the card shows but the booth can't see in a score total (two birdies in a

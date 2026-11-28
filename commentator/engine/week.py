@@ -131,13 +131,15 @@ class WeekMixin:
                          f"official result).")
         return facts
 
-    def _week_ctp(self, r: Round, before_id: int | None = None) -> dict[int, tuple[str, float]]:
+    def _week_ctp(self, r: Round, before_id: int | None = None,
+                  but: str | None = None) -> dict[int, tuple[str, float]]:
         """The week's closest tee shot on the green per closest-to-the-pin hole, from every league round
-        of this week's course on the sim (see Store.week_ctp)."""
+        of this week's course on the sim (see Store.week_ctp). Paired, the league's (_cloud_ctp; `but`:
+        a round's record left out), {} when it can't say: _ctp_week tells that apart."""
         if not r.is_league or not r.ctp_holes:
             return {}
         if self._cloud_from is not None:
-            return self._cloud_ctp(r, before_id) or {}
+            return self._cloud_ctp(r, but) or {}
         return self._schedule_ctp(r.schedule, [r.course], r.ctp_holes, before_id)
 
     def _schedule_ctp(self, entry: dict, courses: list[str | None], holes: list[int],
@@ -164,12 +166,19 @@ class WeekMixin:
         tonight's against. None outside league weeks with a schedule (the week can't be counted), and
         paired without the pack's word on the week."""
         if self._cloud_from is not None:
-            got = self._cloud_ctp(r, r.shot_floor) if r.is_league and r.ctp_holes else None
+            got = self._cloud_ctp(r, but=r.uuid) if r.is_league and r.ctp_holes else None
             return None if got is None else {h: (who, _ctp_text(y), y) for h, (who, y) in got.items()}
         if not r.is_league or not r.ctp_holes \
                 or not any(e.get("end_date") for e in self.league.data.get("schedule") or []):
             return None
         return {h: (who, _ctp_text(y), y) for h, (who, y) in self._week_ctp(r, before_id=r.shot_floor).items()}
+
+    def _ctp_week(self, r: Round) -> dict[int, tuple[str, float]] | None:
+        """The week's best tee shot per CTP hole from rounds before this one (the tee shot leader's), or
+        None when the week can't be known (paired: the pack can't say), so nothing is claimed of it."""
+        if self._cloud_from is None:
+            return self._week_ctp(r, before_id=r.shot_floor)
+        return self._cloud_ctp(r, but=r.uuid) if r.is_league and r.ctp_holes else None
 
     def _week_ctp_facts(self, r: Round) -> list[str]:
         if not r.is_league:
@@ -231,17 +240,25 @@ class WeekMixin:
             return ALL
         return next((e.flight for e in board.entries(week) if e.team == team), ALL)
 
-    def _cloud_ctp(self, r: Round, before_id: int | None = None) -> dict[int, tuple[str, float]] | None:
+    @staticmethod
+    def _flight_words(board, f, flighted: bool) -> str:
+        """A flight as the facts say it mid-sentence: " in the A flight"; the teams in none, among
+        flighted teams, " among the teams in no flight"; nothing for the whole field (ALL, or no team
+        in a flight)."""
+        if f is ALL or f is None and not flighted:
+            return ""
+        return " among the teams in no flight" if f is None else f" in {flight_label(board.flights.get(f))}"
+
+    def _cloud_ctp(self, r: Round, but: str | None = None) -> dict[int, tuple[str, float]] | None:
         """The pack's closest to the pin for the round's week, with this bay's rounds of the week it
-        doesn't have yet (with `before_id`, this round's own left out). None when it can't say."""
+        doesn't have yet (`but`: a round's record left out, this one's for the closer and the tee shot
+        leader). None when it can't say (no talk section, trimmed, the week not found, an error)."""
         talk = self._league_talk(r)
         week_id = getattr(self._round_league(r), "week_of", lambda e: None)(r.schedule) if talk is not None else None
         if not week_id:
             return None
         try:
-            # (by record: `but` leaves this round out where the self-hosted read stops at `before_id`)
-            return talk.week_ctp(week_id, r.ctp_holes, but=r.uuid if before_id is not None else None,
-                                 team_of=self._team_label)
+            return talk.week_ctp(week_id, r.ctp_holes, but=but, team_of=self._team_label)
         except Exception:
             log.exception("Shotcast Cloud: the week's closest to the pin can't be read")
             return None
@@ -287,7 +304,7 @@ class WeekMixin:
         name = self.league.team_name
         facts = []
         for f, table in shown:
-            of = "" if f is ALL else f" for {flight_label(board.flights.get(f))}"
+            of = self._flight_words(board, f, len(tables) > 1)
 
             def where(pts, pl, table=table):
                 return ("tied " if sum(1 for _, q, _ in table if q == pts) > 1 else "") + ordinal(pl)
@@ -313,8 +330,10 @@ class WeekMixin:
         here = [t for t in r.teams if t]
         name = self.league.team_name
 
+        flighted = any(e.flight is not None for e in board.entries(week))
+
         def of(f) -> str:
-            return "" if f is ALL else f" in {flight_label(board.flights.get(f))}"
+            return self._flight_words(board, f, flighted)
 
         def others(f) -> list:
             return [e for e in board.posted(week, flight=f) if e.team not in here]
@@ -338,19 +357,30 @@ class WeekMixin:
                 facts.append(f"Week {week} so far{of(f)}: {len(rest)} of the other {field} teams have posted. {lead}"
                              + (f", then {name(nxt.team)} at net {to_par(nxt.net)}" if nxt else "") + ".")
             return facts
+        # Where tonight's net would place: the posted nets, and this bay's own finished rounds of the week
+        # the pack doesn't have yet (never posted: only for this comparison).
+        talk, week_id = self._league_talk(r), getattr(self._round_league(r), "week_of", lambda e: None)(r.schedule)
+        try:
+            sims = talk.sim_nets(week_id, but=r.uuid) if talk is not None and week_id else {}
+        except Exception:
+            log.exception("Shotcast Cloud: this bay's week results can't be read")
+            sims = {}
+        posted = {e.team for e in board.posted(week)}
         for team in here:
             tn = r.team_net(team)
             if not tn or tn[1] < r.holes:
                 continue
             f = self._week_flight(board, week, team)
-            rest, label = others(f), name(team)
-            if not rest:
+            label = name(team)
+            nets = [e.net for e in others(f)] + [n for t, n in sims.items() if t not in here and t not in posted
+                                                  and self._week_flight(board, week, t) == f]
+            if not nets:
                 facts.append(f"By the booth's count {label} finish week {week} at net {to_par(tn[0])}. No other team"
-                             f"{of(f)} has posted week {week} yet, so that's the score to beat.")
+                             f"{of(f)} has a week {week} score yet, so that's the score to beat.")
                 continue
-            pos, tied = place(tn[0], [e.net for e in rest] + [tn[0]])
+            pos, tied = place(tn[0], nets + [tn[0]])
             facts.append(f"By the booth's count {label} finish week {week} at net {to_par(tn[0])}. Against the "
-                         f"{len(rest)} other team{'s' if len(rest) != 1 else ''}{of(f)} posted so far, that would be "
-                         f"{'tied ' if tied else ''}{ordinal(pos)} for the week (the league's results page posts "
-                         f"the official result).")
+                         f"{len(nets)} other team{'s' if len(nets) != 1 else ''}{of(f)} with a week {week} score so "
+                         f"far, that would be {'tied ' if tied else ''}{ordinal(pos)} for the week (the league's "
+                         f"results page posts the official result).")
         return facts

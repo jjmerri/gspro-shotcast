@@ -388,15 +388,18 @@ def decision(db: sqlite3.Connection, uuid: str) -> dict[str, Any] | None:
 
 
 def unlisted(db: sqlite3.Connection, league: CloudLeague, week_id: str | None = None, but: str | None = None,
-             now: float | None = None, drive: bool = False) -> list[tuple[str, str | None, dict[str, Any]]]:
+             now: float | None = None, drive: bool = False, refused: bool = True,
+             since: str | None = None) -> list[tuple[str, str | None, dict[str, Any]]]:
     """This bay's rounds decided for `league` (for `week_id`, when given) that the pack doesn't list
     yet and the worker may not have run for: what the booth adds to the pack's word itself, as the
     server will count them. That is a round not sent yet, or sent and played today (by the PC's date);
     one the cloud refused, or that keeps failing, only while it was played within REFUSED_DAYS. One
     sent before today the pack would list if the server counted it. `but`: a round left out (the one
     being decided or continued). `drive`: for the longest drive, a round the pack counts but whose
-    stats it hasn't yet (drive_waits) is added too, by the same rules. Each (uuid, week id, its teams:
-    {"names", "players"}), oldest decision first."""
+    stats it hasn't yet (drive_waits) is added too, by the same rules. `refused` False: a round the
+    cloud refused or that keeps failing never (a stand-in net for the board). `since` (YYYY-MM-DD):
+    only rounds played on or after it (the season's). Each (uuid, week id, its teams: {"names",
+    "players"}), oldest decision first."""
     if not _table(db):
         return []
     now = time.time() if now is None else now
@@ -412,10 +415,12 @@ def unlisted(db: sqlite3.Connection, league: CloudLeague, week_id: str | None = 
         played = db.execute("SELECT started_at FROM round_records WHERE uuid = ?", (uuid,)).fetchone()
         at = played[0] if played and played[0] is not None else now
         up = db.execute("SELECT revision, error FROM cloud_uploads WHERE uuid = ?", (uuid,)).fetchone() if uploads else None
+        if since is not None and time.strftime("%Y-%m-%d", time.localtime(at)) < since:
+            continue
         if up is not None and up[0]:
             if time.strftime("%Y-%m-%d", time.localtime(at)) != today:
                 continue   # (sent before today: the pack has the server's word on it)
-        elif up is not None and up[1] and at < now - REFUSED_DAYS * 86400:
+        elif up is not None and up[1] and (not refused or at < now - REFUSED_DAYS * 86400):
             continue
         try:
             got = json.loads(teams)
