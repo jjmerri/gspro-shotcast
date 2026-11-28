@@ -976,6 +976,22 @@ class Live:
     def known(self, u: str | None) -> bool:
         return bool(u) and self.db.execute("SELECT 1 FROM round_records WHERE uuid = ?", (u,)).fetchone() is not None
 
+    def continuing(self, course: str | None, names: list[str], now: float | None = None) -> str | None:
+        """The round a stopped booth left in progress that a round starting now on `course` with these
+        GSPro names would continue (`begin`'s rule), if any. Reads only (a paired booth's league pick)."""
+        import time
+
+        now = time.time() if now is None else now
+        want = {n.casefold() for n in names if n and n != "unknown"}
+        for v, c in self.db.execute("SELECT uuid, course FROM round_records WHERE kind = 'round' AND state = 'in_progress'"
+                                    " AND assigned = 'live' ORDER BY started_at DESC").fetchall():
+            had = {r[0].casefold() for r in self.db.execute(
+                "SELECT name FROM round_slots WHERE round_uuid = ? AND name IS NOT NULL AND matched_by = 'booth'", (v,))}
+            if v not in self.mine and want and _same(c, course) and had == want \
+                    and now - (self._last_at(v) or 0) <= ROUND_SPAN_SECONDS:
+                return v
+        return None
+
     def begin(self, u: str, *, session_id: int | None, course: str | None, players: dict[str, str | None],
               seats: list[str] | None, since_id: int | None, now: float) -> str:
         """A round starting: its record and a slot per player, the shots since `since_id` (its opening

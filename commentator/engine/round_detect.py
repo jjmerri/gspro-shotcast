@@ -564,6 +564,7 @@ class RoundDetectMixin:
             return
         new = r.slot_names
         self.store.round_players(r.uuid, dict(r.roster), new)
+        self._players_changed(r)   # (paired: the league hint's teams)
         moved = {i for i in range(len(old)) if old[i] != (new[i] if i < len(new) else None)}
         for cache in (self._pending_finish, self._finish_seq, self._last_row):
             for k in [k for k in cache if k in moved]:

@@ -10,10 +10,11 @@ from the command line, and a pairing (or unpairing) takes effect when Shotcast n
     python -m commentator.cloud unpair [--force]
 
 Paired, the PC is a capture device (shotcast-cloud's docs/dev/thin-pc.md): it records rounds and sends
-them up (cloud_rounds), with no league of its own (every round is practice here; the cloud decides
-the rest). As players set up, the booth asks the cloud for their histories (cloud_history), kept in a
-file of their own beside the season file and read with it. It keeps the tenant's leagues' setups and packs in the
-profile too (cloud_leagues), deleted when the PC is unpaired. It runs as a separate Shotcast, a cloud
+them up (cloud_rounds), with no league file of its own: the tenant's leagues' setups and packs are
+kept in the profile (cloud_leagues, deleted when the PC is unpaired), each round picks its league
+from them (cloud_league, engine/leagues.py) and goes up with that pick as a hint; the cloud decides.
+As players set up, the booth asks the cloud for their histories (cloud_history), kept in a
+file of their own beside the season file and read with it. It runs as a separate Shotcast, a cloud
 profile: the pairing marker (`marker`, with the tokens) is the machine's, at a fixed place that no
 config points to (`root`), and pairing makes the profile's own Shotcast home beside it (`home_for`):
 its config.yaml, .env, season file and logs.

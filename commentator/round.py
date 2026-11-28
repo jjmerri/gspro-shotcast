@@ -190,6 +190,9 @@ class Round:
         # Squabbit's card for this league week (`squabbit --cards`): its stroke index, tee rating and
         # slope, and the format's handicap settings are what the league's net scores use.
         self.week_card = league.week_card(self.schedule.get("week")) if is_league else None
+        # A paired booth's league week's stroke index candidates (League.week_indexes): the first that
+        # ranks the round's holes is its index, as the server strokes it. None: the course card's.
+        self.index_candidates = league.week_indexes(self.schedule) if is_league else None
         # Hole of the round -> who -> how far their tee shot finished from the hole.
         self.ctp_results: dict[int, dict[str, str]] = {}
         # The tee shot (season store id) each result was read for: GSPro's log has its own finish to check.
@@ -261,7 +264,7 @@ class Round:
         self.teams = teams
         self.format, self.format_warning = self._resolve_format(normalize_format(scheduled_format))
         self.sides = self._build_sides()
-        if self.week_card:
+        if self.week_card or self.index_candidates:
             self._allocate_hole_strokes()
 
     # ---- setup ----------------------------------------------------------------------------
@@ -416,6 +419,7 @@ class Round:
         format is GSPro's own again once the engine re-reads it (Engine._league_answer). Squabbit's par
         stays where GSPro's course card doesn't say: it's the same course's."""
         self.is_league, self.schedule, self.week_card = False, {}, None
+        self.index_candidates = None
         self.league_if_holes, self.ctp_holes = None, []
         self.format, self.format_warning, self.no_scramble, self.teams_known = None, None, False, False
         self.sides = self._build_sides()
@@ -433,6 +437,7 @@ class Round:
     def _league_sides(self, entry: dict, scheduled_format: str | None) -> None:
         self.is_league, self.schedule = True, entry
         self.week_card = self.league.week_card(entry.get("week"))
+        self.index_candidates = self.league.week_indexes(entry)
         self.teams_known = False
         teams: dict[str, list[str]] = {}
         for g, player in self.roster.items():
@@ -609,6 +614,25 @@ class Round:
                 self.par[seq] = int(self.week_card["par"][hole])
             if self.week_card["index"].get(hole):
                 self.index[seq] = int(self.week_card["index"][hole])
+
+    def _apply_index_candidates(self) -> None:
+        """The first of the week's stroke index candidates that ranks the round's own holes (each a
+        positive rank, none twice: the server's results._ranks) is its index, as the server strokes the
+        round; none does, and the course card's stands (what the PC sends, which the server takes then).
+        What a candidate set for other holes (the start hole since moved) goes, where no card replaced it."""
+        was, self._index_set = getattr(self, "_index_set", None) or {}, {}
+        for seq, rank in was.items():
+            if self.index.get(seq) == rank and not self.course_card:
+                del self.index[seq]
+        if not self.start_hole or not self.holes:
+            return
+        holes = [self.start_hole + seq - 1 for seq in range(1, self.holes + 1)]   # (as the course card's go on)
+        for cand in self.index_candidates or []:
+            ranks = [cand.get(h, 0) for h in holes]
+            if all(r > 0 for r in ranks) and len(set(ranks)) == len(ranks):
+                self._index_set = dict(zip(range(1, self.holes + 1), ranks))
+                self.index.update(self._index_set)
+                return
 
     def solo(self, side: Side | None) -> bool:
         """A one-person team in a scramble or alternate shot (a lone player against a team, or alone in
@@ -795,6 +819,8 @@ class Round:
         if self.week_card:
             self._apply_week_card()
             self._assign_strokes(self.sides)
+        if getattr(self, "index_candidates", None):   # (a test's stand-in round may have none)
+            self._apply_index_candidates()
         for side in self.sides:
             if side.strokes is None:
                 continue

@@ -603,7 +603,9 @@ class SetupWatchMixin:
                 and self._setup_format == self._opener_prepared_format
                 and self._setup_teams_key() == p.colour_teams
                 # Still the same kind of round: a practice booking can turn up after it was written.
-                and (self._classify_round(roster, course)[1] is None) == p.is_league)
+                and (self._pick_round(roster, course)[1] is None) == p.is_league
+                # (paired: the same of the account's leagues, and week)
+                and not self._league_mismatch(p.round))
 
     async def _prepare_speculative_round(self, course: str, names: list[str], air: bool = True,
                                          gen: int | None = None, slot_names: list[str] | None = None,
@@ -619,7 +621,8 @@ class SetupWatchMixin:
         if not c.opener:
             return
         await self._bookings_ready()
-        entry, practice = self._classify_round(names, course)
+        await self._leagues_ready()
+        entry, practice = self._pick_round(names, course)
         is_league = practice is None
         # Say the league's name for the course, not GSPro's (e.g. Wentworth, not Balsams Panorama), and
         # still find the course-card folder by GSPro's name. Works whether or not it's a league round.
@@ -716,8 +719,11 @@ class SetupWatchMixin:
                                  f"{_join_names(away)} is not here. The team facts below are the partnership's "
                                  f"history: credit them to the pair, never say {_join_names(away)} is "
                                  f"playing, here or in the building.")
-                facts += self.history.team_facts(label, players, r.format, r.course,
-                                                 same_course=self._course_test(r))
+                # (paired with no earlier seasons known: the history says nothing, not "a new pairing this
+                # season" or "new to the league" of every team, which it can't know)
+                if self._cloud_from is None or self.history.past():
+                    facts += self.history.team_facts(label, players, r.format, r.course,
+                                                     same_course=self._course_test(r))
                 # One season stat per side for opener colour, picked at random among the ones with a
                 # sample so it isn't always the same stat and the opener doesn't read like a stat sheet.
                 side = next((s for s in r.sides if s.team == team), None)
