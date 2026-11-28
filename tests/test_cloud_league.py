@@ -6,6 +6,8 @@ import datetime
 import sys
 import time
 
+import pytest
+
 from commentator import cloud_league, cloud_leagues
 from commentator.cloud_league import LEAGUE, NOT_LEAGUE, UNDECIDED, CloudLeague
 from commentator.hud import Hud
@@ -15,6 +17,24 @@ from commentator.models import RoundEndEvent, RoundStartEvent
 L1, L2 = "abcdefghijklmnop", "qrstuvwxyzabcdef"
 BOUND = ["https://api.test", "tn_1", "dv_1"]
 NOW = time.time()
+
+
+@pytest.fixture(autouse=True)
+def _no_question_window(monkeypatch):
+    """An undecided round asks "League round?" (tests/test_cloud_league_ask.py): never a real window here."""
+    from commentator import popup
+
+    class Choice:
+        def __init__(self, *a, **kw):
+            pass
+
+        def show(self):
+            return self
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(popup, "Choice", Choice)
 
 
 def day(offset: int = 0) -> str:

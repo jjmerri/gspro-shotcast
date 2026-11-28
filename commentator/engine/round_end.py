@@ -184,6 +184,7 @@ class RoundEndMixin:
         finally:
             r.closing = r.ended and r.closing   # (a close that failed: the round goes on)
         self._squabbit_round_end(r)
+        self._withdraw_league_ask(r, "the round ended")   # (paired: no answer, no decision)
         if self._log_truth and self.cfg.source.type != "replay":
             self._bg(asyncio.to_thread(self._keep_gspro_log))
         if self.cfg.source.type != "replay":

@@ -24,11 +24,14 @@ class OnAirMixin:
         return (shot.carry or 0) * (1 if (shot.units or "yards").lower().startswith("y") else 1.0936)
 
     def _player(self, *texts: str | None) -> str | None:
+        r = self.round
+        if r and not r.ended and r.league_aliases and texts and texts[0]:
+            if name := r.league_aliases.get(_gspro_name(texts[0]).casefold()):
+                return name   # (a misread the players confirmed as this member)
         for text in texts:
             if name := self.league.match_player(text):
                 return name
         # Not on the league roster (no league file, or a guest): the round's own GSPro names.
-        r = self.round
         if r and not r.ended and texts and texts[0]:
             raw = _gspro_name(texts[0])
             if name := self._guest_name(raw):

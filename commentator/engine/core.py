@@ -177,6 +177,10 @@ class Engine(HudWatchMixin,
         self._empty_league = league
         self._pick = None
         self._played_but = None   # (a continued round, left out of what this bay has played: _decide_round)
+        # "League round?" on screen (_ask_league_round): the question up, and the rounds asked about.
+        self._league_ask = None
+        self._asked_rounds: set[str] = set()
+        self._asked_again: set[str] = set()   # (answered rounds asked once more: a player added moved the week)
         self.source = source
         if hasattr(source, "on_impact"):
             source.on_impact = self._capture_impact

@@ -52,7 +52,7 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   - `course.py` the course card, tee boxes, handicaps and the board for the round
   - `squabbit.py` posting the round to Squabbit as it's played
   - `league_round.py` whether a round is the league's: its week, its course, and what its card says
-  - `leagues.py` paired: which of the account's leagues a round is for, taking it up, and the decision kept
+  - `leagues.py` paired: which of the account's leagues a round is for, taking it up, the decision kept, and "League round?" asked
   - `round_start.py` starting a round: building it, its players, and the shots hit before it was known
   - `setup_watch.py` gSPro's setup screen before a round: its players, format, holes and teams, and the round prepared from them
   - `week.py` the league week: Squabbit's leaderboard and the sim's closest to the pin
@@ -166,9 +166,13 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   setup's revision). The booth reads them as leagues (`cloud_league.py`: a `CloudLeague` per league,
   names matched exactly, the decided week's handicaps and stroke index from the pack), and each round
   picks its league across them by the server's rules (`engine/leagues.py`): one live league passing
-  decides it, every one failing makes it not a league round, anything else leaves it undecided. The
-  decision is kept with the round record (`cloud_league_decisions`) and sent as the upload's
-  `round.league` hint. Self-hosted, nothing is kept or imported, and `tests/test_golden_unpaired.py`
+  decides it, every one failing makes it not a league round, anything else leaves it undecided.
+  Undecided with a league and week the players could confirm (two leagues passing, one on a stale
+  setup, a misread name, a week moved by a player added), "League round?" goes up on the sim's
+  screen (`popup.Choice`): their answer decides it (the league's week from then on, a misread name
+  taken as the member for the round, or practice), and no answer by the round's end leaves it
+  undecided. The decision is kept with the round record
+  (`cloud_league_decisions`, with how it was made) and sent as the upload's `round.league` hint. Self-hosted, nothing is kept or imported, and `tests/test_golden_unpaired.py`
   holds an unpaired booth to what it did before.
 - **`stats_web.py`** / **`stats_web.html`** / **`season_analytics.py`** the `stats-web` viewer: a
   localhost-only server that opens `season.db` read-only (its own connection;

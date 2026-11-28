@@ -89,11 +89,11 @@ class Question:
         if field is not None:
             field.bind("<Return>", lambda _e: answer(True))
 
-        for text, color, yes in ((self.yes, YES_GREEN, True), (self.no, NO_GREY, False)):
+        for text, color, yes in self._buttons():
             tk.Button(buttons, text=text, bg=color, fg=ON_TEXT, activebackground=color, activeforeground=ON_TEXT,
                       relief="flat", bd=0, padx=unit * 2, pady=unit // 2, cursor="hand2",
                       font=("Segoe UI", -round(unit * 1.1), "bold"),
-                      command=lambda y=yes: answer(y)).pack(side="left", padx=unit // 2)
+                      command=lambda y=yes: answer(y)).pack(**self._placed(unit))
         root.update_idletasks()
         w, h = root.winfo_reqwidth(), root.winfo_reqheight()
         root.geometry(f"+{left + (sw - w) // 2}+{top + round(sh * 0.3) - h // 2}")
@@ -121,6 +121,12 @@ class Question:
         _end_loop(root)
 
     # A plain question has no field: its answer is yes or no.
+    def _buttons(self) -> list[tuple[str, str, object]]:
+        return [(self.yes, YES_GREEN, True), (self.no, NO_GREY, False)]
+
+    def _placed(self, unit: int) -> dict:
+        return {"side": "left", "padx": unit // 2}
+
     def _field(self, tk, root, frame, unit):
         return None
 
@@ -132,6 +138,24 @@ class Question:
 
 
 _INVALID = object()
+
+
+class Choice(Question):
+    """A question answered by one of several buttons: the answer is the button's index. The last
+    is the way out (grey), the rest the choices (green)."""
+
+    def __init__(self, title: str, detail: str, options: list[str], on_answer: Callable[[int], None],
+                 where: Callable[[], tuple[int, int, int, int]] | None = None) -> None:
+        super().__init__(title, detail, options[0], options[-1], on_answer, where)
+        self.options = list(options)
+
+    def _buttons(self) -> list[tuple[str, str, object]]:
+        last = len(self.options) - 1
+        return [(text, NO_GREY if i == last else YES_GREEN, i) for i, text in enumerate(self.options)]
+
+    def _placed(self, unit: int) -> dict:
+        # More than two (a league's name each): one above the other, as wide as the box.
+        return super()._placed(unit) if len(self.options) <= 2 else {"side": "top", "fill": "x", "pady": unit // 4}
 
 
 class Entry(Question):
