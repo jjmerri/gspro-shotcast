@@ -471,6 +471,39 @@ def test_a_paired_booth_starts_picking_from_what_is_kept(tmp_path, monkeypatch):
     assert e._pick_round(["MikeD", "Sarah"], "Pebble Beach")[1] is None
 
 
+def test_the_leagues_read_tell_the_history_views_which_rounds_are_league_rounds(tmp_path):
+    """(A2b) The booth's leagues read again: its history's views give each past row the context it has
+    with them, its booth_history reads kept dropped; none kept, every row practice."""
+    import random
+
+    from commentator import cloud_history
+    from commentator.store import Store
+    from tests.test_cloud_history import _league_rows, _solo, answer, paired_store, season
+
+    path = str(tmp_path / "season.db")
+    season(path, random.Random(2), [(2, "mine", "Mike", ["Mike"])])
+    _league_rows(path, ["mine"])
+    e = booth(tmp_path)
+    e.store = paired_store(path)
+    cloud_history.load(cloud_history.path_for(path), "Mike", answer(
+        [_solo("Mike", rid="theirs", day=3) | {"is_league": 1}], [{"round": 0, "uid": "u1", "ts": 1.0, "is_putt": False}]))
+    assert e._leagues() == []   # (none kept)
+    slices = lambda: ([e.store.season_rounds("Mike", c)["rounds"] for c in ("practice", "league")],  # noqa: E731
+                      e.store.season_stats("Mike", "league")["shots"])
+    assert slices() == ([2, 0], 0)
+    s = setup()
+    keep(tmp_path, {L1: s}, {L1: pack(L1, s, rounds={"id": ["mine"], "week": ["wk_1"], "counted": [0], "drive": [0]})})
+    assert [lg.cloud_id for lg in e._leagues()] == [L1]
+    assert slices() == ([1, 1], 1)   # (the cloud's league round; this bay's, the pack says, practice)
+    keep(tmp_path, {L1: s}, {L1: pack(L1, s, rounds={"id": ["mine"], "week": ["wk_1"], "counted": [1], "drive": [1]})})
+    e._leagues()
+    assert slices()[0] == [0, 2]
+    # Self-hosted: no history file, so nothing to tell.
+    plain = Store(str(tmp_path / "plain.db"))
+    plain.history_leagues([(L1, None)])
+    assert not plain.db.execute("SELECT 1 FROM sqlite_temp_master WHERE name = 'history_leagues'").fetchone()
+
+
 # ---- review pass 152 ------------------------------------------------------------------------------
 
 def test_a_sync_between_the_opener_and_the_tee_keeps_the_opener_and_another_week_sets_it_aside(tmp_path):

@@ -209,7 +209,7 @@ def test_each_routed_read_gives_what_it_gives_with_the_same_rounds_local(tmp_pat
     assert reads(cloudy, "Ann", ["Ann", "Ann & Bo"]) == want
 
 
-def test_the_answer_is_renamed_to_tonights_name_and_is_practice(tmp_path):
+def test_the_answer_is_renamed_to_tonights_name_and_is_practice_with_no_league_loaded(tmp_path):
     s = paired_store(tmp_path / "season.db")
     got = answer([{"id": "r1", "day": _day(2), "is_league": 1,
                    "player": {"ended_at": 100.0, "course": "c1", "scores": {"1": 4}, "hole_pars": {"1": 4}},
@@ -219,14 +219,15 @@ def test_the_answer_is_renamed_to_tonights_name_and_is_practice(tmp_path):
                    "attributed": True}])
     cloud_history.load(cloud_history.path_for(str(tmp_path / "season.db")), "Pat Smith", got)
     h = s.db
+    # (the history file keeps the cloud's context: the views decide whether it's read)
     assert [tuple(r) for r in h.execute("SELECT player, is_league, record_uuid, session_id < 0 FROM hist.shots")] == \
-        [("Pat Smith", 0, "r1", 1)]
+        [("Pat Smith", 1, "r1", 1)]
     assert [tuple(r) for r in h.execute("SELECT player, is_league, scores FROM hist.player_rounds")] == \
-        [("Pat Smith", 0, '{"1": 4}')]
+        [("Pat Smith", 1, '{"1": 4}')]
     assert [tuple(r) for r in h.execute("SELECT side, players, is_league, complete FROM hist.rounds")] == \
-        [("Pat Smith", '["Pat Smith"]', 0, 1)]
+        [("Pat Smith", '["Pat Smith"]', 1, 1)]
     assert [tuple(r) for r in h.execute("SELECT date FROM hist.sessions")] == [(_day(2),)]
-    # The league round counts in the practice slice, as every round of a paired booth does.
+    # With no league loaded, the league round counts in the practice slice, as every round does.
     assert s.season_rounds("Pat Smith", "practice")["rounds"] == 1 and s.season_rounds("Pat Smith", "league")["rounds"] == 0
     assert s.season_stats("Pat Smith", "practice")["shots"] == 1
 
@@ -1150,3 +1151,201 @@ def test_self_hosted_the_courses_played_are_the_shots_alone(tmp_path):
     assert s.courses_played() == ["Pebble"]
     s.attach_history(str(tmp_path / "history.db"))   # (paired: the records' too)
     assert s.courses_played() == ["Pebble", "Riviera"]
+
+
+# ---- league rounds (league-cloud.md, A2b) ---------------------------------------------------------------
+
+L1 = "abcdefghijklmnop"
+
+
+def _league_rows(path, uuids):
+    """Make these rounds of a season file league rounds, as a booth records one: every row of them
+    `is_league` 1, a team side's `team` its label."""
+    db = sqlite3.connect(path)
+    for u in uuids:
+        db.execute("UPDATE shots SET is_league = 1 WHERE record_uuid = ?", (u,))
+        db.execute("UPDATE player_rounds SET is_league = 1 WHERE round_uuid = ?", (u,))
+        db.execute("UPDATE rounds SET is_league = 1, team = CASE WHEN json_array_length(players) > 1 THEN side END"
+                   " WHERE round_uuid = ?", (u,))
+    db.commit()
+    db.close()
+
+
+def _at_a_venue(a, name, league=L1):
+    """The answer's league rounds as a venue's: the released labels masked ("Side", "Player") and the
+    league's own in league_team and league_players. (Its practice rounds are left as a home's, league
+    columns null, so the parity holds for them too; a venue's keep teammates masked, below.)"""
+    rs = a["rounds"]
+    side = rs["side"]
+    n = len(rs["id"])
+    rs["league_id"] = [league if rs["is_league"][i] else None for i in range(n)]
+    side["league_team"], side["league_players"] = [None] * n, [None] * n
+    for i in range(n):
+        players = side["players"][i]
+        if rs["is_league"][i]:
+            side["league_team"][i] = side["team"][i] or side["side"][i]
+            side["league_players"][i] = list(players)
+            if len(players) > 1:
+                side["side"][i] = side["team"][i] = "Side"
+            side["players"][i] = [p if p.casefold() == name.casefold() else cloud_history.PLAYER for p in players]
+    return a
+
+
+def test_each_routed_read_of_league_rounds_gives_what_it_gives_with_the_same_rounds_local(tmp_path):
+    rnd = random.Random(12)
+    played = [(3, "r1", "Ann", ["Ann"]), (5, "r2", "Aces", ["Ann", "Bo"]), (9, "r3", "Ann", ["Ann"]),
+              (12, "r4", "Aces", ["Ann", "Bo"]), (20, "r5", "Ann", ["Ann"]), (30, "r6", "Aces", ["Ann", "Bo"])]
+    season(str(tmp_path / "local.db"), rnd, played)
+    _league_rows(str(tmp_path / "local.db"), ["r2", "r3", "r4"])
+    local = Store(str(tmp_path / "local.db"))
+    got = _at_a_venue(answer_from(local.db, "Ann"), "Ann")
+    want = reads(local, "Ann", ["Ann", "Aces"])
+    assert want[("season_rounds", "Aces", "league")]["rounds"] == 2 and want[("season_rounds", "Ann", "league")]["rounds"] == 1
+    assert want[("season_rounds", "Aces", "practice")]["rounds"] == 1
+
+    cloudy = paired_store(tmp_path / "season.db")
+    cloud_history.load(cloud_history.path_for(str(tmp_path / "season.db")), "Ann", got)
+    # No league loaded: every round is practice (as the same rounds local all practice), and the
+    # venue's masked labels find no team in its league rounds.
+    db = sqlite3.connect(tmp_path / "local.db")
+    db.executescript("UPDATE shots SET is_league = 0; UPDATE player_rounds SET is_league = 0;"
+                     " UPDATE rounds SET is_league = 0;")
+    db.close()
+    as_practice = reads(Store(str(tmp_path / "local.db")), "Ann", ["Ann"])
+    got_now = reads(cloudy, "Ann", ["Ann", "Aces"])
+    assert {k: v for k, v in got_now.items() if "Aces" not in k and k != "team_rounds"} == \
+        {k: v for k, v in as_practice.items() if k != "team_rounds"}
+    assert got_now[("season_rounds", "Aces", None)]["rounds"] == 1   # (r6, a home's practice round)
+    # A league loaded: the cloud's word, and the league's labels: what the same rounds give locally.
+    cloudy.history_leagues([(L1, None)])
+    assert reads(cloudy, "Ann", ["Ann", "Aces"]) == want
+
+
+def test_the_released_columns_are_kept_as_sent_and_read_outside_league_rounds(tmp_path):
+    s = paired_store(tmp_path / "season.db")
+    path = cloud_history.path_for(str(tmp_path / "season.db"))
+    team = {"player": {"course": "c1", "ended_at": 10.0},
+            "side": {"side": "Side", "team": "Side", "holes": 9, "gross": 38, "par": 36, "ended_at": 10.0,
+                     "complete": True, "players": ["Ann Lee", "Player"]}}
+    got = answer([
+        {"id": "t1", "day": _day(3), "is_league": 1, **team, "side": team["side"] | {"side_id": "a"}},
+        {"id": "t2", "day": _day(4), "is_league": 1, **team, "side": team["side"] | {"side_id": "b"}},   # (no league play)
+        {"id": "t3", "day": _day(5), "is_league": 0, **team, "side": team["side"] | {"side_id": "c"}}])
+    got["rounds"]["league_id"] = [L1, None, None]
+    got["rounds"]["side"]["league_team"] = ["Aces", None, None]
+    got["rounds"]["side"]["league_players"] = [["Ann Lee", None], None, None]
+    cloud_history.load(path, "ann lee", got)
+    assert [tuple(r) for r in s.db.execute(
+        "SELECT round_uuid, side, team, players, league_team, league_players, is_league FROM hist.rounds ORDER BY round_uuid")] == [
+        ("t1", "Side", "Side", '["ann lee", "Player"]', "Aces", '["ann lee", "Player"]', 1),
+        ("t2", "Side", "Side", '["ann lee", "Player"]', None, None, 1),
+        ("t3", "Side", "Side", '["ann lee", "Player"]', None, None, 0)]
+    assert [tuple(r) for r in s.db.execute("SELECT round_uuid, league_id FROM hist.held ORDER BY 1")] == \
+        [("t1", L1), ("t2", None), ("t3", None)]
+
+    def view():
+        return [tuple(r) for r in s.db.execute(
+            "SELECT round_uuid, side, team, players, is_league FROM temp.history_rounds ORDER BY round_uuid")]
+
+    assert view() == [("t1", "Side", "Side", '["ann lee", "Player"]', 0), ("t2", "Side", "Side", '["ann lee", "Player"]', 0),
+                      ("t3", "Side", "Side", '["ann lee", "Player"]', 0)]
+    s.history_leagues([(L1, None)])
+    assert view() == [("t1", "Aces", "Aces", '["ann lee", "Player"]', 1), ("t2", "Side", "Side", '["ann lee", "Player"]', 1),
+                      ("t3", "Side", "Side", '["ann lee", "Player"]', 0)]
+    assert s.season_rounds("Aces", "league")["rounds"] == 1 and [r["date"] for r in s.player_team_rounds("ann lee")] \
+        == [_day(3), _day(4), _day(5)]
+    # A teammate's answer of the same round names their seat in both, the league's labels kept.
+    got["rounds"]["side"]["players"] = [["Player", "bo diaz"]] * 3
+    got["rounds"]["side"]["league_players"] = [["Ann Lee", "Bo Diaz"], None, None]
+    cloud_history.load(path, "Bo", got)
+    assert [tuple(r) for r in s.db.execute("SELECT players, league_players FROM hist.rounds WHERE round_uuid = 't1'")] == \
+        [('["ann lee", "Bo"]', '["ann lee", "Bo"]')]
+    assert s.player_team_rounds("Bo")[-1]["side"] == "Side" and s.player_team_rounds("Bo")[0]["side"] == "Aces"
+    s.history_leagues([])
+    assert view()[0] == ("t1", "Side", "Side", '["ann lee", "Bo"]', 0)
+
+
+def test_a_league_round_a_venue_member_played_is_out_of_their_practice_slice_once_a_league_is_loaded(tmp_path):
+    s = paired_store(tmp_path / "season.db")
+    path = cloud_history.path_for(str(tmp_path / "season.db"))
+    rounds = [_solo("Pat", rid="lg", day=2) | {"is_league": 1}, _solo("Pat", rid="pr", day=3) | {"is_league": 0}]
+    rounds[1]["side"] = rounds[1]["side"] | {"side_id": "s2"}
+    cloud_history.load(path, "Pat", answer(rounds, [{"round": 0, "uid": "u1", "ts": 1.0, "is_putt": False},
+                                                    {"round": 1, "uid": "u2", "ts": 2.0, "is_putt": False}]))
+    slices = lambda: ([s.season_rounds("Pat", c)["rounds"] for c in ("practice", "league")],  # noqa: E731
+                      [s.season_stats("Pat", c)["shots"] for c in ("practice", "league")])
+    assert slices() == ([2, 0], [2, 0])   # (none loaded: the practice opener hears both, as before)
+    s.history_leagues([(L1, None)])
+    assert slices() == ([1, 1], [1, 1])   # (the booth_history reads kept are read again)
+    s.history_leagues([])
+    assert slices() == ([2, 0], [2, 0])
+    assert s.db.execute("SELECT COUNT(*) FROM hist.rounds").fetchone()[0] == 2   # (nothing emptied or asked again)
+
+
+def test_a_venue_members_practice_round_comes_as_practice_with_its_teammates_masked(tmp_path):
+    """(The owner, 2026-11-28: a venue's answer also holds a member's linked practice rounds, is_league 0,
+    teammates still "Player".) Each round's context is the answer's, so the practice opener hears it."""
+    s = paired_store(tmp_path / "season.db")
+    got = answer([
+        {"id": "lg", "day": _day(2), "is_league": 1, "player": {"course": "c1", "ended_at": 5.0},
+         "side": {"side": "Side", "team": "Side", "holes": 9, "gross": 38, "par": 36, "ended_at": 5.0, "complete": True,
+                  "side_id": "a", "players": ["Pat", "Player"]}},
+        {"id": "pr", "day": _day(3), "is_league": 0, "player": {"course": "c1", "ended_at": 6.0},
+         "side": {"side": "Side", "team": "Side", "holes": 9, "gross": 40, "par": 36, "ended_at": 6.0, "complete": True,
+                  "side_id": "b", "players": ["Pat", "Player"]}}])
+    got["rounds"]["league_id"] = [L1, None]
+    got["rounds"]["side"]["league_team"] = ["Aces", None]
+    got["rounds"]["side"]["league_players"] = [["Pat", "Kim Ray"], None]
+    cloud_history.load(cloud_history.path_for(str(tmp_path / "season.db")), "Pat", got)
+    s.history_leagues([(L1, None)])
+    assert [(r["date"], r["side"]) for r in s.player_team_rounds("Pat")] == [(_day(3), "Side"), (_day(2), "Aces")]
+    assert s.season_rounds("Side", "practice")["rounds"] == 1 and s.season_rounds("Aces", "league")["rounds"] == 1
+    assert [tuple(r) for r in s.db.execute("SELECT round_uuid, players, is_league FROM temp.history_rounds ORDER BY 1")] == \
+        [("lg", '["Pat", "Kim Ray"]', 1), ("pr", '["Pat", "Player"]', 0)]
+
+
+def test_this_pcs_own_rows_are_league_by_the_packs_word_else_the_booths_decision(tmp_path):
+    from commentator import cloud_league
+
+    rnd = random.Random(4)
+    path = str(tmp_path / "season.db")
+    # r1 recorded league, r2 practice, both listed by the pack (r1 held, r2 an admin's league round);
+    # r3, r4 the pack doesn't list (not sent yet), decided league and practice; r5 neither listed nor
+    # decided (recorded league before any decision was kept); r6 the same, recorded practice.
+    season(path, rnd, [(2, u, "Ann", ["Ann"]) for u in ("r1", "r2", "r3", "r4", "r5", "r6")])
+    _league_rows(path, ["r1", "r4", "r5"])
+    s = paired_store(path)
+    cloud_league.keep(s.db, "r3", cloud_league.LEAGUE, L1, "wk_1")
+    cloud_league.keep(s.db, "r4", cloud_league.NOT_LEAGUE)
+
+    def context():
+        return {t: {u: v for u, v in s.db.execute(f"SELECT DISTINCT {c}, is_league FROM temp.history_{t}")}
+                for t, c in (("rounds", "round_uuid"), ("player_rounds", "round_uuid"), ("shots", "record_uuid"))}
+
+    every = lambda v: {t: v for t in ("rounds", "player_rounds", "shots")}  # noqa: E731
+    assert context() == every({u: 0 for u in ("r1", "r2", "r3", "r4", "r5", "r6")})   # (no league loaded)
+    pack = {"rounds": {"id": ["r1", "r2", "zz"], "week": ["wk_1"] * 3, "counted": [0, 1, 1], "drive": [0, 1, 1]}}
+    s.history_leagues([(L1, pack), ("qrstuvwxyzabcdef", None)])
+    assert context() == every({"r1": 0, "r2": 1, "r3": 1, "r4": 0, "r5": 1, "r6": 0})
+    # Two leagues' packs: a round either counts is a league round.
+    s.history_leagues([(L1, pack), ("qrstuvwxyzabcdef", {"rounds": {"id": ["r1"], "counted": [1]}})])
+    assert context()["rounds"]["r1"] == 1
+    assert s.season_rounds("Ann", "league")["rounds"] == 4 and s.season_rounds("Ann", "practice")["rounds"] == 2
+    assert [tuple(r) for r in s.db.execute("SELECT * FROM temp.history_listed ORDER BY uuid")] == \
+        [("r1", 1), ("r2", 1), ("zz", 1)]
+    assert not cloud_history.leagues(s.db, [(L1, pack), ("qrstuvwxyzabcdef", {"rounds": {"id": ["r1"], "counted": [1]}})])
+
+
+@pytest.mark.parametrize("bad", [
+    lambda a: a["rounds"].__setitem__("league_id", ["x", "y"]),                    # a column of another length
+    lambda a: a["rounds"]["side"].__setitem__("league_team", [5]),                  # not a name
+    lambda a: a["rounds"]["side"].__setitem__("league_players", [["Ann", 3]]),      # not names
+    lambda a: a["rounds"]["side"].__setitem__("league_players", ["Ann"]),
+])
+def test_an_answer_with_bad_league_columns_is_dropped_whole(tmp_path, bad):
+    s = paired_store(tmp_path / "season.db")
+    got = answer([_team(_day(3))])
+    bad(got)
+    with pytest.raises(cloud_history.Bad):
+        cloud_history.load(cloud_history.path_for(str(tmp_path / "season.db")), "Ann", got)
+    assert s.db.execute("SELECT COUNT(*) FROM hist.held").fetchone()[0] == 0

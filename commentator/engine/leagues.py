@@ -77,6 +77,7 @@ class LeaguesMixin:
             had = {lg.key: lg for lg in self._cloud_leagues}
             self._cloud_leagues = [had.get(lg.key, lg) for lg in fresh]
             self._leagues_key = key
+            self._history_leagues(self._cloud_leagues)
         return self._cloud_leagues
 
     async def _leagues_ready(self) -> None:
