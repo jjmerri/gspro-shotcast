@@ -1119,12 +1119,13 @@ def test_nothing_is_dropped_but_from_a_paired_profiles_own_bound_file_the_cloud_
     assert _untouched(cfg) == before and before["shots"] > 0
 
 
-# At a venue: a sent round goes once its day is over, whether the history file holds it or not.
-VENUE_GONE = ("sent", "unheld", "walkin", "team")
+# At a venue: a sent round and a practice stretch go once their day is over, whether the history file
+# holds them or not, rows added since the round was sent (or its rows not known: a round_final) or not.
+VENUE_GONE = ("sent", "unheld", "walkin", "team", "final", "before", "played on", "young", "old")
 
 
 @pytest.mark.parametrize("answered", [True, False])
-def test_at_a_venue_a_sent_rounds_rows_go_once_its_day_is_over_held_or_not(tmp_path, monkeypatch, answered):
+def test_at_a_venue_a_sent_rounds_and_a_practice_stretchs_rows_go_once_their_day_is_over(tmp_path, monkeypatch, answered):
     cfg, prof, _ = _paired(tmp_path, monkeypatch)
     _season_to_forget(cfg)
     if answered:
@@ -1135,12 +1136,11 @@ def test_at_a_venue_a_sent_rounds_rows_go_once_its_day_is_over_held_or_not(tmp_p
     assert cloud_history.start(cfg, s, lambda n, i: None) is not None
     for u in VENUE_GONE:
         assert set(_has(s.db, u).values()) == {0}, u
-    # Kept as at home: not sent, sent before its rows were noted or as a round_final, in progress, played
-    # on since it was sent, touched today, played today; and practice (never sent) as at home.
+    # Kept: not sent, refused, in progress, touched today, played today.
+    assert set(KEPT) - set(VENUE_GONE) == {"unsent", "refused", "open", "late shot", "late line", "late side",
+                                           "late card", "today"}
     for u in set(KEPT) - set(VENUE_GONE):
         assert all(_has(s.db, u).values()), u
-    assert _has(s.db, "young")["shots"] == 3
-    assert bool(_has(s.db, "old")["shots"]) is not answered   # (practice: only with an answer, after 30 days)
     assert {t: _count(s.db, t) for t in _KEPT_TABLES} == before   # the records, slots, lines and memory stay
     assert s.db.execute("SELECT shot_id FROM lines WHERE record_uuid = 'walkin'").fetchone()[0] is None
     assert cloud_history.forget(s.db, prof, TODAY.isoformat()) == (0, 0)

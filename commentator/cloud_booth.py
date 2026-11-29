@@ -15,8 +15,8 @@ time of day: a booth that starts counts afresh.
 
 And as a paired booth starts (`tidy`), the profile's logs older than LOG_DAYS go (names, lines and
 histories as told: the cloud has the rounds): the day files (booth-, tray- and transcript-DATE), the
-rows of the files that are appended to (closer-prompts, usage, health-history), and the tray's crash
-file (emptied) once nothing has been written to it for that long. The prompt and perf logs go after a week on
+rows of the files that are appended to (closer-prompts, usage, health-history). (The tray's crash
+file, booth-errors.log, is the tray's to clear: tray.stale_errors, before it opens it for a booth.) The prompt and perf logs go after a week on
 their own (prompt_log, perf_log). Self-hosted, or replaying, nothing is deleted.
 """
 from __future__ import annotations
@@ -43,7 +43,6 @@ BEHIND_S = 900.0       # finished rounds not all on Shotcast Cloud for this long
 HEALTH = "cloud-health.json"
 LOG_DAYS = 30          # paired: how long the profile's logs are kept (tidy)
 DAY_FILES = re.compile(r"(?:booth|tray|transcript)-(\d{4}-\d{2}-\d{2})\.(?:log|txt)")
-CRASH_FILE = "booth-errors.log"   # the tray's: the booth's stderr, appended to
 
 # The live stream's word for the tray (cloud_stream.CloudStream: the month's streaming used up), shown
 # with how uploads stand each time they're written. Set from the stream's thread; read here.
@@ -104,9 +103,10 @@ def _trim(path: Path, cutoff: float) -> int:
     kept = []
     for line in lines:
         try:
-            when = _row_time(json.loads(line))
+            row = json.loads(line)
         except ValueError:
-            when = None
+            row = None
+        when = _row_time(row) if isinstance(row, dict) else None
         if when is None or when >= cutoff or not line.endswith("\n"):   # (an unfinished last row: kept)
             kept.append(line)
     if len(kept) == len(lines):
@@ -122,33 +122,34 @@ def _trim(path: Path, cutoff: float) -> int:
 
 
 def age_logs(logs: Path, now: float) -> None:
-    """The profile's logs from before LOG_DAYS ago deleted: the day files by the day in their name, the
-    appended files' rows by when each was written, the crash file's by when it was last written. The usage
-    log's rows of the voice's billing month stay however old (tts.tiered.VoiceBudget counts this month's
-    characters from them: a month can be longer than LOG_DAYS, and Google's starts at 8 am UTC)."""
+    """The profile's logs from before LOG_DAYS ago deleted: the day files by the day in their name (never
+    today's, nor the newest tray log: a tray running for weeks still writes the one it started), the
+    appended files' rows by when each was written. The usage log's rows of the voice's billing months
+    stay however old (tts.tiered.VoiceBudget counts this month's characters from them: a month can be
+    longer than LOG_DAYS, and Google's runs from 7 or 8 am UTC on the 1st, so on the 1st before then
+    it's still the month before)."""
     from .engine.common import CLOSER_PROMPTS
 
     cutoff = now - LOG_DAYS * 86400
     oldest = (date.fromtimestamp(now) - timedelta(days=LOG_DAYS)).isoformat()
-    month = datetime.fromtimestamp(now, timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    # The earliest month any provider is still in (Google's is UTC less 8 hours at most), from its first
+    # day at midnight UTC, and 8 hours more to spare.
+    month = (datetime.fromtimestamp(now, timezone.utc) - timedelta(hours=8)).replace(
+        day=1, hour=0, minute=0, second=0, microsecond=0) - timedelta(hours=8)
+    days = [(p, m) for p in logs.glob("*-*") if (m := DAY_FILES.fullmatch(p.name))]
+    trays = sorted(m.group(1) for p, m in days if p.name.startswith("tray-"))
     files = 0
-    for p in logs.glob("*-*"):
-        if (m := DAY_FILES.fullmatch(p.name)) and m.group(1) < oldest:
-            try:
-                p.unlink()
-                files += 1
-            except OSError as e:   # (today's held open, say: it isn't old)
-                log.debug("Couldn't delete %s: %s", p.name, e)
-    try:   # (emptied, not deleted: the tray that started this booth has it open for the booth's errors)
-        crash = logs / CRASH_FILE
-        if crash.stat().st_mtime < cutoff and crash.stat().st_size:
-            os.truncate(crash, 0)
+    for p, m in days:
+        if m.group(1) >= oldest or p.name.startswith("tray-") and m.group(1) == trays[-1]:
+            continue
+        try:
+            p.unlink()
             files += 1
-    except OSError:
-        pass
+        except OSError as e:   # (one held open: tried at the next start)
+            log.debug("Couldn't delete %s: %s", p.name, e)
     rows = 0
     for name, before in ((CLOSER_PROMPTS, cutoff), ("health-history.jsonl", cutoff),
-                         ("usage.jsonl", min(cutoff, (month - timedelta(hours=8)).timestamp()))):
+                         ("usage.jsonl", min(cutoff, month.timestamp()))):
         try:
             rows += _trim(logs / name, before)
         except OSError as e:

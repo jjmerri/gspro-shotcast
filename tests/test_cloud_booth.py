@@ -77,7 +77,7 @@ def _logs(folder):
     stamp = lambda ago, fmt: time.strftime(fmt, time.localtime(NOW - ago * 86400))   # noqa: E731
     (folder / "closer-prompts.jsonl").write_text("".join(
         json.dumps({"ts": stamp(ago, "%Y-%m-%dT%H:%M:%S"), "text": f"closer {ago}"}) + "\n" for ago in (40, 31, 29, 0))
-        + "not json\n", encoding="utf-8")
+        + "not json\n[1, 2]\nnull\n", encoding="utf-8")
     (folder / "health-history.jsonl").write_text("".join(
         json.dumps({"round": ago, "ended": stamp(ago, "%Y-%m-%d %H:%M:%S")}) + "\n" for ago in (31, 1)), encoding="utf-8")
     (folder / "usage.jsonl").write_text("".join(
@@ -106,10 +106,40 @@ def test_a_paired_booths_start_deletes_its_profiles_logs_from_over_30_days_ago(t
         assert {name.format(_day(a)) for a in (0, 29)} <= days and not {name.format(_day(a)) for a in (31, 400)} & days
     for name in ("prompts-{}.jsonl", "perf-{}.jsonl"):   # (theirs, at a week, as they open)
         assert {name.format(_day(a)) for a in (0, 29, 31, 400)} <= days
-    assert _rows(logs / "closer-prompts.jsonl", "text") == ["closer 29", "closer 0", "not json"]
+    assert (logs / "closer-prompts.jsonl").read_text().splitlines()[2:] == ["not json", "[1, 2]", "null"]
+    assert _rows(logs / "closer-prompts.jsonl", "text")[:2] == ["closer 29", "closer 0"]
     assert _rows(logs / "health-history.jsonl", "round") == [1]
     assert _rows(logs / "usage.jsonl", "ts") == [NOW, None]   # (a row that can't say when: kept)
-    assert (logs / "booth-errors.log").read_text() == "" and (logs / "season.db").read_text() == "x"
+    assert (logs / "booth-errors.log").read_text() == "x"   # (the tray's: tray.stale_errors)
+    assert (logs / "season.db").read_text() == "x"
+
+
+def test_a_tray_running_for_weeks_keeps_the_log_it_writes_and_the_booth_its_own(tmp_path, api, monkeypatch):
+    cfg = paired_cfg(tmp_path, api)
+    monkeypatch.setattr(cloud, "startup", cloud.locate())
+    logs = Path(cfg.log_dir)
+    for name in ("tray-{}.log".format(_day(50)), "tray-{}.log".format(_day(40)), "booth-{}.log".format(_day(0))):
+        (logs / name).write_text("x")
+    cloud_booth.age_logs(logs, NOW)
+    assert sorted(p.name for p in logs.glob("*-20*")) == ["booth-{}.log".format(_day(0)), "tray-{}.log".format(_day(40))]
+
+
+def test_google_s_month_still_running_on_the_1st_before_8_am_utc_keeps_its_rows(tmp_path, api, monkeypatch):
+    from datetime import datetime, timezone
+
+    from commentator.tts.tiered import billing_month
+
+    cfg = paired_cfg(tmp_path, api)
+    now = datetime(2027, 1, 1, 3, 0, tzinfo=timezone.utc).timestamp()   # (after a 31-day month)
+    rows = [datetime(*d, tzinfo=timezone.utc).timestamp() for d in ((2026, 11, 29, 12), (2026, 12, 1, 9),
+                                                                    (2026, 12, 15, 12))]
+    assert billing_month("google", now) == billing_month("google", rows[1]) == "2026-12"
+    assert now - rows[1] > cloud_booth.LOG_DAYS * 86400
+    usage = Path(cfg.log_dir) / "usage.jsonl"
+    usage.write_text("".join(json.dumps({"ts": t, "kind": "tts", "provider": "google", "chars": 1}) + "\n"
+                             for t in rows), encoding="utf-8")
+    cloud_booth.age_logs(Path(cfg.log_dir), now)
+    assert [r["ts"] for r in map(json.loads, usage.read_text().splitlines())] == rows[1:]
 
 
 def test_a_usage_row_of_this_billing_month_stays_past_30_days(tmp_path, api, monkeypatch):

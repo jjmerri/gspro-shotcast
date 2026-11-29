@@ -1664,7 +1664,10 @@ def _unpair(prof: Profile, st: TokenStore, force: bool) -> None:
     """Without `force`: refuses while Shotcast runs with this pairing (its lifecycle lock), and, under
     that lock, unless it's still the pairing checked and every round is acknowledged; then the API
     must confirm removing the PC (204) before the pairing is forgotten here. With `force`: says what's
-    left behind, and forgets it here whatever the API said (or a damaged pairing)."""
+    left behind, and forgets it here whatever the API said (or a damaged pairing). Either way the
+    profile's copies of the cloud's (the history file, the leagues) are deleted and its season file,
+    backups, settings and logs kept (`_forget_cloud_copies`); without `force`, each earlier pairing's
+    whole profile whose every round is on Shotcast Cloud is deleted too (`_forget_earlier`)."""
     if prof.damage:
         if not force:
             sys.exit(f"Not unpaired: {prof.damage}. Pass --force to forget this PC's pairing here.")
@@ -1737,8 +1740,8 @@ def _forget_cloud_copies(prof: Profile) -> None:
             gone.append(path.name)
         except FileNotFoundError:
             pass
-        except OSError as e:
-            print(f"{path} couldn't be deleted ({e}): delete it by hand.")
+        except OSError as e:   # (a booth still running: a forced unpair, on Windows)
+            print(f"{path} couldn't be deleted ({e}): delete it by hand once Shotcast is stopped.")
     folder = prof.logs / cloud_leagues.FOLDER
     there = folder.exists()
     try:
@@ -1757,13 +1760,20 @@ def _forget_earlier(st: TokenStore, home: Path) -> None:
     every round is on Shotcast Cloud, as `_left_behind` judges it, is deleted whole; one with rounds
     that aren't, whose season file can't be read, or that Shotcast is running in, is kept. Under the
     store's lock, so a pairing made meanwhile (its profile made before its marker) is never taken for
-    an earlier one. Says what was deleted and what was kept."""
-    import shutil
-
-    from . import cloud_rounds
-
-    with st.lock():
-        current = folder_key(pairing()) if st.path.exists() else None
+    an earlier one; a pairing file there that can't be read deletes nothing. Says what was deleted and
+    what was kept."""
+    with ExitStack() as locked:
+        try:
+            locked.enter_context(st.lock())
+        except TimeoutError as e:
+            print(f"This PC is unpaired, but its earlier pairings' profiles weren't looked at ({e}): they're kept.")
+            return
+        try:
+            rec = st.read()
+        except Exception as e:   # noqa: BLE001 - a marker there that can't be read: whose it is can't be told
+            print(f"This PC's pairing file can't be read ({e}): no earlier pairing's profile was deleted.")
+            return
+        current = folder_key(rec) if rec is not None else None
         try:
             others = sorted(h for h in root().iterdir() if h.is_dir() and not h.is_symlink()
                             and h.resolve() != home.resolve() and folder_identity(h) is not None
@@ -1771,32 +1781,41 @@ def _forget_earlier(st: TokenStore, home: Path) -> None:
         except OSError:
             return
         for other in others:
-            try:
-                with ExitStack() as held:
-                    for who in LIFECYCLE:
-                        held.enter_context(_lifecycle(other, who, 0))
-                    left = cloud_rounds.outstanding(str(other / "logs" / "season.db"))
-            except TimeoutError:
-                print(f"Kept {other}, an earlier pairing's profile: Shotcast is running in it.")
-                continue
-            except Exception as e:   # noqa: BLE001 - a damaged or busy season file
-                print(f"Kept {other}, an earlier pairing's profile: its season file can't be read ({e}).")
-                continue
-            if left:
-                print(f"Kept {other}, an earlier pairing's profile: {len(left)} round(s) in it aren't on "
-                      "Shotcast Cloud.")
-                continue
-            shutil.rmtree(other, ignore_errors=True)
-            if other.exists():
-                print(f"{other}, an earlier pairing's profile with every round on Shotcast Cloud, couldn't all "
-                      "be deleted (a file in it held open?): delete that folder by hand.")
-                continue
-            try:
-                (root() / f"{other.name}.lock").unlink(missing_ok=True)
-            except OSError:
-                pass
-            print(f"Deleted {other}, an earlier pairing's profile: every round in it is on Shotcast Cloud.")
+            _forget_one(other)
 
+
+def _forget_one(other: Path) -> None:
+    """One earlier pairing's profile, deleted whole if every round in it is on Shotcast Cloud (and nothing
+    runs in it); else kept. Says which."""
+    import shutil
+
+    from . import cloud_rounds
+
+    try:
+        with ExitStack() as held:
+            for who in LIFECYCLE:
+                held.enter_context(_lifecycle(other, who, 0))
+            left = cloud_rounds.outstanding(str(other / "logs" / "season.db"))
+    except TimeoutError:
+        print(f"Kept {other}, an earlier pairing's profile: Shotcast is running in it.")
+        return
+    except Exception as e:   # noqa: BLE001 - a damaged or busy season file
+        print(f"Kept {other}, an earlier pairing's profile: its season file can't be read ({e}).")
+        return
+    if left:
+        print(f"Kept {other}, an earlier pairing's profile: {len(left)} round(s) in it aren't on Shotcast Cloud.")
+        return
+    shutil.rmtree(other, ignore_errors=True)
+    if other.exists():
+        print(f"{other}, an earlier pairing's profile with every round on Shotcast Cloud, couldn't all be deleted "
+              "(a file in it held open?): delete that folder by hand.")
+        return
+    try:
+        (root() / f"{other.name}.lock").unlink(missing_ok=True)
+    except OSError:
+        pass
+    print(f"Deleted {other}, an earlier pairing's whole profile (its settings and .env keys, season file with its "
+          "practice stretches, backups and logs): every round in it is on Shotcast Cloud.")
 
 if __name__ == "__main__":
     main()
