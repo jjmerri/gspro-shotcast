@@ -332,7 +332,8 @@ class RoundDetectMixin:
             self._log_menus = g.player_menus
             if live and not self._round_end_queued:
                 seq = r.seq if g.menu_hole is None else g.menu_hole + 2 - r.start_hole
-                r.menus.append((seq, self._shot_seq))
+                r.menus.append((seq, self._shot_seq, g.menu_fires))
+                self._round_menu_at = time.monotonic()   # the PLAYERS screen may be up: _sample_round_players
                 log.info("Round %s: GSPro's player menu was opened on %s: watching for a player added or removed",
                          r.id, r.hole_name(seq))
         if live:
@@ -482,10 +483,17 @@ class RoundDetectMixin:
         the log missed a score on isn't taken for a leaving, or one with GSPro's player menu opened on
         it or the hole before (the only sign GSPro gives of someone removed): then only shots since the
         menu count, so the leaver's own before it on that hole don't. Leavings on different holes not
-        yet told apart wait."""
+        yet told apart wait. Each check that holds a leaving back is logged once (_departure_wait), where
+        one may be due: a player menu was opened, or the last slots have gone quiet."""
         done = r.seq if r.log_complete else r.seq - 1   # the last hole finished: GSPro's moved on, or it's over
-        if r.ended or r.start_hole_assumed or r.slot_guess or not r.slot_names or None in r.slot_names \
-                or r.format in TEAM_BALL or done < 2:
+        if r.ended or done < 2:
+            return
+        held = ("the start hole is a guess" if r.start_hole_assumed else "GSPro's slot order is a guess"
+                if r.slot_guess else "GSPro's slot order isn't known" if not r.slot_names or None in r.slot_names
+                else "a shared ball's slots aren't one player's" if r.format in TEAM_BALL else None)
+        if held:
+            if r.menus:
+                self._departure_wait(r, f"{held} (slots {r.slot_names})")
             return
         n = len(r.slot_names)
         scores = self._log_view()[0]
@@ -508,21 +516,32 @@ class RoundDetectMixin:
             if not m or first > done or first < max(2, since) \
                     or any(slots(seq) != m for seq in range(first, done + 1)) \
                     or sorted(a[3] for a in arrived) != list(range(m - len(arrived), m)):
+                self._departure_wait(r, f"the slots finishing holes {first}-{done} ({m} on {done}) don't fit "
+                                        f"{[a[0] for a in arrived]} added on {first}")
                 return
         else:
-            if not m or m >= n:
+            if m is not None and m >= n:
+                return   # (everyone finished it)
+            if not m:
+                if r.menus:
+                    got = sorted(i for i, h in scores if h == done + r.start_hole - 2)
+                    self._departure_wait(r, f"hole {done} was finished by slots {got}, not the first so many")
                 return
             first = done
             while first - 1 >= max(2, since) and slots(first - 1) == m:
                 first -= 1
             if first < max(2, since):
+                self._departure_wait(r, f"{m} of {n} slots finished hole {done}, but a slot changed hands on {since}")
                 return
             if first - 1 >= max(2, since) and (slots(first - 1) or 0) > m and slots(first - 1) != n:
-                return   # fewer slots before, but not all: more than one leaving, on different holes
+                # fewer slots before, but not all: more than one leaving, on different holes
+                self._departure_wait(r, f"{slots(first - 1)} then {m} of {n} slots finished holes {first - 1} and "
+                                        f"{first}: leavings on different holes")
+                return
         k = n + len(arrived) - m   # how many left
         if k < 1:
             return
-        menu = next((at for seq, at in reversed(r.menus) if first - 1 <= seq <= first), None)
+        menu = next((at for seq, at, _ in reversed(r.menus) if first - 1 <= seq <= first), None)
 
         def quiet_by(after: int | None) -> list[str]:
             """Who the screen named on no shot since the slots closed up: struck after the menu was
@@ -541,27 +560,217 @@ class RoundDetectMixin:
         quiet = quiet_by(menu) if menu is not None else []
         if len(quiet) != k:
             if first == done or arrived:
-                return   # one quiet hole, and nothing (yet) says who was removed: wait for the next
+                # one quiet hole, and nothing (yet) says who was removed: wait for the next
+                self._departure_wait(r, f"{k} of slots {r.slot_names} went quiet on hole {done}; not named on a "
+                                        f"shot since {'the menu' if menu is not None else 'then'}: {quiet}")
+                return
             quiet = quiet_by(None)
         if len(quiet) != k:
-            return   # who left isn't clear (any of them would leave the last slots quiet): wait
+            # who left isn't clear (any of them would leave the last slots quiet): wait
+            self._departure_wait(r, f"{k} of slots {r.slot_names} went quiet on holes {first}-{done}; not named "
+                                    f"on a shot since: {quiet}")
+            return
         if first < max(r.slot_since.get(g, 1) for g in quiet + r.slot_names[n - k:]):
+            self._departure_wait(r, f"{quiet} took their slots after hole {first}")
             return   # those holes were before they took the slot (joined, or back)
         if not all(any(seq < first for seq in r.log_scores.get(g, {})) for g in quiet):
+            self._departure_wait(r, f"{quiet} have no score before hole {first}")
             return   # never scored here: not someone who was playing and left
-        old = list(r.slot_names)
         if arrived:
             # In first, so those they replaced can all leave (a round keeps someone playing): GSPro adds
             # each as the next slot, and the leavers' slots closing up puts them where GSPro has them.
             if any(g not in r.roster or g in r.left for g in quiet):
                 return
+        # Shots GSPro fired before the menu was opened keep their players, and before the PLAYERS screen
+        # last showed them as Empty Slot. Which of several menus saved it isn't known: shots before the
+        # last are left as read (some may be ones the closed-up slots struck) rather than guessed.
+        cuts = [f for seq, _, f in r.menus if first - 1 <= seq <= first]
+        pill = None if arrived else self._pill_cut(r, quiet, first)
+        cuts = [c for c in (max(cuts, default=None), pill) if c is not None]
+        self._depart(r, quiet, first, arrived, since_fire=max(cuts, default=None))
+
+    def _round_name_of(self, r: Round, text: str | None) -> str | None:
+        """The round's player a player box, others row or PLAYERS card names, if any."""
+        raw = _gspro_name(text or "").casefold()
+        if not raw:
+            return None
+        match = self.league.match_player(text)
+        return next((g for g in r.roster if g.casefold() == raw or (match and r.roster.get(g) == match)), None)
+
+    def _note_round_pills(self, r: Round, pills: list[str | None]) -> None:
+        """SETTINGS' PLAYERS tab in a round, its cards in GSPro's slot order (_sample_setup_tabs): a name,
+        "" for EMPTY SLOT (how a player is removed partway), "?" for a pill unread, None for no pill.
+        Seen twice running, a pill for every slot the booth has and the names read in their places, the
+        players shown as EMPTY SLOT are taken as leaving once GSPro has shown the slots closed up
+        (_confirm_pill_leavers): the screen can be left without saving. A pending leaver's own name back
+        on their card takes it back."""
+        order = r.slot_names
+        pending = self._pill_leavers if self._pill_leavers is not None and self._pill_leavers[0] == r.id else None
+        laid_out = bool(order) and None not in order and len(pills) >= len(order) \
+            and not any(p is None for p in pills[:len(order)]) and not any(p is not None for p in pills[len(order):])
+        if pending is not None:
+            names = [(g, p) for g, p in zip(order, pills) if p not in ("", "?")] if laid_out else []
+            placed = bool(names) and all(self._round_name_of(r, p) == g for g, p in names)   # (the read's good)
+            if not laid_out or any(p not in ("", "?") if g in pending[1] else p == "" and not placed
+                                   for g, p in zip(order, pills)):
+                # The cards changed (as soon as seen: the screen may be saved before a second read): a
+                # card pending read as a name (even one misread), Empty Slot on another without every
+                # name read in its place to say it's someone more leaving, or the cards not the slots.
+                # What's pending can't stand; what this read says, if it's to be gone by, is taken fresh.
+                self._pill_leavers = pending = None
+                log.info("Round %s: GSPro's PLAYERS screen has changed: %s", r.id, pills)
+        if laid_out:
+            # Cards not read as their players' on the latest read (unread, misread, or Empty Slot not yet
+            # seen twice): any not leaving may be the one gone (_confirm_pill_leavers).
+            self._pill_unread = (r.id, frozenset(g for g, p in zip(order, pills) if p in ("", "?") or
+                                                 self._round_name_of(r, p) != g))
+        if pills != self._round_pills:
+            self._round_pills = pills
+            return
+        if r.ended or r.format in TEAM_BALL or r.slot_guess or r.start_hole_assumed or not laid_out:
+            return   # (not every slot read, or more than the booth has: someone added, which the tee shows)
+        gone, named = [], set()
+        for g, p in zip(order, pills):
+            if p == "":
+                gone.append(g)
+            elif p != "?":
+                if self._round_name_of(r, p) != g:
+                    return   # the cards aren't the slots as the booth has them: nothing to go by
+                named.add(g)
+        if not named:
+            return   # (no name read to say the cards are the slots as the booth has them)
+        was = set(pending[1]) if pending else set()   # (none of them read by name: that clears it, above)
+        # Card by card: shown as EMPTY SLOT, or pending before and unread now.
+        leaving = tuple(g for g in order if g in gone or (g in was and g not in named))
+        if not leaving or len(leaving) == len(order):
+            self._pill_leavers = None   # (everyone EMPTY SLOT isn't a round GSPro plays on)
+            return
+        # (GSPro's log as it is now, not the booth's copy of it, which the next sync may change; a pickup
+        # is finished before its score's posted)
+        scored = {(i, hole + 2 - r.start_hole) for i, hole in (*self.gspro.hole_scores, *self.gspro._picked)}
+        if any(seq > r.seq for _, seq in scored):
+            self._pill_leavers = None
+            self._departure_wait(r, f"{list(leaving)} shown as Empty Slot with GSPro's log past {r.hole_name(r.seq)}")
+            return
+        holed = [g for i, g in enumerate(order) if (i, r.seq) in scored]
+        if holed and len(holed) < len(order):
+            # Removed with the hole part-scored: those scores sit in slots GSPro is closing up. GSPro's
+            # log tells it once the hole's done (_note_departures).
+            self._pill_leavers = None
+            self._departure_wait(r, f"{list(leaving)} shown as Empty Slot with {r.hole_name(r.seq)} "
+                                    f"finished by {holed} only")
+            return
+        # The last hole they finished: this one if everyone's holed out on it (GSPro not moved on yet),
+        # else the one before. Taken now, before anyone plays on in the closed-up slots, with GSPro's turn
+        # and shot counts: shots already struck keep the slots they were struck in.
+        last = r.seq if holed else r.seq - 1
+        # Each their own. Shown again after play since: whichever visit was saved, shots before this one
+        # keep their names (some may be ones the closed-up slots struck, left as read rather than
+        # guessed), and either visit's hole may be the last. And on which visit (GSPro's menu count).
+        cuts = {}
+        menus = self.gspro.player_menus
+        for g in leaving:
+            c = pending[1].get(g) if pending else None
+            if c is None or self.gspro.turns > c[0] or menus > c[3]:
+                c = (self.gspro.turns, self.gspro.fires, (c[2] if c else frozenset()) | {last}, menus)
+            cuts[g] = c
+        if pending is not None and cuts == pending[1]:
+            return
+        self._pill_leavers = (r.id, cuts)
+        log.info("Round %s: GSPro's PLAYERS screen shows %s as Empty Slot: leaving after %s, once GSPro has "
+                 "the slots closed up", r.id, list(leaving), r.hole_name(last))
+
+    def _confirm_pill_leavers(self, hud: Hud, stamp: tuple) -> None:
+        """A setup read after the PLAYERS screen showed players as EMPTY SLOT; `stamp` is (shot seq,
+        GSPro's slot up, when, GSPro's turn count) as its player box was read. Only a read from a turn
+        GSPro's log gave since the screen was read, unchanged through the read, counts. Any of them on
+        the player box or others rows: not left (that one wasn't saved). Someone else up in the slot
+        they'd have with those ahead of them gone: those ahead of them have left. Any after them wait
+        for a later turn."""
+        r, p = self.round, self._pill_leavers
+        if p is None:
+            return
+        if r is None or r.ended or p[0] != r.id:
+            self._pill_leavers = None
+            return
+        if len(stamp) < 4 or stamp[3] <= max(c[0] for c in p[1].values()) \
+                or (self._shot_seq, self.gspro.active_player, self.gspro.turns) != (stamp[0], stamp[1], stamp[3]):
+            return
+        order = list(r.slot_names or [])
+        names = [self._round_name_of(r, t) for t in [hud.player_text, *(o.name for o in hud.others)]]
+        back = [g for g in p[1] if g in names]
+        if back:
+            log.info("Round %s: %s still on the player boxes: not left (the PLAYERS screen wasn't saved)",
+                     r.id, back)
+        gone = [g for g in p[1] if g in order and g not in back]
+        p = self._pill_leavers = (r.id, {g: p[1][g] for g in gone}) if gone else None
+        up = names[0]
+        if p is None or up is None or up not in order or up in gone:
+            return
+        ahead = [g for g in gone if order.index(g) < order.index(up)]
+        if not ahead or stamp[1] != order.index(up) - len(ahead):
+            return   # (their slot didn't move, or not as those leaving would move it: a later turn)
+        unread = self._pill_unread[1] if self._pill_unread and self._pill_unread[0] == r.id else frozenset()
+        if unseen := [g for g in order[:order.index(up)] if g in unread and g not in names and g not in gone]:
+            # A card ahead unread (or Empty Slot seen once): theirs may be the slot that closed up instead. Seen on the others
+            # rows it's not; else GSPro's log tells it (_note_departures).
+            self._departure_wait(r, f"{ahead} shown as Empty Slot, {unseen}'s cards unread")
+            return
+        lasts = frozenset().union(*(p[1][g][2] for g in ahead))
+        if r.arrivals:
+            # Someone's teed off as new too: whose place they take, GSPro's log tells with the departure
+            # (_note_departures), which a departure settled here first would leave them out of.
+            self._departure_wait(r, f"{ahead} shown as Empty Slot, with {len(r.arrivals)} arriving")
+            return
+        if self.gspro.player_menus > max(p[1][g][3] for g in ahead):
+            # The menu opened again since the screen showed them: that visit (unread) may be the one that
+            # saved it, with someone else, or on a later hole. GSPro's log tells it (_note_departures).
+            self._departure_wait(r, f"{ahead} shown as Empty Slot, then GSPro's player menu opened again")
+            return
+        if len(lasts) > 1:
+            # Shown as Empty Slot on visits on different holes: which was saved isn't known, so nor the
+            # hole they left after. GSPro's log tells it (_note_departures, with their cut-offs kept).
+            self._departure_wait(r, f"{ahead} shown as Empty Slot after holes {sorted(lasts)}")
+            return
+        later = {g: p[1][g] for g in gone if g not in ahead}
+        self._pill_leavers = (r.id, later) if later else None
+        self._depart(r, ahead, min(lasts) + 1, why="renamed Empty Slot on GSPro's PLAYERS screen",
+                     since_fire=max(p[1][g][1] for g in ahead))
+
+    def _pill_cut(self, r: Round, quiet: list[str], first: int) -> int | None:
+        """GSPro's shot count when the PLAYERS screen last showed `quiet` (all of them) as Empty Slot, after
+        a hole one of its visits had as hole `first` - 1: shots before it keep their names."""
+        p = self._pill_leavers
+        if p is None or p[0] != r.id or not all(g in p[1] for g in quiet) \
+                or first - 1 not in frozenset().union(*(p[1][g][2] for g in quiet)):
+            return None
+        rest = {g: c for g, c in p[1].items() if g not in quiet}
+        self._pill_leavers = (r.id, rest) if rest else None
+        return max(p[1][g][1] for g in quiet)
+
+    def _departure_wait(self, r: Round, why: str) -> None:
+        """Why _note_departures (or the PLAYERS screen) hasn't taken anyone as left, each reason logged
+        once a round (until someone leaves)."""
+        seen = self._departure_why.setdefault(r.id, set())
+        if why not in seen:
+            seen.add(why)
+            log.info("Round %s: no one taken as left yet: %s", r.id, why)
+
+    def _depart(self, r: Round, quiet: list[str], first: int, arrived: list | None = None,
+                why: str = "GSPro played on without them", since_fire: int | None = None) -> bool:
+        """`quiet` left the round after hole `first` - 1 (any `arrived` taking their places from `first`):
+        GSPro closed their slots up, so the rest moved up. Whether anyone left. `since_fire`: GSPro's
+        shot count when the slots closed up, if known (shots struck before it keep their slots' names)."""
+        old = list(r.slot_names or [])
+        if arrived:
             r.arrivals = []
             for name, match, _, _ in sorted(arrived, key=lambda a: a[3]):
                 last = next((x for x in reversed(r.slot_names) if x), None)
                 self._add_to_round(r, name, match, after=last, joined=first)
         gone = [g for g in quiet if r.leave_player(g, first - 1)]
         if not gone:
-            return
+            return False
+        self._departure_why.pop(r.id, None)
         new = r.slot_names
         self.store.round_players(r.uuid, dict(r.roster), new)
         self._players_changed(r)   # (paired: the league hint's teams)
@@ -573,12 +782,14 @@ class RoundDetectMixin:
         # a slot left empty is nobody's until someone's added to it.
         for fire, (_, rec, slot, _) in self._fire_rows.items():
             if rec.round_id == r.id and slot in moved and slot < len(new) and (rec.hole_seq or 0) >= first \
+                    and (since_fire is None or fire > since_fire) \
                     and rec.player != "unknown" \
                     and self._row_source.get(fire) not in ("screen", "setup read", "address frame"):
                 self._renames.add(fire)
-        log.info("Round %s: %s left after %s (GSPro played on without them; players now %s, GSPro order %s)",
-                 r.id, ", ".join(map(repr, gone)), r.hole_name(first - 1), [x for x in r.roster if x not in r.left], new)
+        log.info("Round %s: %s left after %s (%s; players now %s, GSPro order %s)", r.id, ", ".join(map(repr, gone)),
+                 r.hole_name(first - 1), why, [x for x in r.roster if x not in r.left], new)
         self._sync_log_scores(r)   # those after them moved up a slot
+        return True
 
     def _apply_log_holes(self, r: Round) -> None:
         """Where the round starts and how long it is, from GSPro's log. The league schedule's start and

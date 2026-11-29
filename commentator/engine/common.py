@@ -131,6 +131,11 @@ def _setup_slot_name(lines: list[str]) -> str | None:
     return named[0]
 
 
+def _empty_pill(lines: list[str]) -> bool:
+    """A name pill's OCR lines read GSPro's "EMPTY SLOT" (however the OCR spaces it, an l or o misread)."""
+    return re.fullmatch(r"empty\s*s[l1i|][o0]t", " ".join(" ".join(lines).lower().split())) is not None
+
+
 # Setup-screen pixel probes (grey 0-255), measured on GSPro at 3450x2160 (regions are fractional, so
 # resolution-independent): the selected PLAYERS tab has mean ~242 (Match Settings/Holes selected: ~28);
 # a filled name pill's median is ~122 with almost no near-white pixels; an empty "+" slot's median ~29;
@@ -156,6 +161,19 @@ def _tab_lit(tone, level: float) -> bool:
     """A setup tab's region shows it selected: bright (the classic menus' white pill) or blue (3.59's
     underline)."""
     return tone.mean >= level or tone.blue >= _TAB_BLUE
+
+
+# The in-round SETTINGS screen's blank panel reads ~19 grey with no colour; a course behind the HUD
+# (sky, grass, trees) reads far lighter or coloured.
+_PANEL_DARK = 40
+
+
+def _round_players_up(tones: dict) -> bool:
+    """The in-round SETTINGS screen's PLAYERS tab is up: its blue underline (only blue: clouds over a
+    course read as a bright tab), over that screen's dark panel."""
+    tab, panel = tones.get("round_players_tab"), tones.get("round_settings_panel")
+    return tab is not None and panel is not None and tab.blue >= _TAB_BLUE \
+        and panel.mean < _PANEL_DARK and panel.color < 0.1
 
 
 def gspro_ui(version: str | None, log_path: str | None = None) -> str:

@@ -177,6 +177,14 @@ NEW_UI_REGIONS = {
     "setup_players_tab": Region(left=0.315, top=0.1345, width=0.110, height=0.005, aspect=HUD_ASPECT, side="center"),
     "setup_match_tab": Region(left=0.445, top=0.1345, width=0.110, height=0.005, aspect=HUD_ASPECT, side="center"),
     "setup_holes_tab": Region(left=0.575, top=0.1345, width=0.110, height=0.005, aspect=HUD_ASPECT, side="center"),
+    # In a round, SETTINGS (GAME / VISUAL / ROUND / PLAYERS / GRAPHICS) puts the round's players on its
+    # PLAYERS tab in the setup screen's cards (the setup_slot boxes read them); its underline sits where
+    # the setup's HOLES tab's does. A player removed partway is renamed EMPTY SLOT there. Measured on the
+    # sim PC's 3.59 recording of 2026-11-28 (round 13).
+    "round_players_tab": Region(left=0.575, top=0.1345, width=0.110, height=0.005, aspect=HUD_ASPECT, side="center"),
+    # A blank stretch of that screen's dark panel below the cards: the sky over a course can read as the
+    # tab's blue underline, not as this.
+    "round_settings_panel": Region(left=0.30, top=0.80, width=0.40, height=0.05, aspect=HUD_ASPECT, side="center"),
     # MATCH tab, ROUND panel: the Game Mode dropdown's value, short of its chevron.
     "setup_game_mode": Region(left=0.155, top=0.280, width=0.115, height=0.030, aspect=HUD_ASPECT, side="center"),
     # HOLES tab: the FRONT and BACK checkboxes (white with a tick when checked, an outline when not).

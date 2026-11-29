@@ -332,7 +332,7 @@ class RoundStartMixin:
         near = (g and not match and g in r.teed and _name_key(g) != _name_key(raw)) or (
             not g and any(_name_ratio(n, raw) >= 0.8 for n in r.roster))
         # GSPro's player menu opened since the last hole: a name close to a player's is likelier someone added.
-        menu = any(r.seq - 1 <= seq <= r.seq for seq, _ in r.menus)
+        menu = any(r.seq - 1 <= seq <= r.seq for seq, *_ in r.menus)
         fresh = near and menu
         newcomer = not first_tee and hud.shot_number == 1 and (
             (g in r.left) if g and not fresh else (fresh or not near))

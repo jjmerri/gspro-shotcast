@@ -45,7 +45,7 @@ class HudWatchMixin:
                 range_read_at = now
             # Who was up when this poll began: a setup is kept for the impact read only if no ball was
             # struck, nor the log's player changed, from its first sighting to the end of its read.
-            stamp = (self._shot_seq, self.gspro.active_player, time.monotonic())
+            stamp = (self._shot_seq, self.gspro.active_player, time.monotonic(), self.gspro.turns)
             poll_fires = self.gspro.fires
             if (signals := self._card_signals()) is None or signals != card_signals:
                 card_signals, card_due_until = signals, stamp[2] + SCORECARD_DUE_SECONDS
@@ -254,7 +254,7 @@ class HudWatchMixin:
             return
         # Who was up when the player box was first read (the watcher's poll): the rest of the read
         # takes a while, and a swing (and the next player up) meanwhile mustn't be stamped on it.
-        stamp = stamp or (self._shot_seq, self.gspro.active_player, time.monotonic())
+        stamp = stamp or (self._shot_seq, self.gspro.active_player, time.monotonic(), self.gspro.turns)
         if hud.shot_number == 1:
             self._snap_hole(hud)
         # The minimap read starts first so it runs during the HUD read below. It's cancelled for a putt.
@@ -281,7 +281,10 @@ class HudWatchMixin:
         late = (self.commentary_on and rr is not None and not rr.ended and rr.is_league
                 and 1 <= rr.holes - rr.seq + 1 <= 4)
         join = self._should_join(hud)
-        rest = ["lie", "player_name", "slope"] + (["others"] if hud.shot_number == 1 or late or join else [])
+        # Players the PLAYERS screen showed as EMPTY SLOT are taken as left once the boxes show them gone.
+        leaving = self._pill_leavers is not None and rr is not None and self._pill_leavers[0] == rr.id
+        rest = ["lie", "player_name", "slope"] + (
+            ["others"] if hud.shot_number == 1 or late or join or leaving else [])
         tiles_for = stamp[0] if self._tiles_wanted == stamp[0] == self._shot_seq else None
         if tiles_for is not None:
             rest += ["tiles", "tiles_left"]   # the last shot's tiles, hidden while it was followed
@@ -343,6 +346,8 @@ class HudWatchMixin:
         if "others" in rest:
             hud.others = extra.others
         self._note_player(hud)
+        if leaving:
+            self._confirm_pill_leavers(hud, stamp)
         player = self._player(hud.player_text, None)
         self._add_rehit_penalty(hud, player)
         self._count_added_penalty(hud, player)
@@ -407,7 +412,7 @@ class HudWatchMixin:
                  hud.slope_side_degrees, None if hud.elevation_yards is None else round(hud.elevation_yards, 1),
                  f"{self.screen.last_read_seconds:.2f} (capture {self.screen.last_capture_seconds:.2f})")
         if (self._shot_seq, self.gspro.active_player) == stamp[:2]:
-            self._last_setup = (replace(hud, others=[], tiles={}), *stamp)
+            self._last_setup = (replace(hud, others=[], tiles={}), *stamp[:3])
         else:
             self._last_setup = None
         await self._events.put(PreShotEvent(hud=hud, image=image, model_task=model_task))

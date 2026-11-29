@@ -249,8 +249,9 @@ class Round:
         # someone else's.
         self.slot_since: dict[str, int] = {}
         # Each time GSPro's player menu was opened during the round (see GsproState.player_menus): the
-        # hole of the round it was opened on, or just after, and how many shots the booth had then.
-        self.menus: list[tuple[int, int]] = []
+        # hole of the round it was opened on, or just after, how many shots the booth had then, and how
+        # many GSPro had fired.
+        self.menus: list[tuple[int, int, int]] = []
         # Players who teed off since the menu opened in a slot someone else had (one removed, one added, so
         # GSPro's count didn't change): name, league match, the hole of the round, the GSPro slot. They're
         # added once the hole's done and who left is clear (see the engine's _note_departures).

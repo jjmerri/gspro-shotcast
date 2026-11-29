@@ -438,6 +438,7 @@ class GsproState:
     first_hole: int | None = None
     starts_late: bool = False         # "Skipping hole 1" at the load: the round doesn't start on hole 1
     active_player: int | None = None
+    turns: int = 0                    # select and state lines seen: each sets active_player, a turn come up
     current_hole: int | None = None
     lie: str | None = None
     to_pin: float | None = None
@@ -574,9 +575,11 @@ class GsproState:
     # Times the player menu was opened on a course once it's under way (a run of "menu_item" lines after
     # its first shot; never resets): where a
     # player's added or removed partway, which GSPro doesn't log as such. `menu_hole` is the hole
-    # (0-based, as logged) the last one was opened on, or just after.
+    # (0-based, as logged) the last one was opened on, or just after; `menu_fires`, the shots GSPro had
+    # fired then (no one's removed before the menu's opened: shots up to it keep their slots' players).
     player_menus: int = 0
     menu_hole: int | None = None
+    menu_fires: int = 0
     _last_kind: str | None = None
 
     def apply(self, ev: LogEvent) -> None:
@@ -586,6 +589,7 @@ class GsproState:
             if prev != "menu_item" and self.mode == "course" and self.shots_since_course:
                 self.player_menus += 1
                 self.menu_hole = self.current_hole
+                self.menu_fires = self.fires
         elif ev.kind == "version":
             self.version = ev.display
             # Logged once, as GSPro starts: a round the last session was in is over (its End Round never
@@ -700,6 +704,7 @@ class GsproState:
         elif ev.kind == "select":
             self.pick_screen_up = False
             self.active_player = self.selected = ev.player
+            self.turns += 1
             self._since_select = True
             if ev.player is not None:
                 self.players_seen.add(ev.player)
@@ -945,6 +950,7 @@ class GsproState:
 
     def _apply_state(self, ev: LogEvent) -> None:
         self.active_player, self.current_hole = ev.player, ev.hole
+        self.turns += 1
         self._since_select = False
         if self.first_hole is None:
             self.first_hole = ev.hole

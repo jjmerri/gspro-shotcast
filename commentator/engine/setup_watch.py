@@ -6,12 +6,17 @@ import time
 
 from .common import (
     BOOKINGS_FRESH_SECONDS, FORMAT_SETTLE_SECONDS, PendingOpening, SETUP_AWAY_POLL_SECONDS, _HOLES_TAB_LIT,
-    _MATCH_TAB_LIT, _PLAYERS_TAB_LIT, _nines_picked, _play_button_course, _setup_slot_name, _slot_state, _tab_lit,
-    _tint_groups, log,
+    _MATCH_TAB_LIT, _PLAYERS_TAB_LIT, _empty_pill, _nines_picked, _play_button_course, _round_players_up,
+    _setup_slot_name, _slot_state, _tab_lit, _tint_groups, log,
 )
 from ..league import course_match_score
 from ..round import Round, _join as _join_names
 from ..screen import log_failure as log_capture_failure, tone_of
+
+
+# How long after GSPro logs its player menu in a round the booth watches for SETTINGS' PLAYERS tab: the
+# menu's line comes as the tab (or a name's dropdown) opens, seconds before a player is renamed.
+ROUND_PLAYERS_WATCH_SECONDS = 180
 
 
 class SetupWatchMixin:
@@ -57,6 +62,26 @@ class SetupWatchMixin:
                 self._setup_tab_lit_at = at
             return at, picked
 
+        pill_cache: dict = {}
+
+        def sample_round():
+            """The round's players on SETTINGS' PLAYERS tab, in its slot order: a name, "" for EMPTY
+            SLOT, "?" for a pill the OCR couldn't read, None for a card with no pill. None when the tab
+            isn't up."""
+            nonlocal pill_cache
+            region = self.screen.region("round_players_tab")
+            if region is None or tone_of(self.screen.grab(region)).blue < 0.3:
+                return None
+            frame = self.screen.setup_frame()
+            tones = self.screen.region_tones(["round_players_tab", "round_settings_panel", *slots], frame)
+            states = {n: _slot_state(tones[n]) for n in slots if n in tones}
+            if not _round_players_up(tones) or "list" in states.values() or "filled" not in states.values():
+                return None
+            filled = [n for n in slots if states.get(n) == "filled"]
+            lines, pill_cache = self.screen.read_region_lines_cached(filled, frame, pill_cache)
+            return [("" if _empty_pill(lines[n]) else _setup_slot_name(lines[n]) or "?") if n in filled else None
+                    for n in slots]
+
         def sample():
             if not lit("setup_players_tab", _PLAYERS_TAB_LIT):
                 return None
@@ -76,6 +101,21 @@ class SetupWatchMixin:
                 # (The range's sky behind the tabs reads as a lit tab: full frames 4x a second for nothing.)
                 self._players_snap = self._holes_snap = None
                 last_nines = None
+                if self.round is not None and not self.round.ended and self._round_menu_at is not None \
+                        and time.monotonic() - self._round_menu_at < ROUND_PLAYERS_WATCH_SECONDS:
+                    def when():
+                        g = self.gspro
+                        return self.round, self.round.seq, g.player_menus, g.turns, g.fires
+                    before = when()
+                    try:
+                        pills = await asyncio.to_thread(sample_round)
+                    except Exception:
+                        log.debug("In-round PLAYERS-tab sample failed", exc_info=True)
+                        pills = None
+                    if when() != before:
+                        self._round_pills = None   # (a frame from before the menu reopened, or play went on)
+                    elif pills is not None:
+                        self._note_round_pills(self.round, pills)
                 continue
             # Kept up even with an opener out or held: backing out to set up again is caught the same way.
             try:

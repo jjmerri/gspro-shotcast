@@ -5996,7 +5996,323 @@ def _menu(e, hole):
     """GSPro's player menu opened on hole `hole` of the round (or just after it), seen by the booth."""
     e.gspro.player_menus += 1
     e.gspro.menu_hole = hole + e.round.start_hole - 2
+    e.gspro.menu_fires = e.gspro.fires
     e._check_log_round()
+
+
+def _pills(e, *names):
+    """SETTINGS' PLAYERS tab read twice running in the round: its cards' names ("" for EMPTY SLOT)."""
+    pills = [*names, *[None] * (8 - len(names))]
+    for _ in range(2):
+        e._note_round_pills(e.round, list(pills))
+
+
+def _setup(e, up, *others, slot=None):
+    """A setup read with `up` on the player box, `others` on the others rows, GSPro's log having just
+    selected slot `slot`."""
+    if slot is not None:
+        e.gspro.active_player = slot
+        e.gspro.turns += 1
+    hud = _tee(up)
+    hud.others = [OtherPlayer(name=o) for o in others]
+    e._confirm_pill_leavers(hud, (e._shot_seq, e.gspro.active_player, 0.0, e.gspro.turns))
+
+
+def test_players_renamed_empty_slot_on_the_players_screen_leave_at_the_next_tee(tmp_path):
+    # Round 13 at Tot Hill Farm: Josh and Corey were renamed EMPTY SLOT on SETTINGS' PLAYERS tab on
+    # hole 10's tee. The log went on with Cody and Paul in slots 0 and 1, credited to Josh and Corey.
+    from commentator.engine.common import _empty_pill
+
+    assert _empty_pill(["EMPTY", "SL0T"]) and _empty_pill(["Empty Slot"]) and not _empty_pill(["CODY"])
+    names = ["Josh", "Corey", "Cody", "Paul"]
+    e = _logged_guests(tmp_path, names)
+    r = e.round
+    for seq in range(1, 10):
+        _played(e, seq, {i: (n, 4 + i) for i, n in enumerate(names)})
+    e.gspro.active_player = 1                               # Corey's last turn on 9
+    _pills(e, "", "", "CODY", "?")                          # as the recording read: PAUL's yellow pill unread
+    _pills(e, "", "?", "CODY", "?")                         # (Corey's pill unread: not him back)
+    _setup(e, "Paul", "Cody")                               # no select since: the log's slot is stale
+    assert r.left == {}                                     # the screen can be left without saving
+    _setup(e, "Paul", "Cody", slot=3)                       # GSPro's slots not closed up
+    assert r.left == {}
+    _setup(e, "Paul", "Cody", slot=1)
+    assert r.left == {"Josh": 9, "Corey": 9} and r.slot_names == ["Cody", "Paul"]
+    _played(e, 10, {0: ("Cody", 3), 1: ("Paul", 8)})
+    assert r.log_scores["Cody"][10] == 3 and r.log_scores["Paul"][10] == 8
+    assert max(r.log_scores["Josh"]) == 9 == max(r.log_scores["Corey"])
+
+
+def test_an_empty_slot_not_saved_or_not_matching_the_slots_leaves_no_one(tmp_path):
+    names = ["Josh", "Corey", "Cody", "Paul"]
+    e = _logged_guests(tmp_path, names)
+    r = e.round
+    for seq in range(1, 4):
+        _played(e, seq, {i: (n, 4) for i, n in enumerate(names)})
+    _pills(e, "", "COREY", "CODY", "PAUL")
+    _setup(e, "Cody", "Josh", "Corey", "Paul", slot=2)      # Exit without saving: Josh still there
+    assert r.left == {} and e._pill_leavers is None
+    _pills(e, "", "COREY", "CODY", "PAUL")
+    _pills(e, "JOSH", "COREY", "CODY", "PAUL")              # renamed back before leaving the screen
+    assert e._pill_leavers is None
+    _pills(e, "", "CODY", "COREY", "PAUL")                  # not the slots as the booth has them
+    assert e._pill_leavers is None
+    e._note_round_pills(r, ["", "COREY", "CODY", "PAUL", None, None, None, None])   # read once only
+    assert e._pill_leavers is None
+    _pills(e, "", "?", "?", "?")                            # no name read to place the cards
+    assert e._pill_leavers is None
+    _pills(e, "", "", "CODY", "PAUL")
+    _setup(e, "Cody", "Corey", "Paul", slot=1)              # Corey put back, Josh's removal saved
+    assert r.left == {"Josh": 3} and r.slot_names == ["Corey", "Cody", "Paul"] and e._pill_leavers is None
+
+
+def test_a_turn_after_some_of_those_shown_empty_settles_only_those_ahead_of_it(tmp_path):
+    names = ["Josh", "Cody", "Corey", "Paul"]
+    e = _logged_guests(tmp_path, names)
+    r = e.round
+    for seq in range(1, 4):
+        _played(e, seq, {i: (n, 4) for i, n in enumerate(names)})
+    _pills(e, "", "CODY", "COREY", "PAUL")
+    _pills(e, "?", "CODY", "", "PAUL")                      # Josh unread now: still leaving, with Corey
+    assert tuple(e._pill_leavers[1]) == ("Josh", "Corey")
+    _setup(e, "Cody", "Paul", slot=0)                       # Cody's move says only Josh has gone
+    assert r.left == {"Josh": 3} and tuple(e._pill_leavers[1]) == ("Corey",)
+    _setup(e, "Paul", "Cody", slot=1)
+    assert r.left == {"Josh": 3, "Corey": 3} and r.slot_names == ["Cody", "Paul"]
+
+
+def _fired(e, fire, name, slot, hole):
+    """A shot GSPro's log fired (its count `fire`) for slot `slot`, on the booth's record as `name`'s."""
+    x = ShotRecord(name, Shot(club="Dr"), f"hole {hole} par 4", Hud(), [], round_id=e.round.id, hole_seq=hole)
+    e._fire_rows[fire] = (None, x, slot, 0)
+    e._row_source[fire] = "GSPro's log (x)"
+    e.gspro.fires = fire
+    return x
+
+
+def test_shown_empty_again_after_play_shots_before_the_later_visit_keep_their_players(tmp_path):
+    names = ["Josh", "Corey", "Cody"]
+    e = _logged_guests(tmp_path, names)
+    r = e.round
+    for seq in range(1, 4):
+        _played(e, seq, {i: (n, 4) for i, n in enumerate(names)})
+    e.gspro.fires = 900
+    _pills(e, "", "COREY", "CODY")                          # not saved: Josh plays on
+    e.gspro.turns += 1
+    tee = _fired(e, 901, "Josh", 0, 4)
+    e.gspro.turns += 1
+    e.gspro.fires = 902
+    _pills(e, "", "", "CODY")                               # Josh and Corey, saved this time
+    assert e._pill_leavers == (r.id, {g: (e.gspro.turns, 902, {3}, 0) for g in ("Josh", "Corey")})
+    _setup(e, "Cody", slot=0)
+    assert r.left == {"Josh": 3, "Corey": 3} and tee.player == "Josh"
+
+
+def test_shown_empty_on_visits_on_different_holes_is_left_to_the_log(tmp_path):
+    names = ["Josh", "Cody"]
+    e = _logged_guests(tmp_path, names)
+    r = e.round
+    for seq in range(1, 4):
+        _played(e, seq, {i: (n, 4) for i, n in enumerate(names)})
+    e.gspro.fires = 900
+    _pills(e, "", "CODY")                                   # not saved: Josh plays 4
+    e.gspro.turns += 1
+    _played(e, 4, {0: ("Josh", 5), 1: ("Cody", 4)})
+    tee = _fired(e, 910, "Josh", 0, 5)                      # and tees off on 5, then is removed
+    e.gspro.turns += 1
+    _pills(e, "", "CODY")
+    _setup(e, "Cody", slot=0)
+    assert r.left == {} and e._pill_leavers[1]["Josh"][2] == {3, 4}
+    _menu(e, 5)
+    _played(e, 5, {0: ("Cody", 4)})
+    assert r.left == {"Josh": 4} and tee.player == "Josh" and e._pill_leavers is None
+
+
+def test_the_log_finding_them_gone_first_keeps_the_screens_cut_off(tmp_path):
+    e = _logged_guests(tmp_path, ["Kroll", "Barrows", "Lee"])
+    r = e.round
+    for seq in (1, 2, 3):
+        _played(e, seq, {0: ("Kroll", 4), 1: ("Barrows", 5), 2: ("Lee", 6)})
+    tee = ShotRecord("Barrows", Shot(club="Dr"), "hole 4 par 4", Hud(), [], round_id=r.id, hole_seq=4)
+    e._fire_rows[900] = (None, tee, 1, 0)                   # Barrows teed off on 4 in slot 1, then was removed
+    e._row_source[900] = "GSPro's log (x)"
+    e.gspro.fires = 900
+    _menu(e, 4)
+    _pills(e, "KROLL", "", "LEE")
+    _played(e, 4, {0: ("Kroll", 4), 1: ("Lee", 7)})         # the log sees it before any setup read
+    assert r.left == {"Barrows": 3} and tee.player == "Barrows" and e._pill_leavers is None
+
+
+def test_a_shot_struck_before_the_menu_keeps_its_player_whatever_the_screen_showed(tmp_path):
+    for pills in (("", "?", "CODY"), ()):                   # one pill unread; the screen not read at all
+        names = ["Josh", "Corey", "Cody"]
+        e = _logged_guests(tmp_path, names)
+        r = e.round
+        for seq in range(1, 4):
+            _played(e, seq, {i: (n, 4) for i, n in enumerate(names)})
+        tee = _fired(e, 900, "Josh", 0, 4)                  # Josh teed off on 4, then he and Corey left
+        _menu(e, 4)
+        if pills:
+            _pills(e, *pills)
+        _played(e, 4, {0: ("Cody", 4)})
+        assert r.left == {"Josh": 3, "Corey": 3} and tee.player == "Josh", pills
+
+
+def test_a_shot_between_two_menus_on_the_hole_is_left_as_read(tmp_path):
+    names = ["Josh", "Cody"]
+    e = _logged_guests(tmp_path, names)
+    r = e.round
+    for seq in range(1, 4):
+        _played(e, seq, {i: (n, 4) for i, n in enumerate(names)})
+    e.gspro.fires = 900
+    _menu(e, 4)                                             # nothing changed
+    tee = _fired(e, 901, "Josh", 0, 4)
+    _menu(e, 4)                                             # Josh removed
+    _played(e, 4, {0: ("Cody", 4)})
+    assert r.left == {"Josh": 3} and tee.player == "Josh"
+
+
+def test_the_menu_opened_again_after_play_is_left_to_the_log(tmp_path):
+    names = ["Josh", "Cody"]
+    e = _logged_guests(tmp_path, names)
+    r = e.round
+    for seq in range(1, 4):
+        _played(e, seq, {i: (n, 4) for i, n in enumerate(names)})
+    e.gspro.fires = 900
+    _menu(e, 4)
+    _pills(e, "", "CODY")                                   # not saved: Josh plays 4
+    e.gspro.turns += 1
+    _played(e, 4, {0: ("Josh", 5), 1: ("Cody", 4)})
+    tee = _fired(e, 910, "Josh", 0, 5)
+    _menu(e, 5)                                             # removed on this visit, its screen unread
+    _setup(e, "Cody", slot=0)
+    assert r.left == {} and r.log_scores["Cody"][4] == 4
+    _played(e, 5, {0: ("Cody", 4)})
+    assert r.left == {"Josh": 4} and tee.player == "Josh" and r.log_scores["Cody"][4] == 4
+
+
+def test_an_unread_card_ahead_of_the_player_up_leaves_it_to_the_others_rows(tmp_path):
+    names = ["Josh", "Corey", "Cody"]
+    e = _logged_guests(tmp_path, names)
+    r = e.round
+    for seq in range(1, 4):
+        _played(e, seq, {i: (n, 4) for i, n in enumerate(names)})
+    _pills(e, "", "?", "CODY")
+    _setup(e, "Cody", slot=1)                               # Josh or Corey closed up: which isn't known
+    assert r.left == {}
+    _setup(e, "Cody", "Corey", slot=1)                      # Corey on the others rows: Josh it was
+    assert r.left == {"Josh": 3}
+
+
+def test_empty_slot_moved_to_another_card_with_no_names_read_leaves_no_one(tmp_path):
+    names = ["Josh", "Corey", "Cody"]
+    e = _logged_guests(tmp_path, names)
+    r = e.round
+    for seq in range(1, 4):
+        _played(e, seq, {i: (n, 4) for i, n in enumerate(names)})
+    _pills(e, "", "COREY", "CODY")
+    _pills(e, "?", "", "?")                                 # Josh put back, Corey removed
+    _setup(e, "Cody", slot=1)
+    assert r.left == {} and e._pill_leavers is None
+    _pills(e, "", "COREY", "CODY")
+    _pills(e, "JOSH", "", "C0DY")                           # the same, Cody's card misread
+    _setup(e, "Cody", slot=1)
+    assert r.left == {} and e._pill_leavers is None
+    _pills(e, "", "COREY", "CODY")
+    _pills(e, "?", "", "C0DY")                              # the same, Josh's unread and Cody's misread
+    _setup(e, "Cody", slot=1)
+    assert r.left == {} and e._pill_leavers is None
+    _pills(e, "", "COREY", "CODY")
+    _pills(e, "?", "?", "?")                                # the same, nothing read
+    _setup(e, "Cody", slot=1)
+    assert r.left == {}
+    _pills(e, "", "COREY", "CODY")
+    _menu(e, 4)                                             # the same, on another visit not read
+    _setup(e, "Cody", slot=1)
+    assert r.left == {}
+    _pills(e, "", "COREY", "CODY")
+    _pills(e, "JOSH", "", "CODY", "PAUL")                   # the same, and Paul added
+    _setup(e, "Cody", slot=1)
+    assert r.left == {} and e._pill_leavers is None
+    _pills(e, "", "COREY", "CODY")
+    e._note_round_pills(r, ["JOSH", "", "CODY", *[None] * 5])   # the same, seen once before it's saved
+    _setup(e, "Cody", slot=1)
+    assert r.left == {} and e._pill_leavers is None
+    _pills(e, "", "COREY", "CODY")
+    e._note_round_pills(r, ["?", "", "CODY", *[None] * 5])      # Corey shown empty once, Josh unread
+    _setup(e, "Cody", slot=1)
+    assert r.left == {}
+
+
+def test_one_shown_empty_as_another_tees_off_new_is_left_to_the_log(tmp_path):
+    e = _logged_guests(tmp_path, ["Kroll", "Barrows", "Lee"])
+    r = e.round
+    for seq in (1, 2, 3):
+        _played(e, seq, {0: ("Kroll", 4), 1: ("Barrows", 5), 2: ("Lee", 6)})
+    _menu(e, 3)
+    _pills(e, "", "BARROWS", "LEE")
+    e.gspro.active_player = 2
+    e._note_player(_tee("Dan"))
+    _setup(e, "Barrows", slot=0)
+    assert r.left == {} and r.arrivals
+    _played(e, 4, {0: ("Barrows", 4), 1: ("Lee", 4), 2: ("Dan", 3)})
+    assert r.left == {"Kroll": 3} and r.joined == {"Dan": 4} and r.log_scores["Dan"] == {4: 3}
+
+
+def test_a_shot_struck_before_the_players_screen_keeps_its_player(tmp_path):
+    names = ["Josh", "Cody"]
+    e = _logged_guests(tmp_path, names)
+    r = e.round
+    for seq in range(1, 4):
+        _played(e, seq, {i: (n, 4) for i, n in enumerate(names)})
+    tee = ShotRecord("Josh", Shot(club="Dr"), "hole 4 par 4", Hud(), [], round_id=r.id, hole_seq=4)
+    e._fire_rows[900] = (None, tee, 0, 0)                   # Josh teed off on 4 in slot 0, then was removed
+    e._row_source[900] = "GSPro's log (x)"
+    e.gspro.fires = 900
+    _pills(e, "", "CODY")
+    _setup(e, "Cody", slot=0)
+    assert r.left == {"Josh": 3} and tee.player == "Josh"
+
+
+def test_an_empty_slot_on_a_hole_the_leaver_finished_is_left_to_the_log(tmp_path):
+    names = ["Josh", "Corey", "Cody"]
+    e = _logged_guests(tmp_path, names)
+    r = e.round
+    for seq in range(1, 4):
+        _played(e, seq, {i: (n, 4) for i, n in enumerate(names)})
+    e.gspro.hole_scores[(0, 3)] = 5                         # Josh holed out on 4, the others still out there
+    e._check_log_round()
+    _pills(e, "", "COREY", "CODY")
+    assert e._pill_leavers is None and r.log_scores["Josh"][4] == 5
+
+    e = _logged_guests(tmp_path, names)
+    r = e.round
+    for seq in range(1, 4):
+        _played(e, seq, {i: (n, 4) for i, n in enumerate(names)})
+    e.gspro.hole_scores[(0, 3)] = 5                         # the same, the booth not synced to it yet
+    _pills(e, "", "COREY", "CODY")
+    assert e._pill_leavers is None and 4 not in r.log_scores["Josh"]
+    e._round_pills = None
+    del e.gspro.hole_scores[(0, 3)]
+    e.gspro._picked.add((0, 3))                              # the same, picked up: its score not posted yet
+    _pills(e, "", "COREY", "CODY")
+    assert e._pill_leavers is None
+
+
+def test_what_holds_a_departure_back_is_logged_once(tmp_path, caplog):
+    import logging
+
+    e = _logged_guests(tmp_path, ["Kroll", "Barrows", "Lee"])
+    r = e.round
+    r.slot_guess = True
+    for seq in (1, 2, 3):
+        _played(e, seq, {0: ("Kroll", 4), 1: ("Barrows", 5), 2: ("Lee", 6)})
+    with caplog.at_level(logging.INFO, logger="commentator.engine"):
+        _menu(e, 3)
+        _played(e, 4, {0: ("Kroll", 4), 1: ("Barrows", 5)})
+        e._check_log_round()
+    held = [m for m in caplog.messages if "no one taken as left yet" in m]
+    assert r.left == {} and len(held) == 1 and "slot order is a guess" in held[0]
 
 
 def test_a_player_removed_with_the_menu_opened_is_seen_after_one_hole(tmp_path):
@@ -6006,7 +6322,7 @@ def test_a_player_removed_with_the_menu_opened_is_seen_after_one_hole(tmp_path):
         _played(e, seq, {0: ("Kroll", 4), 1: ("Barrows", 5), 2: ("Lee", 6)})
     _menu(e, 3)                                             # after hole 3 holed out
     _played(e, 4, {0: ("Kroll", 4), 1: ("Barrows", 5)})
-    assert r.menus == [(3, 9)] and r.left == {"Lee": 3}
+    assert r.menus == [(3, 9, 0)] and r.left == {"Lee": 3}
 
     e = _logged_guests(tmp_path, ["Kroll", "Barrows", "Lee"])
     r = e.round

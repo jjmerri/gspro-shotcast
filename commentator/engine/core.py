@@ -575,6 +575,15 @@ class Engine(HudWatchMixin,
         self._log_layouts = 0
         self._log_pins = 0   # pins GSPro logged (GsproState.pins) already kept
         self._log_menus = 0   # player menu openings (GsproState.player_menus) already noted
+        self._round_menu_at: float | None = None   # when the live round's last player menu was noted
+        # The in-round PLAYERS screen's pills (_note_round_pills): (round id, {player shown as Empty Slot:
+        # (GSPro's log turn and shot counts when last shown so, the last hole they'd finished on each
+        # visit, GSPro's player-menu count then)}) awaiting GSPro showing the slots closed up, and the
+        # last read, to see it twice.
+        self._pill_leavers: tuple[int, dict[str, tuple[int, int, frozenset[int], int]]] | None = None
+        self._round_pills: list | None = None
+        self._pill_unread: tuple[int, frozenset[str]] | None = None   # (round id, cards last read unread)
+        self._departure_why: dict[int, set[str]] = {}   # the reasons _departure_wait has logged, per round
         self._range_noted = False
         self._practice = False   # GSPro's practice mode on screen: no round, so no commentary and nothing saved
         self._round_box_seen = False   # a round's player box has been on screen: practice isn't the first word
