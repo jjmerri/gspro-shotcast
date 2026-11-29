@@ -544,11 +544,11 @@ async def test_the_booth_syncs_at_most_once_a_minute_and_a_want_sooner_waits_for
     syncs.want("start")
     await _until(lambda: len(lg.calls) >= 1)
     await _until(lambda: syncs.task.done())
-    t = time.monotonic()
+    t = syncs.last   # (the gap runs from the first sync's start; it can take a while on a slow runner)
     for _ in range(5):
         syncs.want("course list")
     await _until(lambda: len([c for c in lg.calls if c[0] == "/api/sync"]) == 2)
-    assert time.monotonic() - t >= 0.3
+    assert time.monotonic() - t >= 0.35   # (GAP_S, less Windows' coarse clock)
     await asyncio.sleep(0.5)
     assert len([c for c in lg.calls if c[0] == "/api/sync"]) == 2   # (never on a timer)
 
