@@ -110,6 +110,29 @@ def test_the_booth_restarts_after_a_crash_but_not_endlessly(tmp_path):
     assert len(started) == tray.RESTARTS + 2 and booth.state == "starting"
 
 
+@pytest.mark.parametrize("paired", [False, True])
+def test_a_paired_trays_stale_crash_file_is_emptied_before_it_starts_a_booth(tmp_path, paired):
+    """(Before it's opened for the booth: nobody holds it then. A self-hosted tray's stays as it was.)"""
+    import time
+
+    from commentator import cloud_booth
+
+    (tmp_path / "logs").mkdir()
+    err = tmp_path / "logs" / "booth-errors.log"
+    err.write_text("Traceback: an old crash\n")
+    old = time.time() - (cloud_booth.LOG_DAYS + 1) * 86400
+    os.utime(err, (old, old))
+    seen = []
+    booth = tray.Booth(tmp_path, popen=lambda *a, **k: seen.append(k["stderr"].name) or _Proc(), paired=paired)
+    booth.start()
+    assert seen == [str(err)]
+    assert err.read_text() == ("Traceback: an old crash\n" if not paired else "")
+    err.write_text("a fresh one\n")   # (written in the last 30 days: kept)
+    booth.stop()
+    booth.start()
+    assert err.read_text() == "a fresh one\n"
+
+
 def test_crashes_spread_out_keep_restarting(tmp_path):
     (tmp_path / "logs").mkdir()
     started, now = [], [0.0]

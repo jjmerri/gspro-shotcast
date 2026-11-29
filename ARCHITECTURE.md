@@ -162,8 +162,18 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   this PC's own rows it doesn't count added.
   As a paired booth starts, the season file drops the rows of the rounds the cloud has from earlier
   days that the history file already holds for every player (unchanged since sent), and of practice
-  stretches over 30 days old, which the cloud never has (`cloud_history.forget`):
-  the lines, sessions, memory tables, course caches and round records stay. Local backups keep what they had.
+  stretches over 30 days old, which the cloud never has (`cloud_history.forget`); at a venue (the
+  cloud's `claim_cards`, kept by `cloud_cards` with `cloud_rounds.note_tenant`) every sent round's rows
+  and every practice stretch's go once its day is over, held or not, even a round with rows added since
+  it was sent or one the cloud kept an earlier build of (round_final); and a sent round's claim codes go
+  3 days after its day: the lines, sessions, memory tables, course caches and round records stay. Local
+  backups keep what they had, 7 daily copies paired (`cloud.booth_config`). The profile's day logs
+  (booth, tray, transcript) and the closer, usage and health-history rows over 30 days old go as the
+  booth starts (`cloud_booth.tidy`; the usage rows of the voice's current billing month stay), and a
+  crash file untouched that long as the tray next starts a booth (`tray.stale_errors`). Unpairing
+  deletes the history file and the leagues (the season file, backups, settings and logs stay), and,
+  without --force, each earlier pairing's whole profile whose rounds are all on the cloud
+  (`cloud._forget_earlier`).
   Paired, the booth also keeps its tenant's leagues in the profile (`cloud_leagues.py`,
   `logs/leagues/`): each active league's setup and pack (its handicaps, stroke indexes, who has
   played each week, this bay's rounds with the server's word on each, and the talk facts), fetched

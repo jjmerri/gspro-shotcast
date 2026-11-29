@@ -472,6 +472,8 @@ def test_the_paired_config_is_built_from_the_allow_list_and_works_in_the_profile
     assert (booth.llm.live.model, booth.tts.provider, booth.source.port) == ("my-model", "console", 1234)
     assert not booth.publish.enabled and booth.publish.bucket is None and not booth.publish.recaps
     assert not booth.backup.s3 and booth.backup.dir is None
+    assert booth.backup.enabled and (booth.backup.daily, booth.backup.weekly) == (7, 0)   # (the cloud has the rest)
+    assert (cfg.backup.daily, cfg.backup.weekly) == (14, 4)   # (the config it was built from: as it was)
     assert not booth.live.enabled and not booth.live.local_keep_days and not booth.live.with_rounds
     assert not booth.chat.enabled and booth.chat.table is None and not booth.chat.alerts
     assert not booth.squabbit.enabled and not booth.booking.enabled and booth.notify.provider == "none"
@@ -1230,6 +1232,151 @@ def test_pairing_again_says_that_an_earlier_pairings_unsent_rounds_stay_on_this_
     assert again.home != prof.home
     assert "1 round(s) from an earlier pairing of this PC weren't confirmed as on Shotcast Cloud" in out
     assert "stays on this PC only" in out
+
+
+# ---- what an unpair deletes ---------------------------------------------------------------------
+
+def _cloud_copies(prof):
+    """The cloud's copies a booth keeps in its profile: the history answers (with SQLite's files beside
+    them) and the leagues; and the profile's own backups."""
+    import sqlite3
+
+    from commentator import cloud_history
+
+    db = sqlite3.connect(prof.logs / cloud_history.FILE)
+    db.execute("CREATE TABLE asked (player TEXT)")
+    db.commit()
+    db.close()
+    for end in ("-wal", "-shm"):
+        (prof.logs / f"{cloud_history.FILE}{end}").write_bytes(b"x")
+    (prof.logs / "leagues").mkdir()
+    (prof.logs / "leagues" / "setups.json").write_text("{}")
+    (prof.logs / "backups").mkdir()
+    (prof.logs / "backups" / "season-2026-11-27.db").write_bytes(b"copy")
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_unpair_deletes_the_clouds_copies_and_keeps_the_season_file_and_backups(api, monkeypatch, capsys, force):
+    prof = _pair_cli(api, monkeypatch)
+    _cloud_copies(prof)
+    capsys.readouterr()
+    cloud.main(["unpair", *(["--force"] if force else [])])
+    out = capsys.readouterr().out
+    assert sorted(p.name for p in prof.logs.iterdir() if not p.name.endswith(".lock")) == ["backups", "season.db"]
+    assert (prof.logs / "backups" / "season-2026-11-27.db").is_file() and (prof.home / "config.yaml").is_file()
+    assert (f"Deleted Shotcast Cloud's copies from {prof.logs}: history.db, history.db-wal, history.db-shm, "
+            f"leagues{os.sep} (the history answers and leagues it gave this PC). Kept: the season file and its "
+            "backups.") in out
+    assert f"its season file, backups, settings and logs, is kept in {prof.home}" in out
+
+
+def test_unpair_says_what_of_the_clouds_copies_it_couldnt_delete(api, monkeypatch, capsys):
+    from commentator import cloud_history
+
+    prof = _pair_cli(api, monkeypatch)
+    _cloud_copies(prof)
+    real = Path.unlink
+
+    def held(self, *a, **kw):
+        if self.name == cloud_history.FILE:
+            raise PermissionError("in use")
+        return real(self, *a, **kw)
+    monkeypatch.setattr(Path, "unlink", held)
+    cloud.main(["unpair"])
+    out = capsys.readouterr().out
+    assert (f"{prof.logs / cloud_history.FILE} couldn't be deleted (in use): delete it by hand once Shotcast is "
+            "stopped.") in out
+    assert "history.db-wal, history.db-shm" in out and cloud.locate() is None
+
+
+def _pair_again(api, monkeypatch, device):
+    api.device, api.revoked, api.signed_out = device, False, False   # (another device on Shotcast Cloud)
+    cloud.main(["pair", "--api", API])   # (cloud.pair is still the test's)
+    return cloud.locate()
+
+
+def test_an_unpair_deletes_each_earlier_pairings_profile_whose_every_round_is_on_the_cloud(api, monkeypatch,
+                                                                                       capsys):
+    first = _pair_cli(api, monkeypatch)
+    cloud.main(["unpair"])
+    second = _pair_again(api, monkeypatch, "d2")
+    _unsent_round(second)
+    cloud.main(["unpair", "--force"])
+    third = _pair_again(api, monkeypatch, "d3")
+    assert len({first.home, second.home, third.home}) == 3
+    capsys.readouterr()
+    cloud.main(["unpair"])
+    out = capsys.readouterr().out
+    # The first (nothing unsent) goes whole; the second (a round never sent) stays; the one just
+    # unpaired keeps its season file and backups, for the next unpair to judge.
+    assert not first.home.exists() and not (cloud.root() / f"{first.home.name}.lock").exists()
+    assert (f"Deleted {first.home}, an earlier pairing's whole profile (its settings and .env keys, season file "
+            "with its practice stretches, backups and logs): every round in it is on Shotcast Cloud.") in out
+    assert second.db.is_file()
+    assert f"Kept {second.home}, an earlier pairing's profile: 1 round(s) in it aren't on Shotcast Cloud." in out
+    assert third.db.is_file() and f"{third.home}, an earlier" not in out
+
+
+def test_an_earlier_pairings_profile_is_kept_by_a_forced_unpair_while_shotcast_runs_in_it_or_unreadable(
+        api, monkeypatch, capsys):
+    first = _pair_cli(api, monkeypatch)
+    cloud.main(["unpair"])
+    second = _pair_again(api, monkeypatch, "d2")
+    cloud.main(["unpair", "--force"])   # (forced: no earlier profile is judged)
+    assert first.home.is_dir() and "an earlier pairing's profile" not in capsys.readouterr().out
+    third = _pair_again(api, monkeypatch, "d3")
+    second.db.write_bytes(b"not a season file")
+    with _held(first.home / "tray.lock"):   # (a tray left running in it)
+        cloud.main(["unpair"])
+    out = capsys.readouterr().out
+    assert first.home.is_dir() and f"Kept {first.home}, an earlier pairing's profile: Shotcast is running in it." in out
+    assert second.home.is_dir() and f"Kept {second.home}, an earlier pairing's profile: its season file can't be read" in out
+    assert third.home.is_dir()
+
+
+def _held(path):
+    from commentator.locks import file_lock
+
+    return file_lock(path, 0)
+
+
+def test_an_unpair_deletes_no_earlier_profile_while_the_pairing_file_cant_be_read_or_is_held(api, monkeypatch,
+                                                                                            capsys):
+    first = _pair_cli(api, monkeypatch)
+    cloud.main(["unpair"])
+    second = _pair_again(api, monkeypatch, "d2")
+    capsys.readouterr()
+    st = cloud.store()
+
+    def unreadable():
+        raise ValueError("not this machine's")
+    monkeypatch.setattr(st, "read", unreadable)
+    cloud._forget_earlier(st, second.home)
+    out = capsys.readouterr().out
+    assert first.home.is_dir() and "no earlier pairing's profile was deleted" in out
+    from commentator.locks import file_lock
+
+    real = cloud.TokenStore.lock
+    monkeypatch.setattr(cloud.TokenStore, "lock", lambda self, timeout=120.0: real(self, 0))
+    with file_lock(st.path.with_name(st.path.name + ".lock"), 0):   # (another process holds the pairing)
+        cloud._forget_earlier(cloud.store(), second.home)
+    out = capsys.readouterr().out
+    assert first.home.is_dir() and "This PC is unpaired, but its earlier pairings' profiles weren't looked at" in out
+
+
+def test_an_unpair_never_takes_a_pairing_made_meanwhile_for_an_earlier_one(api, monkeypatch, capsys):
+    first = _pair_cli(api, monkeypatch)
+    real = cloud._forget_earlier
+
+    def paired_meanwhile(st, home):   # (another window pairs this PC as the unpair finishes)
+        nonlocal again
+        again = _pair_again(api, monkeypatch, "d2")
+        real(st, home)
+    again = None
+    monkeypatch.setattr(cloud, "_forget_earlier", paired_meanwhile)
+    cloud.main(["unpair"])
+    assert again is not None and again.db.is_file() and cloud.locate().home == again.home
+    assert first.home.is_dir()
 
 
 def test_the_upload_command_waits_for_a_round_to_settle_then_sends_it(api, monkeypatch, capsys):

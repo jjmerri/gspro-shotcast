@@ -312,13 +312,28 @@ def edit_file(path: Path) -> None:
 
 # ---- the booth, as a child process -----------------------------------------------------------
 
+def stale_errors(logs: Path) -> None:
+    """A paired profile's booth-errors.log (the booths' stderr) emptied once nothing has been written to
+    it for cloud_booth.LOG_DAYS, as the tray is about to open it for the next booth: no process has it
+    open then. Never raises."""
+    from .cloud_booth import LOG_DAYS
+
+    path = logs / "booth-errors.log"
+    try:
+        if path.stat().st_mtime < time.time() - LOG_DAYS * 86400:
+            path.unlink()
+    except OSError:
+        pass
+
+
 class Booth:
     """Runs `commentator run` in the home folder and restarts it if it dies, up to RESTARTS times in
     RESTART_WINDOW_S (then it waits for Restart in the menu, so a broken setup doesn't spin)."""
 
     def __init__(self, home: Path, on_change=None, popen=subprocess.Popen, clock=time.monotonic,
-                 expect: str | None = None) -> None:
+                 expect: str | None = None, paired: bool = False) -> None:
         self.home, self.on_change, self._popen, self._clock = home, on_change or (lambda: None), popen, clock
+        self.paired = paired   # (a cloud profile's: its stale crash file is emptied, cloud_booth.LOG_DAYS)
         # The pairing its tray started in (cloud.expectation), told to every booth it starts: one
         # started after this PC was paired or unpaired stops, saying so, rather than run in the other mode.
         self._expect = {} if expect is None else {EXPECT_ENV: expect}
@@ -351,6 +366,8 @@ class Booth:
                 except OSError:
                     pass
             self.note = self._told = None
+            if self.paired:
+                stale_errors(self.home / "logs")
             err = open(self.home / "logs" / "booth-errors.log", "a", encoding="utf-8")
             try:
                 self.proc = self._popen([python_exe(), "-m", "commentator", "run"], cwd=self.home,
@@ -523,7 +540,8 @@ class Tray:
         self.launch_home = launch_home
         self.home, self.cfg, self.first_run = home, booth_config(cfg, paired), first_run
         self.version = current_version()
-        self.booth = Booth(home, on_change=self._refresh, expect=expectation(paired) if cloud_enabled() else None)
+        self.booth = Booth(home, on_change=self._refresh, expect=expectation(paired) if cloud_enabled() else None,
+                           paired=paired is not None)
         self.stats_url: str | None = None
         self.update = None            # a downloaded, checked updater.Release and its file
         self.checked_at = None        # when GitHub last said this is the latest

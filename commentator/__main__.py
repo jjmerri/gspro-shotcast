@@ -234,7 +234,9 @@ async def _run_booth(cfg: Config) -> None:
     logging.getLogger("commentator").info("Booth build: %s", bid)
     from .config import BOOTH_STOP_CODE, BOOTH_STOPPED
     from .store import SeasonCopyFailed
+    from .cloud_booth import tidy
 
+    tidy(cfg)   # (paired: the profile's old logs go; self-hosted or replaying, nothing)
     try:
         engine = _build_engine(cfg)
     except SeasonCopyFailed as e:
