@@ -864,7 +864,8 @@ def booth_config(cfg: Any, prof: Profile | None) -> Any:
     profile's home with no league (every round practice), and the self-hosted booth's jobs off: the
     stats page, publishing, the league page and recaps, S3 backups, the live stream's bucket and the
     recordings kept on the PC, the site table's chat and alerts, Squabbit, bookings and phone pushes;
-    and the local backups shortened to BACKUP_DAYS daily copies, none weekly.
+    the local backups shortened to BACKUP_DAYS daily copies, none weekly; and the minimap's Jev read
+    through OpenRouter unless the profile's config names `minimap.via`.
     The live stream itself (OBS, its folder and when it's on air) is the profile config's own `live`
     settings: on there, it goes to Shotcast Cloud (cloud_stream), never to a bucket; off by default.
     With it on, the booth reads and answers the cloud's chat (cloud_chat), at the chat's defaults."""
@@ -891,6 +892,10 @@ def booth_config(cfg: Any, prof: Profile | None) -> Any:
     out.chat.enabled, out.chat.table, out.chat.alerts = bool(src.live.enabled), None, False
     out.squabbit.enabled = out.booking.enabled = False
     out.notify.provider = "none"
+    # Jev goes through OpenRouter (whose key the profile has) unless the profile's config says otherwise:
+    # TYPESAFE_API_KEY isn't one of the keys a profile gets.
+    if "via" not in src.minimap.model_fields_set:
+        out.minimap.via = "openrouter"
     return out
 
 
