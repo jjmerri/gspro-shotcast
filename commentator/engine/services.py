@@ -54,11 +54,11 @@ class ServicesMixin:
         asyncio.create_task(self.speech.prepare(Line(self.speakers[0], "Warming up.")))
         if self.news is None and self.cfg.news.enabled:
             self.news = GolfNews(self.cfg.news.feeds, self.cfg.news.limit, max_age_days=self.cfg.news.max_age_days)
-            asyncio.create_task(self._news_loop(), name="news")
+            self._news_task = asyncio.create_task(self._news_loop(), name="news")
         w = self.cfg.weather
         if self.weather is None and w.enabled and (w.location or (w.latitude is not None and w.longitude is not None)):
             self.weather = Weather(w.latitude, w.longitude, w.place, location=w.location, country=w.country)
-            asyncio.create_task(self._weather_loop(), name="weather")
+            self._weather_task = asyncio.create_task(self._weather_loop(), name="weather")
         if self.scores is None and self.cfg.scores.enabled:
             self.scores = LiveScores(self.cfg.scores.tours, self.cfg.scores.teams)
         if self.trivia is None and self.cfg.trivia.enabled:

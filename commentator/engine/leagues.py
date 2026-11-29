@@ -161,6 +161,7 @@ class LeaguesMixin:
         _classify_round, as ever."""
         if self._leagues() is None:
             return self._classify_round(names, course)
+        self._take_up_settings()   # (the website's booth settings: between rounds too)
         pick = (self._resumed_pick(names, course) if resume else None) or self._decide_round(names, course)
         self._take_up_league(pick.league)
         if hasattr(pick.league, "week_id"):

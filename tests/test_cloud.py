@@ -1266,7 +1266,7 @@ def test_unpair_deletes_the_clouds_copies_and_keeps_the_season_file_and_backups(
     assert sorted(p.name for p in prof.logs.iterdir() if not p.name.endswith(".lock")) == ["backups", "season.db"]
     assert (prof.logs / "backups" / "season-2026-11-27.db").is_file() and (prof.home / "config.yaml").is_file()
     assert (f"Deleted Shotcast Cloud's copies from {prof.logs}: history.db, history.db-wal, history.db-shm, "
-            f"leagues{os.sep} (the history answers and leagues it gave this PC). Kept: the season file and its "
+            f"leagues{os.sep} (the history answers, leagues and booth settings it gave this PC). Kept: the season file and its "
             "backups.") in out
     assert f"its season file, backups, settings and logs, is kept in {prof.home}" in out
 

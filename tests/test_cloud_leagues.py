@@ -778,7 +778,9 @@ def test_a_setups_file_that_cant_be_read_stops_the_sync_and_keeps_every_pack(pai
     with pytest.raises(OSError):
         _sync(prof, set())
     monkeypatch.undo()
-    assert {p.name: p.read_bytes() for p in _folder(prof).iterdir()} == before and lg.calls == []
+    # (only the sync itself was asked, for the booth settings: cloud_settings)
+    assert {p.name: p.read_bytes() for p in _folder(prof).iterdir()} == before
+    assert [c[0] for c in lg.calls] == ["/api/sync"]
     assert set(_pairs(prof)) == {L1, L2}
 
 

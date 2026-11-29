@@ -171,7 +171,8 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   (booth, tray, transcript) and the closer, usage and health-history rows over 30 days old go as the
   booth starts (`cloud_booth.tidy`; the usage rows of the voice's current billing month stay), and a
   crash file untouched that long as the tray next starts a booth (`tray.stale_errors`). Unpairing
-  deletes the history file and the leagues (the season file, backups, settings and logs stay), and,
+  deletes the history file, the leagues and the booth settings (the season file, backups, config.yaml
+  and logs stay), and,
   without --force, each earlier pairing's whole profile whose rounds are all on the cloud
   (`cloud._forget_earlier`).
   Paired, the booth also keeps its tenant's leagues in the profile (`cloud_leagues.py`,
@@ -207,6 +208,17 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   league): every season an earlier one, ordered by the league's order, a title and a field per flight,
   and no "new pairing" or "new to the league" line unless every earlier season is held. The profile's
   history file is never read.
+  The booth's website-owned settings (`settings_owner.py`'s `web`: commentary, the commentators and
+  their voices, the extras) are the tenant's document from the league's page (`cloud_settings.py`,
+  `logs/settings.json`): fetched with the same sync when its `settings_revision` moves, the last good
+  copy kept through any failure. From revision 1 they're the app's defaults with the document laid
+  over them (a section field by field, `personas` whole) as the booth starts (`cloud.booth_config`),
+  and, running, as the next round is picked, never mid-round (`engine/web_settings.py`: the prompts,
+  speakers, voices, news, weather, scores and trivia built again, and an opener written ahead under the
+  old ones written again; the chat waits for the next start). The PC's and the service's settings (the
+  models, the voice provider) stay config.yaml's, and so does the live stream: in cloud mode each bay's
+  own. A document the booth couldn't run (no commentators, an empty voice map) isn't kept. With one
+  kept, the tray's AI switch and its Settings show those settings as the website's (read-only there).
   Self-hosted, nothing is kept or imported, and `tests/test_golden_unpaired.py` holds an unpaired
   booth to what it did before.
 - **`stats_web.py`** / **`stats_web.html`** / **`season_analytics.py`** the `stats-web` viewer: a
@@ -306,8 +318,8 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
 - **`dotenv.py`** a tiny `.env` loader (no dependency).
 - **`backend.py`** where every AWS client (S3, DynamoDB) is made: boto3's own credentials by
   default, swappable in one place with `backend.use()`.
-- **`settings_owner.py`** who owns each setting (`web`, `pc` or `service`) for a future hosted
-  service; unused self-hosted. `tools/settings_schema.py` writes it with the config's JSON Schema.
+- **`settings_owner.py`** who owns each setting (`web`, `pc` or `service`): a paired booth's `web`
+  ones come from Shotcast Cloud (`cloud_settings.py`); unused self-hosted. `tools/settings_schema.py` writes it with the config's JSON Schema.
 
 ### `llm/` and `tts/` (one file per provider, swapped by config)
 - `llm/`: `base.py`, `ollama_client.py`, `anthropic_client.py`, `openai_client.py`.

@@ -22,6 +22,10 @@ for again). Each file is written whole (a temporary file, then renamed over), an
 the setups that pair it, so a reader always finds a pair by the pack's revision (`kept`); a sync
 that stopped between the two writes is put right first thing at the next (`_settle`).
 
+**The booth settings** (the website-owned ones: cloud_settings) ride on the same sync: its
+`settings_revision` moving fetches `GET /api/settings`, kept as `settings.json` beside the folder.
+A failure there keeps the last good copy and doesn't stop the leagues'.
+
 **A league's seasons part** (its earlier seasons, for the booth's league history; shotcast-cloud's
 docs/dev/league-seasons.md, A4), with league play and the Booth: fetched when the sync's
 `seasons_generation` moves (`GET /api/devices/leagues/{id}/seasons`, with its ETag), kept as
@@ -447,6 +451,8 @@ class Done:
         self.failed: list[str] = []      # leagues a call failed for (their copies kept)
         self.held: dict[str, float] = {} # leagues whose pack route said 429: its wait (their copies kept)
         self.pairs = 0                   # matching pairs kept after it
+        self.settings: int | None = None # the booth settings' revision, when a new one was kept (cloud_settings)
+        self.settings_failed: str | None = None   # why the booth settings weren't (the last good copy stays)
 
 
 def sync(cl: Any, logs: str | Path, asked: set[str] | None = None, now: Callable[[], float] = time.time,
@@ -469,14 +475,19 @@ def _sync(cl: Any, folder: Path, asked: set[str], now: Callable[[], float], hold
 
     done = Done()
     bound = list(cl.bound)
-    leagues = _setups(folder, bound, strict=True)   # (unreadable: nothing below runs, nothing is saved)
+    try:
+        leagues = _setups(folder, bound, strict=True)   # (unreadable: nothing below runs, nothing is saved)
+    except OSError:
+        _settings_alone(cl, folder.parent, done)   # (the booth settings aren't the leagues' file's)
+        raise
     done.dropped += _age(folder, leagues, now())
     try:
         r = _get(cl, SYNC_PATH)
         if r.status_code != 200:
             raise CloudError(f"Shotcast Cloud didn't say what this PC's leagues are (HTTP {r.status_code}: "
                              f"{_message(r)})")
-        play, listed = check_sync(_json(r, "the sync answer"))
+        answer = _json(r, "the sync answer")
+        play, listed = check_sync(answer)
         for league in list(leagues):
             lg = listed.get(league)
             if not play or lg is None or lg["status"] != "active" or lg["setup_revision"] < 1:
@@ -492,12 +503,43 @@ def _sync(cl: Any, folder: Path, asked: set[str], now: Callable[[], float], hold
             except (Bad, CloudError, Throttled) as e:   # (that league's copies kept; the others go on)
                 done.failed.append(league)
                 log.warning("Shotcast Cloud: league %s not brought up to date (what's kept stays): %s", league, e)
+        _settings(cl, folder.parent, answer.get("settings_revision"), done)
     finally:
         if leagues or folder.exists():   # (no folder made for none)
             _save(folder, bound, leagues)
             _tidy(folder, leagues)
     done.pairs = len(kept(folder.parent, bound, now()))
     return done
+
+
+def _settings(cl: Any, logs: Path, revision: Any, done: Done) -> None:
+    """The booth settings, when the sync's `settings_revision` moved (cloud_settings.update). A failure
+    keeps the last good copy, and the leagues' sync stands."""
+    from . import cloud_settings
+    from .cloud import CloudError, NotPaired, PairingChanged, TooOld, Unreachable
+
+    try:
+        done.settings = cloud_settings.update(cl, logs, revision)
+    except (NotPaired, PairingChanged, TooOld, Unreachable):
+        raise
+    except Throttled as e:   # (the settings route's own 429: not the leagues')
+        done.settings_failed = f"Shotcast Cloud: this PC's settings allowance is spent; asking again in {int(e.wait)}s"
+        log.warning("%s", done.settings_failed)
+    except (Bad, cloud_settings.Bad, CloudError, OSError) as e:
+        done.settings_failed = str(e)
+        log.warning("Shotcast Cloud: the booth settings not brought up to date (the last good copy stays): %s", e)
+
+
+def _settings_alone(cl: Any, logs: Path, done: Done) -> None:
+    """The kept leagues can't be read: the sync asked all the same, for the booth settings only."""
+    from .cloud import CloudError
+
+    try:
+        r = _get(cl, SYNC_PATH)
+        if r.status_code == 200 and isinstance(got := _json(r, "the sync answer"), dict):
+            _settings(cl, logs, got.get("settings_revision"), done)
+    except (Bad, CloudError, Throttled) as e:   # (the leagues' own failure is the one raised)
+        log.warning("Shotcast Cloud: the booth settings not brought up to date: %s", e)
 
 
 def _newest(entry: dict[str, Any]) -> int:
@@ -766,6 +808,9 @@ class Syncs:
             if done.held:
                 self._say("held", f"Shotcast Cloud: this PC's league {held_text(done.held)} is spent; asking "
                                   f"again in {int(max(done.held.values()))}s")
+            if done.settings is not None:
+                log.info("Shotcast Cloud: booth settings revision %d kept (%s); the booth takes them up between "
+                         "rounds", done.settings, why)
             if done.setups or done.packs or done.seasons or done.dropped:
                 log.info("Shotcast Cloud: leagues brought up to date (%s): %d setup(s), %d pack(s) and %d seasons "
                          "part(s) fetched, %d forgotten; %d league(s) ready", why, len(done.setups), len(done.packs),

@@ -4,6 +4,7 @@ import asyncio
 import os
 import random
 import re
+import sys
 import threading
 import time
 from collections import Counter, deque
@@ -65,6 +66,7 @@ from .round_end import RoundEndMixin
 from .live import LiveMixin
 from .upkeep import UpkeepMixin
 from .generation import GenerationMixin
+from .web_settings import WebSettingsMixin
 
 
 class Engine(HudWatchMixin,
@@ -92,7 +94,8 @@ class Engine(HudWatchMixin,
              RoundEndMixin,
              LiveMixin,
              UpkeepMixin,
-             GenerationMixin):
+             GenerationMixin,
+             WebSettingsMixin):
     """Three moments per shot: a setup line while the player addresses the ball, a call
     while it's in the air, and a reaction once it stops."""
 
@@ -176,6 +179,9 @@ class Engine(HudWatchMixin,
         self._leagues_key = None
         self._empty_league = league
         self._pick = None
+        # Paired: the website's booth settings, taken up between rounds (engine/web_settings.py): where
+        # they're kept, and the revision and values last taken up. None self-hosted.
+        self._web_settings: dict | None = None
         self._played_but = None   # (a continued round, left out of what this bay has played: _decide_round)
         # "League round?" on screen (_ask_league_round): the question up, and the rounds asked about.
         self._league_ask = None
@@ -211,7 +217,10 @@ class Engine(HudWatchMixin,
         self.commentary_unavailable = commentary_unavailable
         self.commentary_on = cfg.commentary.enabled and not commentary_unavailable
         if commentary_unavailable and cfg.health.enabled:
-            self.health.raise_issue("commentary.unavailable", "warn", "Commentary is on in config.yaml but "
+            # (paired, with the website's booth settings laid over the config: it's on there)
+            web = getattr(sys.modules.get(f"{__package__.rsplit('.', 1)[0]}.cloud_settings"), "started", None)
+            self.health.raise_issue("commentary.unavailable", "warn", "Commentary is on "
+                                    f"{'in the booth settings on the website' if web else 'in config.yaml'} but "
                                     f"can't start: {commentary_unavailable}. Recording only.")
         else:
             self.health.clear("commentary.unavailable", why="commentary clients built or commentary off")
@@ -236,6 +245,8 @@ class Engine(HudWatchMixin,
         self.weather = Weather(w.latitude, w.longitude, w.place, location=w.location, country=w.country) if (
             w.enabled and self.commentary_on
             and (w.location or (w.latitude is not None and w.longitude is not None))) else None
+        self._news_task: asyncio.Task | None = None      # their refresh loops (a paired booth's settings
+        self._weather_task: asyncio.Task | None = None   # change may start them again: web_settings)
         self._news_bits: list[PreparedNews] = []    # this round's asides, written and voiced at the start
         self._news_aired: list[int] = []            # round hole seqs an aside played on
         self._news_used: set[str] = set()           # stories aired this session (for a round with no known players)
@@ -642,11 +653,12 @@ class Engine(HudWatchMixin,
         self._start_cloud_history()
         self._start_cloud_leagues()
         self._start_league_picks()
+        self._start_web_settings()
         self._refresh_own_handicaps(backfill=True)
         if self.news is not None:
-            asyncio.create_task(self._news_loop(), name="news")
+            self._news_task = asyncio.create_task(self._news_loop(), name="news")
         if self.weather is not None:
-            asyncio.create_task(self._weather_loop(), name="weather")
+            self._weather_task = asyncio.create_task(self._weather_loop(), name="weather")
         if self.chat is not None or self.alerts is not None:   # the loop also sends "we're live"
             asyncio.create_task(self._chat_loop(), name="chat")
         if self.alerts is not None:
