@@ -431,20 +431,31 @@ class RoundDetectMixin:
         trust = len(seen) <= 1 or bool(r.slot_names)
         tee = self._tee_concedes.setdefault(r.id, {})
         held, since_of, want = [], {}, {}
+        # Once someone's left, each hole goes by the slots then (_slot_on), from when they joined; till
+        # then, a slot's holes before its player had it were someone else's.
+        moves = bool(self._slot_moves.get(r.id))
+        copied: set[tuple[str, int]] = set()   # (scores this sync took from the slot they had then)
         for name in r.roster:
             idx = self._gspro_idx(name, scores=True)
             if idx is not None:   # the log's holes are 0-based
                 since = r.slot_since.get(name, 1)   # the slot's earlier holes were someone else's
+                start = r.joined.get(name, 1) if moves else since
                 # A concede's score another slot gave them (a slot order corrected since) wasn't theirs:
                 # out first, so copying their slot doesn't take it for a replay and drop their card read.
                 for (n, seq), at in tee.items():
-                    if r.current_name(n) == name and at[0] != idx and seq >= since:
+                    if r.current_name(n) == name and seq >= start \
+                            and (was := self._slot_on(r, at[0], seq)) != idx and (was is not None or not moves):
                         r.reopen(name, seq, card=False)
-                r.set_log_scores(name, {hole + 2 - r.start_hole: v for (i, hole), v in scores.items() if i == idx})
-                held.append((idx, since))
+                # (each hole by the slot they had then: one before a player left, a slot further down)
+                mine = {seq: v for (i, hole), v in scores.items()
+                        if self._slot_on(r, i, seq := hole + 2 - r.start_hole) == idx}
+                r.set_log_scores(name, mine, {seq: v for seq, v in mine.items() if seq >= start} if moves else None)
+                if moves:
+                    copied |= {(name, seq) for seq in mine if seq >= start}
+                held.append((idx, start))
                 since_of[name] = since
                 for i, hole in conceded if trust else ():
-                    if i == idx and (seq := hole + 2 - r.start_hole) >= since:
+                    if (seq := hole + 2 - r.start_hole) >= start and self._slot_on(r, i, seq) == idx:
                         want[(name, seq)] = (i, hole)
         for (name, seq), at in list(tee.items()):
             now = r.current_name(name)
@@ -455,12 +466,13 @@ class RoundDetectMixin:
             # Still theirs only from a slot they held before: they left the round after it, or moved up
             # a slot when someone ahead of them did.
             before = (now in r.left and seq <= r.left[now]) or (now in since_of and seq < since_of[now])
-            if at not in conceded or not before or any(i == at[0] and since <= seq for i, since in held):
+            owner = self._slot_on(r, at[0], seq)   # (whose slot it is now: None, a leaver's)
+            if at not in conceded or not before or any(i == owner and since <= seq for i, since in held):
                 for n in {name, now}:
                     self._drop_pickup(r, n, seq)
                     # The concede's score, not re-copied from a slot of theirs: replayed, it's no one's
                     # (the card's copy too, unless the log has their replay's); else someone else's.
-                    stale = seq < since_of.get(n, seq + 1)   # (unplaced, or kept from a slot held before)
+                    stale = seq < since_of.get(n, seq + 1) and (n, seq) not in copied   # (unplaced, or kept from a slot held before)
                     if at not in conceded and (stale or seq not in r.log_scores.get(n, {})):
                         r.reopen(n, seq)
                     elif stale:
@@ -767,7 +779,16 @@ class RoundDetectMixin:
             for name, match, _, _ in sorted(arrived, key=lambda a: a[3]):
                 last = next((x for x in reversed(r.slot_names) if x), None)
                 self._add_to_round(r, name, match, after=last, joined=first)
-        gone = [g for g in quiet if r.leave_player(g, first - 1)]
+        # The slots surely closed up no sooner than the first menu they could have been saved in.
+        early = min([f for seq, _, f in r.menus if first - 1 <= seq <= first]
+                    + ([] if since_fire is None else [since_fire]), default=-1)
+        gone = []
+        for g in quiet:
+            at = r.slot_names.index(g) if r.slot_names and g in r.slot_names else r.file_slots.get(g)
+            if r.leave_player(g, first - 1):
+                gone.append(g)
+                self._slot_moves.setdefault(r.id, []).append(
+                    (early, self.gspro.fires if since_fire is None else since_fire, at, first))
         if not gone:
             return False
         self._departure_why.pop(r.id, None)

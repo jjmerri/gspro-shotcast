@@ -107,20 +107,22 @@ class IdentityMixin:
                 if (v := cache.get(i)) is None or v[0] is None or own.get(v[0]) != i:
                     cache.pop(i, None)
         for fire, (shot_id, rec, slot, hole) in list(self._fire_rows.items()):
-            if rec.round_id != r.id or slot not in moved or rec.player == "unknown":
+            if rec.round_id != r.id or rec.player == "unknown":
                 continue
             if self._row_source.get(fire) in ("screen", "setup read", "address frame"):
-                if (own := self._fire_meta(fire)[0]) is None or own == slot:
+                if slot not in moved or (own := self._fire_meta(fire)[0]) is None or own == slot:
                     continue   # followed on its own line of the log all along (or there's no telling): it stands
                 self._requeue_marks(r, fire, shot_id, rec, slot, hole)
                 # Its result was followed on the slot the old order gave its name: graded again on its own.
                 self._void_result(shot_id, rec)
                 self._resettle.add(fire)
                 self._fire_rows[fire] = (shot_id, rec, None, None)   # _follow_placed gives it its slot
-            else:   # named from the log's slot under the old order: the slot's right, the name may not be
+            elif self._slot_now(r, fire, slot, hole) in moved:
+                # named from the log's slot under the old order: the slot's right, the name may not be
+                # (the slot as it is now: one struck before a player left was a slot further down)
                 self._renames.add(fire)
-        for fire, (_, rec, slot, _) in self._slot_archive.items():
-            if rec.round_id == r.id and slot in moved and rec.player != "unknown":
+        for fire, (_, rec, slot, hole) in self._slot_archive.items():
+            if rec.round_id == r.id and self._slot_now(r, fire, slot, hole) in moved and rec.player != "unknown":
                 self._renames.add(fire)
         self._scramble_pairs = set()   # the log's teams are by slot: re-read them under the new order
         return True
@@ -172,14 +174,18 @@ class IdentityMixin:
                 continue   # (an earlier round's, unless the round adopted it)
             info = g.fire_info(fire)
             if info.get("player") is not None and info.get("launch"):
-                self._file_credits[fire] = (info["player"], info["launch"])
-        key = (r.id, len(self._file_credits), self._file_version)
-        if key == self._file_slots_from or not self._file_credits:
+                self._file_credits[fire] = (info["player"], info["launch"], info.get("hole"))
+        key = (r.id, len(self._file_credits), self._file_version, len(self._slot_moves.get(r.id, ())))
+        if key == self._file_slots_from:
             return
         self._file_slots_from = key
+        credits = [(i, launch) for f, (idx, launch, hole) in self._file_credits.items()
+                   if (i := self._slot_now(r, f, idx, hole)) is not None]
+        if not credits:
+            return
         slots: dict[str, int] = {}
         clash: set[str] = set()
-        for idx, name in round_file.slot_players(self._file_credits.values(), self._file_entries).items():
+        for idx, name in round_file.slot_players(credits, self._file_entries).items():
             if (k := self._file_roster_key(r, name)) is not None:
                 if k in slots:
                     clash.add(k)
@@ -239,10 +245,12 @@ class IdentityMixin:
         self._follow_placed(r)
         for fire, (owner, _) in list(self._fire_log.items()):
             row = self._fire_rows.get(fire)
-            if row is None or row[1].round_id != r.id or fire in self._renames or owner not in r.file_slots.values() \
+            now = self._slot_now(r, fire, owner, row[3] if row else None)   # (a player left since: up one)
+            if row is None or row[1].round_id != r.id or fire in self._renames or now is None \
+                    or now not in r.file_slots.values() \
                     or self._row_source.get(fire) not in ("screen", "setup read", "address frame"):
                 continue
-            if (known := self._log_name(owner)) is not None and r.file_slots.get(known[0]) == owner \
+            if (known := self._log_name(now)) is not None and r.file_slots.get(known[0]) == now \
                     and r.current_name(row[1].player) != known[1] and not self._anonymous(known[1]) \
                     and self._file_hit_by(fire, known[0]):
                 self._file_rename(fire, owner, known[1])
@@ -325,8 +333,11 @@ class IdentityMixin:
             if row is None or row[1].round_id != r.id or row[1].player == "unknown" or row[2] is None:
                 self._renames.discard(fire)
                 continue
-            shot_id, rec, slot, _ = row
-            if (known := self._log_name(slot)) is None:
+            shot_id, rec, slot, hole = row
+            if (now := self._slot_now(r, fire, slot, hole)) is None:
+                self._renames.discard(fire)   # (struck while a slot closed up: whose slot it was then isn't known)
+                continue
+            if (known := self._log_name(now)) is None:
                 continue
             self._renames.discard(fire)
             old, new = rec.player, known[1]
@@ -343,7 +354,7 @@ class IdentityMixin:
                 r.picked_up.add((new, rec.hole_seq))
             self._totals_due = True
             log.info("Shot %s went to %s by GSPro's slot %d under the old slot order: it's %s's", shot_id, old,
-                     slot + 1, new)
+                     now + 1, new)
         for old, seq in dropped:   # after them all: two players' shots on one hole may have swapped
             self._drop_pickup(r, old, seq)
 
@@ -367,10 +378,37 @@ class IdentityMixin:
                     or self._row_source.get(fire) not in ("screen", "setup read", "address frame"):
                 continue
             owner, hole = self._fire_meta(fire)
-            if owner is not None and (known := self._log_name(owner)) is not None \
+            if (now := self._slot_now(r, fire, owner, hole)) is not None and (known := self._log_name(now)) is not None \
                     and r.current_name(rec.player) == known[1]:
                 self._fire_rows[fire] = (shot_id, rec, owner, hole)
                 self._outcomes_due.add(fire)
+
+    def _slot_now(self, r: Round, fire: int, idx: int | None, hole: int | None = None) -> int | None:
+        """The slot GSPro's log credited `fire` to (`idx`), as the slots are now: each player who left
+        since closed theirs up, moving those after it up one. None when it was a leaver's, or was struck
+        while the slots were closing up (either order could be the one it was credited by). A slot
+        before the leaver's is the same player's either way. `hole`: the fire's on GSPro's log, if it's
+        kept longer than the log's own (which keeps the last few dozen)."""
+        hole = self.gspro.fire_info(fire).get("hole") if hole is None else hole
+        seq = None if hole is None else hole + 2 - r.start_hole
+        for early, late, at, first in self._slot_moves.get(r.id, ()):
+            if idx is None or fire > late or (seq is not None and seq > first) or (at is not None and idx < at):
+                continue   # (struck after, or a slot the same player's either way)
+            if at is None or idx == at or not (fire <= early or (seq is not None and seq <= first - 2)):
+                return None
+            idx -= 1
+        return idx
+
+    def _slot_on(self, r: Round, idx: int, seq: int) -> int | None:
+        """The slot GSPro's log scored hole `seq` of the round under (`idx`), as the slots are now. None
+        when it was a leaver's, or the hole they left after (the slots may have closed up during it)."""
+        for _, _, at, first in self._slot_moves.get(r.id, ()):
+            if seq >= first or (at is not None and idx < at):
+                continue
+            if at is None or idx == at or seq == first - 1:
+                return None
+            idx -= 1
+        return idx
 
     def _log_name(self, idx: int | None) -> tuple[str, str] | None:
         """(GSPro name, booth name) of the player in GSPro slot `idx`, when the round maps the log's
@@ -470,6 +508,8 @@ class IdentityMixin:
                         del cache[owner]
             self._unnamed.add(fire)
             return
+        if self._slot_now(r, fire, owner) != owner:
+            return   # (struck before a slot closed up: what the log's slot said then isn't who's there now)
         if r.slot_guess and self._row_source.get(fire) in ("screen", "setup read", "address frame"):
             self._read_slot(r, owner, rec.player)
             self._follow_placed(r, skip=fire)
@@ -507,7 +547,10 @@ class IdentityMixin:
                 self._unnamed.discard(fire)
                 continue
             owner = g.fire_info(fire).get("player")
-            if (known := self._log_name(owner)) is None or self._anonymous(known[1]):
+            if (now := self._slot_now(r, fire, owner)) is None and owner is not None:
+                self._unnamed.discard(fire)   # a slot closed up since: who it was isn't the slots' to say
+                continue
+            if (known := self._log_name(now)) is None or self._anonymous(known[1]):
                 continue
             if row[1].player != "unknown":
                 if known[1] == row[1].player:
@@ -515,7 +558,7 @@ class IdentityMixin:
                     self._fire_rows[fire] = (row[0], row[1], owner, g.fire_info(fire).get("hole"))
                     self._outcomes_due.add(fire)
                 continue
-            if why := self._slot_trust(owner, known[0]):
+            if why := self._slot_trust(now, known[0]):
                 self._assign_row(fire, owner, known[1], f"GSPro's log ({why})")
             elif self._last_on_hole(fire, known[1]):
                 self._assign_row(fire, owner, known[1], "the last player on the hole")

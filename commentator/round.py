@@ -355,6 +355,7 @@ class Round:
         self.left[g] = last_seq
         if g in self.log_scores:   # what their slot logged after is whoever moved up into it
             self.log_scores[g] = {seq: v for seq, v in self.log_scores[g].items() if seq <= last_seq}
+        slot = self.slot_names.index(g) if self.slot_names and g in self.slot_names else self.file_slots.get(g)
         for order in (self.slot_names, self.setup_slots):
             if order is not None and g in order:
                 at = order.index(g)
@@ -362,6 +363,13 @@ class Round:
                     if n and order is self.slot_names:
                         self.slot_since[n] = max(self.slot_since.get(n, 1), last_seq + 1)
                 del order[at]
+        # What GSPro's round file and the screen reads placed in the slots after theirs moves up too.
+        self.file_slots.pop(g, None)
+        self.slot_reads.pop(g, None)
+        if slot is not None:
+            self.file_slots = {n: i - (i > slot) for n, i in self.file_slots.items() if i != slot}
+            self.slot_reads = {n: {i - (i > slot): c for i, c in reads.items() if i != slot}
+                               for n, reads in self.slot_reads.items()}
         self.slot_held.pop(g, None)
         return True
 
@@ -830,13 +838,15 @@ class Round:
                 continue
             side.hole_strokes = scoring.hole_strokes(side.strokes, range(1, self.holes + 1), self.index)
 
-    def set_log_scores(self, gspro: str, scores: dict[int, int]) -> None:
+    def set_log_scores(self, gspro: str, scores: dict[int, int], before: dict[int, int] | None = None) -> None:
         """The holes GSPro's log has this player finished, by hole of the round: the whole set, so a hole
-        reopened (a holed putt taken back as a mulligan) drops out again."""
+        reopened (a holed putt taken back as a mulligan) drops out again. `before`: those before their
+        slot was theirs (slot_since) the log has under the slot they had then."""
         scores = {seq: v for seq, v in scores.items() if 1 <= seq <= self.holes}
         had = self.log_scores.get(gspro, {})
         if (since := self.slot_since.get(gspro, 1)) > 1:   # their slot's earlier holes were someone else's
             scores = {**{seq: v for seq, v in had.items() if seq < since},
+                      **{seq: v for seq, v in (before or {}).items() if seq < since},
                       **{seq: v for seq, v in scores.items() if seq >= since}}
         if scores == had:
             return

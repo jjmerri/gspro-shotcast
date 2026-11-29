@@ -154,10 +154,14 @@ class Engine(HudWatchMixin,
         # a ShotID whose hole may yet end on it with no log to say (a scramble's pick, later) ->
         # (the shot, its tag, record, putt?, monotonic deadline): _settle_file_ends
         self._file_ends_due: dict[str, tuple] = {}
-        # The round's shots GSPro's log credited to a slot, fire -> (slot, launch numbers), and what
+        # The round's shots GSPro's log credited to a slot, fire -> (slot, launch numbers, hole), and what
         # _learn_file_slots last worked them out from (the round, how many, the file's version).
-        self._file_credits: dict[int, tuple[int, dict]] = {}
+        self._file_credits: dict[int, tuple[int, dict, int | None]] = {}
         self._file_slots_from: tuple | None = None
+        # Per round, each time a player left (GSPro closed their slot up): (the shot counts the slots were
+        # last surely as they were, and first surely closed up, at; their slot; the round's first hole
+        # without them). See _slot_now.
+        self._slot_moves: dict[int, list[tuple[int, int, int | None, int]]] = {}
         self._booth_wall0 = time.time()   # a round file last written before this is no live GSPro's
         self.league = league
         self._own_handicaps_task: asyncio.Task | None = None   # (_refresh_own_handicaps)

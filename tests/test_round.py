@@ -8519,3 +8519,198 @@ def test_an_individual_league_round_is_any_group_of_league_players(tmp_path):
     e.store.league_round_courses = lambda team: ["Pebble Beach"] if team == "Bob" else []
     _, practice = e._classify_round(["Ann", "Bob"], "Pebble Beach")
     assert practice and "Bob already played" in practice
+
+
+def test_gspros_round_file_doesnt_put_players_back_in_the_slots_they_had_before_one_left(tmp_path):
+    names = ["Josh", "Corey", "Cody"]
+    e = _logged_guests(tmp_path, names)
+    r = e.round
+    for seq in range(1, 4):
+        _played(e, seq, {i: (n, 4 + i) for i, n in enumerate(names)})
+    e._file_entries = [_file_ball(n, 150.0 - 10 * i) for i, n in enumerate(names)]
+    e.gspro._fire_info = {i + 1: {"player": i, "hole": 0, "launch": {"sp": 150.0 - 10 * i, **_LAUNCH}}
+                          for i in range(3)}
+    e.gspro.fires = 3
+    e._learn_file_slots()
+    assert r.file_slots == {"Josh": 0, "Corey": 1, "Cody": 2}
+    _menu(e, 3)
+    _played(e, 4, {0: ("Corey", 5), 1: ("Cody", 6)})
+    assert r.left == {"Josh": 3} and r.slot_names == ["Corey", "Cody"]
+    assert r.file_slots == {"Corey": 0, "Cody": 1}
+    e._file_entries.append(_file_ball("Corey", 120.0, hole=4))
+    e.gspro._fire_info[4] = {"player": 0, "hole": 4, "launch": {"sp": 120.0, **_LAUNCH}}
+    e.gspro.fires = 4
+    e._learn_file_slots()
+    assert r.slot_names == ["Corey", "Cody"]
+    assert r.log_scores["Corey"] == {1: 5, 2: 5, 3: 5, 4: 5} and r.log_scores["Cody"] == {1: 6, 2: 6, 3: 6, 4: 6}
+    # Cody's slot is still known from before (only Corey has matched since): his hidden name is his.
+    e.gspro._fire_info[5] = {"player": 1, "hole": 4}
+    assert r.file_slots == {"Corey": 0, "Cody": 1} and e._slot_trust(1, "Cody") == "GSPro's round file names the slot"
+    # A later ball in slot 0 the file has under Cody: slot 0 isn't known to be Corey's any more.
+    e._file_entries.append(_file_ball("Cody", 110.0, hole=4))
+    e.gspro._fire_info[6] = {"player": 0, "hole": 4, "launch": {"sp": 110.0, **_LAUNCH}}
+    e.gspro.fires = 6
+    e._learn_file_slots()
+    assert r.file_slots.get("Corey") != 0
+
+
+def test_a_hidden_name_struck_before_a_player_left_goes_by_the_slots_then(tmp_path):
+    names = ["Josh", "Corey", "Cody"]
+    e = _logged_guests(tmp_path, names)
+    r = e.round
+    for seq in range(1, 4):
+        _played(e, seq, {i: (n, 4 + i) for i, n in enumerate(names)})
+    josh, corey = _fired(e, 7, "unknown", None, 3), _fired(e, 8, "unknown", None, 3)
+    e.gspro._fire_info = {7: {"player": 0, "hole": 2}, 8: {"player": 1, "hole": 2}}
+    _menu(e, 3)
+    _played(e, 4, {0: ("Corey", 5), 1: ("Cody", 6)})
+    assert r.left == {"Josh": 3} and r.slot_names == ["Corey", "Cody"]
+    e._unnamed.update({7, 8})   # (GSPro's log said whose they were only now)
+    r.log_agree.update({(0, "Corey"): 3, (1, "Cody"): 3})
+    e._name_unnamed()
+    assert josh.player == "unknown" and 7 not in e._unnamed   # slot 0 was Josh's then, not Corey's
+    assert corey.player == "Corey"                            # slot 1 then is slot 0 now
+    # One the log named by an order since re-read: renamed by its slot then, as the slots are now.
+    corey.player = "Cody"
+    e._fire_rows[8] = (None, corey, 1, 2)
+    e._renames.add(8)
+    e._rename_remapped(r)
+    assert corey.player == "Corey"
+    # A re-read order that moves only slot 0 (slot 1 when it was struck): it's queued to be renamed.
+    e._renames.clear()
+    r.slot_guess = True
+    assert e._recheck_slots(r, [None, "Cody"]) and 8 in e._renames and 7 not in e._renames
+
+
+def test_a_shot_struck_while_a_players_slot_may_have_closed_up_has_no_slot_unless_it_couldnt_have_moved(tmp_path):
+    names = ["Josh", "Corey", "Cody", "Kroll"]
+    e = _logged_guests(tmp_path, names)
+    r = e.round
+    for seq in range(1, 4):
+        _played(e, seq, {i: (n, 4 + i) for i, n in enumerate(names)})
+    e.gspro._fire_info = {5: {"player": 2, "hole": 1}, 9: {"player": 2, "hole": 2}, 12: {"player": 2, "hole": 2},
+                          13: {"player": 0, "hole": 2}}
+    e.gspro.fires = 10
+    _menu(e, 3)                      # (shot count 10) Corey's taken out here, or ...
+    e.gspro.fires = 12
+    _menu(e, 3)                      # ... at this visit
+    e.gspro.fires = 14
+    _played(e, 4, {0: ("Josh", 5), 1: ("Cody", 6), 2: ("Kroll", 7)})
+    assert r.left == {"Corey": 3}
+    assert e._slot_now(r, 9, 2) == 1      # before either visit: Cody's slot, closed up
+    assert e._slot_now(r, 12, 2) is None  # between them: either order
+    assert e._slot_now(r, 13, 0) == 0     # Josh's slot's before Corey's: the same either way
+    assert e._slot_now(r, 15, 2) == 2     # since: as the slots are now
+    assert e._slot_now(r, 9, 2, hole=3) == 1   # on the hole they left before, but before either visit
+    r.menus.clear()
+    e._slot_moves[r.id] = [(-1, 14, 1, 4)]   # no menu seen at all:
+    assert e._slot_now(r, 5, 2) == 1 and e._slot_now(r, 9, 2) is None   # only holes before the last are sure
+    assert e._slot_now(r, 2, 2) is None and e._slot_now(r, 2, 2, hole=0) == 1   # (a hole the log no longer has)
+
+
+def test_a_slot_order_corrected_after_a_player_left_keeps_the_holes_before_from_the_slots_then(tmp_path):
+    names = ["Josh", "Corey", "Cody"]
+    e = _logged_guests(tmp_path, names)
+    r = e.round
+    for seq in range(1, 4):
+        _played(e, seq, {i: (n, 4 + i) for i, n in enumerate(names)})
+    _menu(e, 3)
+    _played(e, 4, {0: ("Corey", 5), 1: ("Cody", 6)})
+    assert r.left == {"Josh": 3} and r.log_scores["Corey"] == {1: 5, 2: 5, 3: 5, 4: 5}
+    # GSPro's round file has it the other way round: Cody in slot 0 (slot 1 before Josh left).
+    was, r.slot_guess, r.slot_names = list(r.slot_names), True, ["Cody", "Corey"]
+    r.file_slots = {"Cody": 0, "Corey": 1}
+    assert e._recheck_slots(r, was)
+    e._sync_log_scores(r)
+    # (the hole Josh left after: the slots may have closed up during it, so the log doesn't say whose)
+    assert r.log_scores["Cody"] == {1: 5, 2: 5, 4: 5} and r.log_scores["Corey"] == {1: 6, 2: 6, 4: 6}
+    assert r.log_scores["Josh"] == {1: 4, 2: 4, 3: 4}
+
+
+def test_gspros_round_file_corrects_a_misread_struck_before_a_player_left_by_the_slot_then(tmp_path):
+    names = ["Josh", "Corey", "Cody"]
+    e = _logged_guests(tmp_path, names)
+    r = e.round
+    for seq in range(1, 4):
+        _played(e, seq, {i: (n, 4 + i) for i, n in enumerate(names)})
+    shot = _fired(e, 8, "Josh", 1, 3)          # Corey's (slot 1 then), the screen read as Josh's
+    e._fire_rows[8] = (None, shot, 1, 2)
+    e._row_source[8] = "screen"
+    e._fire_log[8] = (1, 2)
+    e.gspro._fire_info = {8: {"player": 1, "hole": 2, "launch": {"sp": 140.0, **_LAUNCH}}}
+    _menu(e, 3)
+    _played(e, 4, {0: ("Corey", 5), 1: ("Cody", 6)})
+    assert r.left == {"Josh": 3}
+    e._file_entries = [_file_ball("Corey", 140.0, hole=2)]
+    r.file_slots = {"Corey": 0, "Cody": 1}
+    e._own_misread(r)
+    assert shot.player == "Corey"
+    # One named right whose slot was cleared: followed again on the slot it was struck in.
+    e._fire_rows[8] = (None, shot, None, None)
+    e._follow_placed(r)
+    assert e._fire_rows[8][2:] == (1, 2) and 8 in e._outcomes_due
+
+
+def test_a_slot_order_corrected_after_a_player_left_takes_the_holes_before_from_the_slot_each_had(tmp_path):
+    # The booth had Corey, Josh, Cody; GSPro had Cody, Josh, Corey (slot -> strokes: 4, 5, 6).
+    e = _logged_guests(tmp_path, ["Corey", "Josh", "Cody"])
+    r = e.round
+    for seq in range(1, 4):
+        _played(e, seq, {0: ("Corey", 4), 1: ("Josh", 5), 2: ("Cody", 6)})
+    _menu(e, 3)
+    _played(e, 4, {0: ("Corey", 7), 1: ("Cody", 8)})
+    assert r.left == {"Josh": 3}
+    was, r.slot_guess, r.slot_names = list(r.slot_names), True, ["Cody", "Corey"]
+    r.file_slots = {"Cody": 0, "Corey": 1}
+    e._recheck_slots(r, was)
+    e._sync_log_scores(r)
+    assert r.log_scores["Corey"] == {1: 6, 2: 6, 4: 8}          # (not Josh's 5s: slot 2, then)
+    assert r.log_scores["Cody"] == {1: 4, 2: 4, 3: 4, 4: 7}     # (before Josh's slot: the same either way)
+
+
+def test_a_leavers_concede_on_the_tee_stays_theirs_when_the_slot_order_is_corrected(tmp_path):
+    e = _logged_guests(tmp_path, ["Corey", "Josh", "Cody"])
+    r = e.round
+    e.gspro.tee_concedes.add((1, 0))       # Josh picked up on the first tee: GSPro's maximum
+    for seq in range(1, 4):
+        _played(e, seq, {0: ("Corey", 4), 1: ("Josh", 8 if seq == 1 else 5), 2: ("Cody", 6)})
+    assert ("Josh", 1) in r.picked_up
+    _menu(e, 3)
+    _played(e, 4, {0: ("Corey", 7), 1: ("Cody", 8)})
+    was, r.slot_guess, r.slot_names = list(r.slot_names), True, ["Cody", "Corey"]
+    r.file_slots = {"Cody": 0, "Corey": 1}   # GSPro had Cody, Josh, Corey
+    e._recheck_slots(r, was)
+    e._sync_log_scores(r)
+    assert ("Josh", 1) in r.picked_up and ("Corey", 1) not in r.picked_up
+    assert r.log_scores["Josh"][1] == 8 and r.log_scores["Corey"] == {1: 6, 2: 6, 4: 8}
+
+
+def test_a_concede_on_the_tee_on_the_hole_before_a_player_left_stays_with_who_had_it(tmp_path):
+    e = _logged_guests(tmp_path, ["Josh", "Corey", "Cody"])
+    r = e.round
+    e.gspro.tee_concedes.add((1, 2))       # Corey picked up on the third tee
+    for seq in range(1, 4):
+        _played(e, seq, {0: ("Josh", 4), 1: ("Corey", 8 if seq == 3 else 5), 2: ("Cody", 6)})
+    assert ("Corey", 3) in r.picked_up
+    _menu(e, 3)
+    _played(e, 4, {0: ("Corey", 7), 1: ("Cody", 8)})
+    assert r.left == {"Josh": 3}
+    e._sync_log_scores(r)
+    assert ("Corey", 3) in r.picked_up and r.log_scores["Corey"][3] == 8
+
+
+
+def test_a_concede_on_the_tee_moving_to_its_player_takes_no_one_elses_score_with_it(tmp_path):
+    e = _logged_guests(tmp_path, ["Corey", "Josh", "Cody"])
+    r = e.round
+    e.gspro.tee_concedes.add((2, 0))       # GSPro's slot 2 (Corey, though the booth had Cody) picked up
+    for seq in range(1, 4):
+        _played(e, seq, {0: ("Corey", 4), 1: ("Josh", 5), 2: ("Cody", 8 if seq == 1 else 6)})
+    _menu(e, 3)
+    _played(e, 4, {0: ("Corey", 7), 1: ("Cody", 8)})
+    was, r.slot_guess, r.slot_names = list(r.slot_names), True, ["Cody", "Corey"]
+    r.file_slots = {"Cody": 0, "Corey": 1}   # GSPro had Cody, Josh, Corey
+    e._recheck_slots(r, was)
+    e._sync_log_scores(r)
+    assert ("Corey", 1) in r.picked_up and ("Cody", 1) not in r.picked_up
+    assert r.log_scores["Corey"][1] == 8 and r.log_scores["Cody"][1] == 4
