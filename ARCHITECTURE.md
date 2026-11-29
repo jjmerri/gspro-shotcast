@@ -190,10 +190,11 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   undecided. The decision is kept with the round record (`cloud_league_decisions`, with how it was
   made) and sent as the upload's `round.league` hint; asked and unanswered, as `unanswered` (the
   leagues asked, no decision: their admins place it) to a server whose sync lists that hint, else
-  none (a server rolled back since that refuses it gets the round once more without it). Which past rows are league rounds is decided in
-  the history views from the leagues read (`Store.history_leagues`): with none, every row is
-  practice; with one, the cloud's rows as it says, this PC's own by the packs' word on their round,
-  else the booth's decision, and a league round's side read by the league's team and player names.
+  none (a server rolled back since that refuses the hint gets the round once more without it).
+  Which past rows are league rounds is decided in the history views from the leagues read
+  (`Store.history_leagues`): with none, every row is practice; with one, the cloud's rows as it
+  says, this PC's own by the packs' word on their round, else the booth's decision, and a league
+  round's side read by the league's team and player names.
   A league round's talk (the week board and standings, closest to the pin, the league's longest drive,
   how the league has scored a hole: `engine/week.py`'s paired branches, `cloud_talk.py`) is the pack's
   when the account has the Booth too: places and standings within each flight as the league's page

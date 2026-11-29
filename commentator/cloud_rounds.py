@@ -139,7 +139,9 @@ class Pace:
         self.retry: dict[str, float] = {}              # round -> not tried again before
         self.hold: float | None = None                 # nothing at all is sent before (the API's 429)
         # The server takes an `unanswered` league hint: its last sync listed it (set by each drain),
-        # and it hasn't refused one this run (a server rolled back since: _send).
+        # and it hasn't refused one this run (a server rolled back since: _send). Either moving
+        # changes what an asked, unanswered round would send, so a round still waiting out its
+        # quiet starts it again (a delay only: the ceiling still holds).
         self.hint_unanswered = False
         self.unanswered_refused = False
 
@@ -750,7 +752,7 @@ def _send(cl: Any, db: sqlite3.Connection, uuid: str, built: bytes, pace: Pace, 
     answer = _answer(r) or {}
     status, error = answer.get("status"), answer.get("error")
     if (r.status_code, error) == (422, "invalid_body") and not pace.unanswered_refused \
-            and (without := _without_unanswered(built)) is not None:
+            and _league_refused(answer) and (without := _without_unanswered(built)) is not None:
         # A server rolled back since its sync listed `unanswered`: the round once more without the
         # hint, as an older server is sent it, and no more of them this run.
         pace.unanswered_refused = True
@@ -795,6 +797,15 @@ def _send(cl: Any, db: sqlite3.Connection, uuid: str, built: bytes, pace: Pace, 
     return refused
 
 
+def _league_refused(answer: dict[str, Any]) -> bool:
+    """The API's `invalid_body` names the round's league hint among the parts it refused (`fields`:
+    [{loc, msg}])."""
+    fields = answer.get("fields")
+    return isinstance(fields, list) and any(
+        isinstance(f, dict) and isinstance(f.get("loc"), list) and f["loc"][:2] == ["round", "league"]
+        for f in fields)
+
+
 def _without_unanswered(built: bytes) -> bytes | None:
     """A round's bytes with no league hint, when the bytes carried an `unanswered` one; else None."""
     try:
@@ -833,7 +844,9 @@ def drain(cl: Any, db_path: str, pace: Pace | None = None, settle: float = CEILI
             if bound(db) != key:
                 raise NotThisPairing(f"{db_path} isn't bound to this pairing; nothing sent")
             pace = Pace() if pace is None else pace
-            pace.hint_unanswered = "unanswered" in cloud_leagues.hint_hows(Path(db_path).parent, cl.bound)
+            hows = cloud_leagues.hint_hows(Path(db_path).parent, cl.bound)
+            if hows is not None:   # (not readable just now: the last word this run had stands)
+                pace.hint_unanswered = "unanswered" in hows
             return _drain(cl, db, pace, settle)
         finally:
             db.close()

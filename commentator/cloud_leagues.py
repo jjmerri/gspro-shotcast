@@ -197,9 +197,17 @@ def _hint_hows(folder: Path, bound: list | tuple) -> list[str] | None:
     return [h for h in hows if isinstance(h, str)] if isinstance(hows, list) else None
 
 
-def hint_hows(logs: str | Path, bound: list | tuple) -> set[str]:
+def hint_hows(logs: str | Path, bound: list | tuple) -> set[str] | None:
     """The upload hint's `how`s the server said it takes at the last sync that went through (none
-    kept: what every server takes)."""
+    kept: what every server takes). None: setups.json is there but can't be read just now (held
+    open as it's replaced, say), so it's not known."""
+    path = folder_for(logs) / SETUPS
+    try:
+        json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return set(OLD_HINT_HOWS)
+    except (OSError, ValueError):
+        return None
     got = _hint_hows(folder_for(logs), bound)
     return set(OLD_HINT_HOWS if got is None else got)
 
