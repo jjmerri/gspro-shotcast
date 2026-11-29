@@ -161,6 +161,19 @@ def test_a_players_history_links_each_round_it_was_part_of(tmp_path):
         assert {r["session"] for r in stats_web.rounds(ro)} == {1}
 
 
+def test_a_players_short_round_is_listed_but_not_scored(tmp_path):
+    path, db = _db(tmp_path)
+    _player_round(db, "Ann", {h: PARS[str(h)] for h in range(1, 10)})       # a nine at par
+    db.execute("INSERT INTO player_rounds (session_id, ended_at, player, course, scores, hole_pars, is_league,"
+               " complete, holes_played) VALUES (1, 9999, 'Ann', 'Wynn', ?, ?, 0, 1, 4)",
+               (json.dumps({h: PARS[str(h)] - 1 for h in range(1, 5)}), json.dumps(PARS)))   # four birdies
+    db.commit()
+    with stats_web.connect(path) as ro:
+        ann = stats_web.player(ro, "Ann")
+    assert [(h["course"], h["played"], h["counts"]) for h in ann["history"]] == [("Pebble", 9, True), ("Wynn", 4, False)]
+    assert (ann["rounds"], ann["avg_to_par_9"], ann["best_to_par_9"], ann["totals"]["nines"]) == (1, 0.0, 0.0, 0.0)
+
+
 def test_context_filter_splits_league_and_practice(tmp_path):
     path, db = _db(tmp_path)
     nine = {h: PARS[str(h)] for h in range(1, 10)}

@@ -840,14 +840,16 @@ def _collect_players(db: sqlite3.Connection, ns: "N.Nights") -> dict[str, dict[s
             if h["par"] in p["by_par"]:
                 p["by_par"][h["par"]][0] += d
                 p["by_par"][h["par"]][1] += 1
-        if card["played"] and _counts(r["holes_played"] or card["played"]):
-            # A round quit part-way through contributes the nine it finished; prorating the odd holes
-            # onto a nine would rank it by a score nobody shot. Older rows have no stored nine.
-            per_nine = r["nine_to_par"] if "nine_to_par" in r.keys() and r["nine_to_par"] is not None \
-                else card["to_par"] * 9.0 / card["played"]
+        if card["played"]:
+            # Every round with a hole scored is listed; only one of nine holes or more counts in the
+            # scoring (a short game scored per nine would read as a score nobody shot). A round quit
+            # part-way through contributes the nine it finished. Older rows have no stored nine.
+            counts = _counts(r["holes_played"] or card["played"])
+            per_nine = None if not counts else r["nine_to_par"] if "nine_to_par" in r.keys() \
+                and r["nine_to_par"] is not None else card["to_par"] * 9.0 / card["played"]
             p["rounds"].append((r["ended_at"], r["id"], per_nine, ns.date[r["session_id"]], r["course"],
                                 card["played"], card["gross"], card["to_par"],
-                                round_of(r["session_id"], r["course"], r["ended_at"])))
+                                round_of(r["session_id"], r["course"], r["ended_at"]), counts))
     in_round = None
     putt_lo = [0.0, *(e / 3.0 for e in PUTT_EDGES)]
     for r in db.execute(
@@ -911,7 +913,7 @@ def _collect_players(db: sqlite3.Connection, ns: "N.Nights") -> dict[str, dict[s
 
 def _player(name: str, m: dict[str, Any], gimme_ft: float | None) -> dict[str, Any]:
     """players()' row for a player, from their counts (_players_merged)."""
-    nines = [r[2] for r in m["rounds"]]
+    nines = [r[2] for r in m["rounds"] if r[9]]
     tot = {k: m[k] for k in _RATES}
     fir = m["fir"]
     holes, birdies, pars_made, bogeys, doubles = m["outcomes"]
@@ -930,8 +932,9 @@ def _player(name: str, m: dict[str, Any], gimme_ft: float | None) -> dict[str, A
         "birdie_pct": _pct(birdies, holes), "par_pct": _pct(pars_made, holes),
         "bogey_pct": _pct(bogeys, holes), "double_pct": _pct(doubles, holes),
         "par_avg": {str(k): round(v[0] / v[1], 2) if v[1] else None for k, v in by_par.items()},
-        "history": [{"date": d, "course": course, "played": played, "gross": gross, "to_par": to_par, "round": rnd}
-                    for _, _, _, d, course, played, gross, to_par, rnd in m["rounds"]],
+        "history": [{"date": d, "course": course, "played": played, "gross": gross, "to_par": to_par, "round": rnd,
+                     "counts": counts}
+                    for _, _, _, d, course, played, gross, to_par, rnd, counts in m["rounds"]],
         # The counts behind the rates, so the page can pool any group of players (the league average).
         "totals": {"nines": sum(nines), "putts": list(tot["putts"]),
                    "outcomes": [birdies, pars_made, bogeys, doubles],
