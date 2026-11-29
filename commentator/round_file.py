@@ -64,6 +64,15 @@ HOLED = 7                  # HoleResult once the ball is in (or conceded)
 # score marks the last stroke holed where the ball lay (0.6 m to 44 m off, Dinosaur Mountain 11-19).
 AT_CUP_M = 0.15
 PATH_STEP_M = 0.5          # points closer than this to the last one kept are dropped
+# activeShot.sd.TDmaterial: the surface of the first touchdown, as SURFACES' codes. GSPro gives rocks
+# the same concrete material as its cart paths, so the bounce itself tells them apart (rock_kick).
+CONCRETE = 4
+# The first bounce's push on the ball, off straight back along its line: on turf (~170 landings, Tot
+# Hill Farm 2026-11-28) it stayed within 14 degrees and on the cart path 0; rocks pushed it 21 to 53
+# (or sent it back, or were met climbing: rock_kick), every one of 9 checked against the video.
+ROCK_SIDEWAYS_DEG = 17.0
+ROCK_MIN_SPEED = 1.0       # m/s across the ground coming in, below which the ball's line can't be read
+ROCK_MIN_PUSH = 0.5        # m/s of push across the ground, below which its direction can't be read
 ARCHIVE_DIR = "round-files"   # under log_dir: a copy of the file from each round's end (see archive)
 KEEP_ARCHIVES = 200
 # A file last written this long before the round started is an earlier round's, left over (the round
@@ -106,6 +115,8 @@ class Track:
                                  # maximum score (written as dropped, isHoled and the putter all the same)
     ending_code: int | None = None   # EndingSurface as GSPro wrote it (SURFACES names it)
     club: str | None = None      # ClubIndex as the booth's code (CLUBS)
+    landed_code: int | None = None   # TDmaterial: the first touchdown's surface (SURFACES' codes)
+    rock_kick: bool | None = None    # a concrete landing's bounce was off rocks, not a cart path (rock_kick)
 
     @property
     def carry_yards(self) -> float | None:
@@ -148,6 +159,38 @@ def _thin(points: list) -> list:
     return out
 
 
+def rock_kick(flight: list[tuple[float, ...]], land: Point | None,
+              roll: list[tuple[float, float, float, float]]) -> bool | None:
+    """For a ball that first came down on concrete (GSPro's material for both its cart paths and its
+    rocks): whether that bounce was off a rock, from the ball's velocity either side of it, the timed
+    flight's (unthinned) last step and the roll's first. A flat path only ever pushes the ball back
+    along its line; a rock pushes it sideways (ROCK_SIDEWAYS_DEG), sends it back the way it came, or is
+    met while the ball is still climbing (a flat path can't be, short of one climbing faster than the
+    ball; on turf an upslope can, so this is for concrete alone). None where it can't say (no flight or
+    roll, or too little speed across the ground to have a line)."""
+    if land is None or len(flight) < 2 or len(roll) < 2:
+        return None
+    # (the last full step: the touchdown is usually part of the way into the one after it)
+    a, b = flight[-2], flight[-1]
+    if len(a) < 4 or len(b) < 4 or (dt_in := b[3] - a[3]) <= 0 or (dt_out := roll[1][3] - roll[0][3]) <= 0:
+        return None
+    vin = [(b[i] - a[i]) / dt_in for i in range(3)]
+    past = (land[0] - b[0]) * (b[0] - a[0]) + (land[2] - b[2]) * (b[2] - a[2]) > 0
+    if vin[1] > 0 and not (past and land[1] < b[1]):   # (a ball that crested past its last point came down)
+        return True
+    vout = [(roll[1][i] - roll[0][i]) / dt_out for i in range(3)]
+    inx, inz, outx, outz = vin[0], vin[2], vout[0], vout[2]
+    if math.hypot(inx, inz) < ROCK_MIN_SPEED:
+        return None
+    if inx * outx + inz * outz < 0:
+        return True
+    px, pz = outx - inx, outz - inz
+    if math.hypot(px, pz) < ROCK_MIN_PUSH:
+        return False
+    off_back = math.degrees(abs((math.atan2(px, pz) - math.atan2(-inx, -inz) + math.pi) % (2 * math.pi) - math.pi))
+    return off_back >= ROCK_SIDEWAYS_DEG
+
+
 def tracks(entries: list[dict]) -> list[Track]:
     """A Track for each stroke the players hit (not a penalty's entry, a mulligan's taken-back stroke or
     the copy GSPro adds when a ball drops), in the file's order."""
@@ -183,6 +226,7 @@ def tracks(entries: list[dict]) -> list[Track]:
         for q in sd.get("path") or []:
             if (p := _xyz((q or {}).get("pos"))) and isinstance(q.get("time"), (int, float)):
                 roll.append((*p, float(q["time"])))
+        td = sd.get("TDmaterial")
         t = Track(shot_id=str(e["ShotID"]), round_id=e.get("RoundID"), course_key=e.get("CourseKey"),
                   player=str(e["PlayerName"]), hole=hole + 1, shot_number=number,
                   ball_speed=float(launch.get("sp") or e.get("BallSpeed") or 0.0), putt=None if sd.get("isPutt") is None else bool(sd["isPutt"]),
@@ -196,7 +240,9 @@ def tracks(entries: list[dict]) -> list[Track]:
                   penalty_kind=PENALTY_KINDS.get(pen), in_cup=not picked and bool(sd.get("isHoled")),
                   dropped=dropped and not picked, picked_up=picked,
                   ending_code=e.get("EndingSurface") if isinstance(e.get("EndingSurface"), int) else None,
-                  club=CLUBS.get(e.get("ClubIndex")) if isinstance(e.get("ClubIndex"), int) else None)
+                  club=CLUBS.get(e.get("ClubIndex")) if isinstance(e.get("ClubIndex"), int) else None,
+                  landed_code=td if isinstance(td, int) and flight else None,
+                  rock_kick=rock_kick(flight, land, roll) if flight and td == CONCRETE else None)
         out.append(t)
     return out
 

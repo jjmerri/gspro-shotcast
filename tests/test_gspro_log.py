@@ -783,9 +783,16 @@ def test_a_kick_off_the_cart_path_is_a_fact():
             s.apply(ev)
     me = SimpleNamespace(gspro=s)
     facts = asyncio.run(Engine._kick_facts(me, s.fires, "rough", False, wait=0))
-    assert facts and "cart path" in facts[0] and "rough" in facts[0]
+    assert facts and "cart path or rocks" in facts[0] and "rough" in facts[0]   # no round file: neither named
     assert asyncio.run(Engine._kick_facts(me, s.fires, "cart path", False, wait=0)) == []
     assert asyncio.run(Engine._kick_facts(me, s.fires, "rough", True, wait=0)) == []
+
+    from commentator import round_file
+    track = lambda kick: SimpleNamespace(landed_code=round_file.CONCRETE, rock_kick=kick)
+    rocks = asyncio.run(Engine._kick_facts(me, s.fires, "rough", False, wait=0, track=track(True)))
+    assert "rocks" in rocks[0] and "cart path" not in rocks[0]
+    path = asyncio.run(Engine._kick_facts(me, s.fires, "rough", False, wait=0, track=track(False)))
+    assert "the cart path" in path[0] and "rocks" not in path[0]
 
 
 def test_a_4_0_out_of_bounds_is_called_on_its_own_shot():

@@ -226,9 +226,11 @@ class ShotReadsMixin:
             aired(kept)
 
     async def _kick_facts(self, fire: int | None, lie: str | None, is_putt: bool, wait: float = 0.5,
-                          wood_tree: bool = False) -> list[str]:
-        """A fact when the ball came down on the cart path (or a man-made structure) and bounced on to
-        rest somewhere else. GSPro logs the landing surface as the ball settles, so give it a moment."""
+                          wood_tree: bool = False, track: round_file.Track | None = None) -> list[str]:
+        """A fact when the ball came down on the cart path, rocks (or a man-made structure) and bounced on
+        to rest somewhere else. GSPro logs the landing surface as the ball settles, so give it a moment.
+        GSPro's rocks are the same concrete as its cart paths: the shot's stroke from the round file
+        (`track`) tells them apart by the bounce (round_file.rock_kick); without it, neither is named."""
         if is_putt or fire is None or not lie:
             return []
         deadline = time.monotonic() + wait
@@ -237,8 +239,17 @@ class ShotReadsMixin:
         landed = MATERIAL_TO_LIE.get(self.gspro.fire_info(fire).get("landed") or "")
         if landed not in ("cart path", "structure") or landed == lie.lower() or wood_tree:
             return []   # wood that was a tree is _tree_facts' to call
-        what = "the cart path" if landed == "cart path" else "something man-made (a bridge, steps or a wall)"
-        return [f"The ball landed on {what} and kicked off it, finishing in the {lie}. That bounce is "
+        if landed == "structure":
+            return [f"The ball landed on something man-made (a bridge, steps or a wall) and kicked off it, "
+                    f"finishing in the {lie}. That bounce is worth a word."]
+        rock = track.rock_kick if track is not None and track.landed_code == round_file.CONCRETE else None
+        if rock:
+            return [f"The ball came down on rocks and ricocheted off them, finishing in the {lie}. That "
+                    f"bounce is worth a word."]
+        if rock is None:
+            return [f"The ball landed on something hard, the cart path or rocks (which isn't known: don't "
+                    f"name either), and kicked off it, finishing in the {lie}. That bounce is worth a word."]
+        return [f"The ball landed on the cart path and kicked off it, finishing in the {lie}. That bounce is "
                 f"worth a word."]
 
     async def _penalty_shot_facts(self, fire: int | None, shot: Shot, tags: list[str],

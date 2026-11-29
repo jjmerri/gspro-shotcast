@@ -863,8 +863,9 @@ class ShotMixin:
             tags = [*tags, "green_chip"]
         if replay_facts:
             score = max(score, c.interest_threshold)   # the mulligan gets its word
-        if kick := await self._kick_facts(fire, hud.lie, shot.is_putt, wood_tree=wood_tree):
-            score = max(score, c.interest_threshold)   # a bounce off the cart path gets its word
+        if kick := await self._kick_facts(fire, hud.lie, shot.is_putt, wood_tree=wood_tree,
+                                          track=file_track if file_ours else None):
+            score = max(score, c.interest_threshold)   # a bounce off the cart path or rocks gets its word
             replay_facts = replay_facts + kick
         if tree := self._tree_facts(fire, shot, impact, tag, wood_tree):
             score = max(score, c.interest_threshold)   # a ball knocked down by a tree gets its word

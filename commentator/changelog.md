@@ -4,6 +4,11 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.178
+
+### Booth
+- The booth can now tell a ball that bounced off rocks from one that hit the cart path (GSPro gives both the same surface), so a ricochet off the rocks is no longer called "the cart path".
+
 ## 0.1.177
 
 ### Booth

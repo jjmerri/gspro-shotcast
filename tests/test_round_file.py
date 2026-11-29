@@ -212,6 +212,30 @@ def test_a_steep_flight_keeps_its_climb_and_each_points_time_when_thinned():
     assert [round(p[3], 3) for p in flight] == [round(6.5 * i / 7, 3) for i in (0, 1, 2, 5, 6)]
 
 
+def test_a_concrete_landing_is_rocks_when_the_bounce_pushes_it_off_its_line():
+    # Coming down along +z: flat ground only pushes the ball back along its line (a cart path); a rock
+    # pushes it sideways, sends it back, or is met while the ball is still climbing.
+    def landing(roll, flight=((0, 0, 1), (0, 10, 6), (0, 20, 1)), td=round_file.CONCRETE):
+        e = _entry(2, (0, 0), roll[-1][:2], sp=60.0, flight=flight, land=flight[-1], roll=roll)
+        e["activeShot"]["sd"]["TDmaterial"] = td
+        return round_file.tracks([e])[0]
+
+    path = landing([(0, 20), (0, 20.2), (0, 20.4)])
+    assert path.landed_code == round_file.CONCRETE and path.rock_kick is False
+    assert landing([(0, 20), (0.8, 20.3), (1.6, 20.6)]).rock_kick is True    # kicked off to the side
+    assert landing([(0, 20), (0, 19.8), (0, 19.6)]).rock_kick is True        # sent back toward the player
+    assert landing([(0, 20), (0, 20.3)], flight=((0, 0, 1), (0, 10, 2), (0, 20, 3))).rock_kick is True   # met climbing
+    crested = _entry(2, (0, 0), (0, 20.6), sp=60.0, flight=[(0, 0, 0.9), (0, 10, 0.995), (0, 20, 1.0)],
+                     land=(0, 21, 0.97), roll=[(0, 21, 0.97), (0, 21.2, 0.97)])
+    crested["activeShot"]["sd"]["TDmaterial"] = round_file.CONCRETE
+    assert round_file.tracks([crested])[0].rock_kick is False   # over the top past its last point
+    early = _entry(2, (0, 0), (0, 0.9), sp=20.0, flight=[(0, 0, 0.1), (0, 2, 0.9)], land=(0, 0.2, 0.15),
+                   roll=[(0, 0.2, 0.15), (0, 0.5, 0.3)])   # (a rock met in the first step: short of it)
+    early["activeShot"]["sd"]["TDmaterial"] = round_file.CONCRETE
+    assert round_file.tracks([early])[0].rock_kick is True
+    assert landing([(0, 20), (0.8, 20.3)], td=2).rock_kick is None           # turf: not asked
+
+
 def test_a_stroke_is_not_matched_to_another_courses_shot(tmp_path):
     st = _season(tmp_path)
     elsewhere = {**DRIVE, "ShotID": "elsewhere", "CourseKey": "other_hills_gsp"}
