@@ -9,7 +9,9 @@ A round is sent ONCE, when it's done: finished or abandoned, and quiet (what it 
 changed for QUIET_S, or CEILING_S after it was first seen over, whatever), as one body of its rows, with
 the booth's decision as a hint (`round.league`, cloud_league.hint: the league and week it picked from the
 account's leagues, or "not a league round"; none when it couldn't decide, or had no league to decide
-by). The cloud decides a round's league: it takes the booth's first decision only where nothing better
+by; for a round the players were asked about and nobody answered, "unanswered", only to a server
+whose sync listed it, and once more without it should the server refuse it all the same: `_send`).
+The cloud decides a round's league: it takes the booth's first decision only where nothing better
 is known (shotcast-cloud's league-setup.md, "Which league a round counts for"). From then on the round is
 the cloud's: nothing that changes here afterwards (a startup repair, a round GSPro takes up again)
 is sent, and corrections are made in the cloud.
@@ -136,6 +138,15 @@ class Pace:
         self.stood: dict[str, tuple[str, float]] = {}  # round -> (what it would send: _signature; since when)
         self.retry: dict[str, float] = {}              # round -> not tried again before
         self.hold: float | None = None                 # nothing at all is sent before (the API's 429)
+        # The server takes an `unanswered` league hint: its last sync listed it (set by each drain),
+        # and it hasn't refused one this run (a server rolled back since: _send).
+        self.hint_unanswered = False
+        self.unanswered_refused = False
+
+    @property
+    def unanswered(self) -> bool:
+        """A round asked about and not answered goes up with its `unanswered` hint (cloud_league.hint)."""
+        return self.hint_unanswered and not self.unanswered_refused
 
     def clock(self) -> float:
         return _monotonic()
@@ -385,10 +396,11 @@ def _course_card(tees: list[dict[str, Any]], folder: str | None,
     }
 
 
-def body(db: sqlite3.Connection, uuid: str) -> tuple[dict[str, Any], int] | None:
+def body(db: sqlite3.Connection, uuid: str, unanswered: bool = False) -> tuple[dict[str, Any], int] | None:
     """A record's v1 body and the gen it was read at, or None if the record is gone. Local integer ids
     become uids or are dropped. The round's league is the booth's decision, as a hint the cloud may
-    take or not (cloud_league.hint); none when it had none to make.
+    take or not (cloud_league.hint); none when it had none to make (`unanswered`: the server takes
+    a hint that the players were asked and didn't answer).
 
     A player is named in one place, their slot (erasing an account in the cloud takes the name from
     its slot). So a shot and a card say whose they are by `slot_id` alone, with no `player`, and a
@@ -420,7 +432,7 @@ def body(db: sqlite3.Connection, uuid: str) -> tuple[dict[str, Any], int] | None
         lengths = _rows(db, "SELECT tee, yards, holes FROM tee_lengths WHERE course = ? COLLATE NOCASE ORDER BY tee",
                         rec["course"])
         folder = db.execute("SELECT folder FROM round_folders WHERE record_uuid = ?", (uuid,)).fetchone()
-        league = cloud_league.hint(db, uuid, slots)   # (the booth's decision, kept with the record)
+        league = cloud_league.hint(db, uuid, slots, unanswered)   # (the booth's decision, kept with the record)
         layouts = _rows(db, "SELECT * FROM hole_layouts WHERE course IN (SELECT DISTINCT course FROM shots"
                             " WHERE record_uuid = ?) COLLATE NOCASE ORDER BY id", uuid)
         # (The next round's first shot in the same sessions: a layout logged after it is that round's.)
@@ -562,7 +574,7 @@ def _watch(db: sqlite3.Connection, pace: Pace, rows: list[sqlite3.Row]) -> set[s
             continue   # (not sent before its wait is over: looked at again then, as it's built)
         try:
             claim_codes(db, r["uuid"])   # (before its body is first read: the hashes are part of it)
-            got = body(db, r["uuid"])
+            got = body(db, r["uuid"], pace.unanswered)
             if got is not None:
                 pace.note(r["uuid"], _signature(got[0]))
         except Exception:   # noqa: BLE001 - a damaged row, a value that can't be sent
@@ -580,7 +592,7 @@ def _build(db: sqlite3.Connection, uuid: str, pace: Pace, settle: float) -> byte
     the ceiling has passed)."""
     claim_codes(db, uuid)   # (for a player who joined since it was last looked at: every slot sent has its hash)
     rows = rows_of(db, uuid)   # (before the body is read: a row written in between is one the marker hasn't)
-    got = body(db, uuid)
+    got = body(db, uuid, pace.unanswered)
     if got is None:
         return None
     b = got[0]
@@ -737,6 +749,14 @@ def _send(cl: Any, db: sqlite3.Connection, uuid: str, built: bytes, pace: Pace, 
         return False
     answer = _answer(r) or {}
     status, error = answer.get("status"), answer.get("error")
+    if (r.status_code, error) == (422, "invalid_body") and not pace.unanswered_refused \
+            and (without := _without_unanswered(built)) is not None:
+        # A server rolled back since its sync listed `unanswered`: the round once more without the
+        # hint, as an older server is sent it, and no more of them this run.
+        pace.unanswered_refused = True
+        log.warning("Shotcast Cloud refused round %s's unanswered league hint (HTTP 422): sent without it,"
+                    " and no more of them this run", uuid)
+        return _send(cl, db, uuid, without, pace, out)
     # The cloud's own word that it has the round: taken now, here already with these same bytes'
     # content (a lost answer, or a crash before it was noted), or here already as it was first sent
     # (it changed on this PC between two tries: a round is sent once, and stays as it first went).
@@ -775,6 +795,18 @@ def _send(cl: Any, db: sqlite3.Connection, uuid: str, built: bytes, pace: Pace, 
     return refused
 
 
+def _without_unanswered(built: bytes) -> bytes | None:
+    """A round's bytes with no league hint, when the bytes carried an `unanswered` one; else None."""
+    try:
+        b = json.loads(gzip.decompress(built))
+    except (OSError, ValueError):
+        return None
+    league = b.get("round", {}).get("league") if isinstance(b, dict) else None
+    if not isinstance(league, dict) or league.get("how") != "unanswered":
+        return None
+    return encode(b | {"round": b["round"] | {"league": None}})
+
+
 def lock_path(db_path: str) -> Path:
     return Path(db_path).with_name(Path(db_path).name + ".upload.lock")
 
@@ -787,6 +819,7 @@ def drain(cl: Any, db_path: str, pace: Pace | None = None, settle: float = CEILI
     test). One drain at a time across processes: waits `wait` seconds for another to finish, then
     TimeoutError. Raises NotThisPairing when the file isn't bound to `cl`'s pairing, Blocked when the
     cloud refuses this PC, NotPaired / PairingChanged when the stored pairing isn't `cl`'s any more."""
+    from . import cloud_leagues
     from .cloud import folder_identity, home_for
     from .locks import file_lock
 
@@ -799,7 +832,9 @@ def drain(cl: Any, db_path: str, pace: Pace | None = None, settle: float = CEILI
         try:
             if bound(db) != key:
                 raise NotThisPairing(f"{db_path} isn't bound to this pairing; nothing sent")
-            return _drain(cl, db, Pace() if pace is None else pace, settle)
+            pace = Pace() if pace is None else pace
+            pace.hint_unanswered = "unanswered" in cloud_leagues.hint_hows(Path(db_path).parent, cl.bound)
+            return _drain(cl, db, pace, settle)
         finally:
             db.close()
 

@@ -26,6 +26,10 @@ that stopped between the two writes is put right first thing at the next (`_sett
 `settings_revision` moving fetches `GET /api/settings`, kept as `settings.json` beside the folder.
 A failure there keeps the last good copy and doesn't stop the leagues'.
 
+**The hint's `how`s** the server takes (the sync's `hint_hows`; one without it takes `auto` and
+`asked`) are kept in setups.json too (`hint_hows`), for the uploader: it sends `unanswered` only to
+a server that listed it (cloud_league.hint). A failed sync keeps the last word.
+
 **A league's seasons part** (its earlier seasons, for the booth's league history; shotcast-cloud's
 docs/dev/league-seasons.md, A4), with league play and the Booth: fetched when the sync's
 `seasons_generation` moves (`GET /api/devices/leagues/{id}/seasons`, with its ETag), kept as
@@ -86,6 +90,7 @@ SETUP_FORMAT = 1                    # GET /api/setup's `format`: another is igno
 PACK_FORMAT = 1                     # the pack's `v`: another is ignored
 SEASONS_FORMAT = 1                  # the seasons part's `v`: another is ignored
 SYNC_PATH = "/api/sync"
+OLD_HINT_HOWS = ("auto", "asked")   # what a server whose sync has no `hint_hows` takes
 AGE_DAYS = 30                       # a league's copies not known current this long are dropped
 CALL_S = 10.0                       # a call's longest
 GAP_S = 60.0                        # at most one sync in this long
@@ -174,8 +179,37 @@ def _setups(folder: Path, bound: list | tuple | None, strict: bool = False) -> d
     return {k: v for k, v in got["leagues"].items() if _ID.match(k) and isinstance(v, dict)}
 
 
-def _save(folder: Path, bound: list | tuple, leagues: dict[str, dict[str, Any]]) -> None:
-    _write(folder / SETUPS, {"v": FORMAT, "bound": list(bound), "leagues": leagues})
+def _save(folder: Path, bound: list | tuple, leagues: dict[str, dict[str, Any]],
+          hint_hows: list[str] | None = None) -> None:
+    """setups.json written whole. `hint_hows` None: the ones the file has stay."""
+    if hint_hows is None:
+        hint_hows = _hint_hows(folder, bound)
+    _write(folder / SETUPS, {"v": FORMAT, "bound": list(bound), "leagues": leagues}
+           | ({"hint_hows": hint_hows} if hint_hows is not None else {}))
+
+
+def _hint_hows(folder: Path, bound: list | tuple) -> list[str] | None:
+    """The hint `how`s kept for this pairing (none kept: None)."""
+    got = _read(folder / SETUPS)
+    if not isinstance(got, dict) or got.get("v") != FORMAT or got.get("bound") != list(bound):
+        return None
+    hows = got.get("hint_hows")
+    return [h for h in hows if isinstance(h, str)] if isinstance(hows, list) else None
+
+
+def hint_hows(logs: str | Path, bound: list | tuple) -> set[str]:
+    """The upload hint's `how`s the server said it takes at the last sync that went through (none
+    kept: what every server takes)."""
+    got = _hint_hows(folder_for(logs), bound)
+    return set(OLD_HINT_HOWS if got is None else got)
+
+
+def check_hint_hows(answer: dict[str, Any]) -> list[str]:
+    """The sync answer's `hint_hows`: what an older server takes when it doesn't list them."""
+    got = answer.get("hint_hows")
+    if not isinstance(got, list):
+        return list(OLD_HINT_HOWS)
+    return sorted({h for h in got if isinstance(h, str)})
 
 
 def _pack_of(folder: Path, league: str) -> dict[str, Any] | None:
@@ -481,6 +515,7 @@ def _sync(cl: Any, folder: Path, asked: set[str], now: Callable[[], float], hold
         _settings_alone(cl, folder.parent, done)   # (the booth settings aren't the leagues' file's)
         raise
     done.dropped += _age(folder, leagues, now())
+    hows = _hint_hows(folder, bound)   # (kept as it was unless this sync's answer comes)
     try:
         r = _get(cl, SYNC_PATH)
         if r.status_code != 200:
@@ -488,6 +523,7 @@ def _sync(cl: Any, folder: Path, asked: set[str], now: Callable[[], float], hold
                              f"{_message(r)})")
         answer = _json(r, "the sync answer")
         play, listed = check_sync(answer)
+        hows = check_hint_hows(answer)
         for league in list(leagues):
             lg = listed.get(league)
             if not play or lg is None or lg["status"] != "active" or lg["setup_revision"] < 1:
@@ -506,7 +542,7 @@ def _sync(cl: Any, folder: Path, asked: set[str], now: Callable[[], float], hold
         _settings(cl, folder.parent, answer.get("settings_revision"), done)
     finally:
         if leagues or folder.exists():   # (no folder made for none)
-            _save(folder, bound, leagues)
+            _save(folder, bound, leagues, hows)
             _tidy(folder, leagues)
     done.pairs = len(kept(folder.parent, bound, now()))
     return done

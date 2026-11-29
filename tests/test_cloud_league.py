@@ -345,13 +345,14 @@ async def _start(e, player_text="MikeD E Shot 1 400.3 YDS", course="Pebble Beach
     return e.round
 
 
-def _hint(e, r):
-    """The round's upload body's `round.league`, as the uploader reads the season file."""
+def _hint(e, r, unanswered=False):
+    """The round's upload body's `round.league`, as the uploader reads the season file (`unanswered`:
+    the server's sync listed that hint)."""
     from commentator import cloud_rounds
 
     e.store.db.executescript(cloud_rounds.TABLES)
     e.store.db.commit()
-    return cloud_rounds.body(e.store.db, r.uuid)[0]["round"]["league"]
+    return cloud_rounds.body(e.store.db, r.uuid, unanswered)[0]["round"]["league"]
 
 
 async def test_a_decided_round_is_kept_with_its_record_and_sent_as_the_hint(tmp_path):

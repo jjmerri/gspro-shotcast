@@ -188,7 +188,9 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   screen (`popup.Choice`): their answer decides it (the league's week from then on, a misread name
   taken as the member for the round, or practice), and no answer by the round's end leaves it
   undecided. The decision is kept with the round record (`cloud_league_decisions`, with how it was
-  made) and sent as the upload's `round.league` hint. Which past rows are league rounds is decided in
+  made) and sent as the upload's `round.league` hint; asked and unanswered, as `unanswered` (the
+  leagues asked, no decision: their admins place it) to a server whose sync lists that hint, else
+  none (a server rolled back since that refuses it gets the round once more without it). Which past rows are league rounds is decided in
   the history views from the leagues read (`Store.history_leagues`): with none, every row is
   practice; with one, the cloud's rows as it says, this PC's own by the packs' word on their round,
   else the booth's decision, and a league round's side read by the league's team and player names.
