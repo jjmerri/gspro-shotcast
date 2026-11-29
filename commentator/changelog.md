@@ -8,6 +8,7 @@ stats page and in the app; "Booth" items only in the app. Plain words, one line 
 
 ### Booth
 - The booth can now tell a ball that bounced off rocks from one that hit the cart path (GSPro gives both the same surface), so a ricochet off the rocks is no longer called "the cart path".
+- When a player drops out partway through a round (renamed "Empty Slot" on GSPro's Players screen), the booth now notices: it stops talking about them as if they were still playing, and the shots and scores of the players who move up into their slot go to the right people.
 
 ## 0.1.177
 
