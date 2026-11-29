@@ -648,6 +648,7 @@ async def test_the_engines_hooks_reach_the_syncs(tmp_path, paired_up, monkeypatc
     e._sync_leagues("setup screen", ["Ann"])
     assert e._league_syncs.task is not None and e._league_syncs.task.debounced and e._league_syncs.key == ("Ann",)
     await _until(lambda: _pairs(prof) == {L1: (1, 1, 1)})
+    await _until(lambda: e._league_syncs.task.done())   # (a want while a sync is under way stands down)
     lg.leagues[L1]["gen"] += 1
     e._leagues_after_upload()
     await _until(lambda: _pairs(prof) == {L1: (1, 1, 2)})
