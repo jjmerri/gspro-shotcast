@@ -474,6 +474,7 @@ def test_the_paired_config_is_built_from_the_allow_list_and_works_in_the_profile
     assert not booth.backup.s3 and booth.backup.dir is None
     assert booth.backup.enabled and (booth.backup.daily, booth.backup.weekly) == (7, 0)   # (the cloud has the rest)
     assert (cfg.backup.daily, cfg.backup.weekly) == (14, 4)   # (the config it was built from: as it was)
+    assert booth.minimap.via == "openrouter" and cfg.minimap.via == "typesafe"   # (paired: OpenRouter's key)
     assert not booth.live.enabled and not booth.live.local_keep_days and not booth.live.with_rounds
     assert not booth.chat.enabled and booth.chat.table is None and not booth.chat.alerts
     assert not booth.squabbit.enabled and not booth.booking.enabled and booth.notify.provider == "none"
@@ -1562,3 +1563,13 @@ def test_an_install_id_thats_there_but_empty_or_not_text_is_refused(monkeypatch)
         (cloud.root() / cloud.INSTALL_ID).write_bytes(damage)
         with pytest.raises(cloud.CloudError, match="can't be told"):
             cloud.machine_id()
+
+
+def test_a_profile_that_names_the_minimaps_route_keeps_it(tmp_path, api):
+    """OpenRouter is only the paired default: a profile config that says `minimap.via` keeps its choice."""
+    prof = paired(api)
+    from commentator.config import Config
+    cfg = Config.model_validate({"minimap": {"via": "typesafe"}})
+    assert cloud.booth_config(cfg, prof).minimap.via == "typesafe"
+    assert cloud.booth_config(Config(), prof).minimap.via == "openrouter"
+    assert cloud.booth_config(Config(), None).minimap.via == "typesafe"   # (self-hosted: as before)
