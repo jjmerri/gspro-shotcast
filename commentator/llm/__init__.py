@@ -11,6 +11,10 @@ def build_llm(cfg: LLMConfig) -> LLMClient:
         from .openai_client import OpenAIClient
 
         return OpenAIClient(cfg)
+    if cfg.provider == "openrouter":
+        from .openrouter_client import OpenRouterClient
+
+        return OpenRouterClient(cfg)
     from .ollama_client import OllamaClient
 
     return OllamaClient(cfg)

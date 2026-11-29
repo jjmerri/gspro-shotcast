@@ -60,6 +60,24 @@ llm:
   # closer: { provider: anthropic, model: claude-opus-5-5, effort: low, max_tokens: 2000 }
   # chat:   { provider: anthropic, model: claude-sonnet-5-5, effort: low, max_tokens: 700 }
 
+  # --- Alternative: one key for every model (OpenRouter) ---------------------
+  # Every call through OpenRouter (https://openrouter.ai), so .env needs only OPENROUTER_API_KEY for
+  # the text (the voices keep their own keys). `model` is OpenRouter's vendor/model id (its model
+  # list has the exact names; Claude's use dots, e.g. claude-haiku-5.5). `openrouter` is its provider
+  # routing, passed as is: `order` picks which host serves the model, `allow_fallbacks: false` keeps
+  # it there, and `require_parameters: true` skips hosts that can't do strict JSON output. A service
+  # tier is sent only when set. Replace the blocks above (and add `chat`, `news` as needed).
+  # live:    { provider: openrouter, model: openai/gpt-6-luna, effort: none, service_tier: fast, max_tokens: 400,
+  #            openrouter: { order: [openai], require_parameters: true } }
+  # flight:  { provider: openrouter, model: openai/gpt-6-luna, effort: none, service_tier: fast, max_tokens: 900,
+  #            openrouter: { order: [openai], require_parameters: true } }
+  # preshot: { provider: openrouter, model: anthropic/claude-haiku-5.5, effort: low, vision: true, max_tokens: 900,
+  #            openrouter: { order: [anthropic], require_parameters: true } }
+  # opener:  { provider: openrouter, model: openai/gpt-6.2-sol, effort: low, service_tier: fast }
+  # closer:  { provider: openrouter, model: openai/gpt-6.2-sol, effort: low, max_tokens: 2000 }
+  # news:    { provider: openrouter, model: openai/gpt-6.2-sol, effort: low, max_tokens: 2000 }
+  # chat:    { provider: openrouter, model: openai/gpt-6.2-sol, effort: low, max_tokens: 700 }
+
   # --- Local alternative: models on the PC itself (no per-token cost) --------
   # Install Ollama (https://ollama.com), `ollama pull qwen3:8b`, then replace the blocks above.
   # Quality and speed are well below the cloud mix; the pre-shot hazard look needs a vision model
@@ -262,6 +280,7 @@ trivia:
 # Needs `pip install -e ".[jev]"` and TYPESAFE_API_KEY; falls back to `preshot` if Jev fails.
 minimap:
   provider: llm
+  # via: typesafe        # Jev through TypeSafe (TYPESAFE_API_KEY) or openrouter (OPENROUTER_API_KEY)
   # threshold: 0.7       # how sure Jev must be before a hazard becomes a fact
   # sand_threshold: 0.85 # how sure Jev must be that a sand-coloured patch is a bunker
   # tree_threshold: 0.85 # ... that a leafy patch near the line is a tree

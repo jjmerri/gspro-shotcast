@@ -143,6 +143,33 @@ async def test_each_jev_request_is_logged_with_its_tokens_and_cost(tmp_path):
     assert "typesafe $0.00" in summarize(str(tmp_path))
 
 
+async def test_jev_via_openrouter_sends_images_inline_and_asks_jev_latest(tmp_path, monkeypatch):
+    import base64
+
+    from commentator.config import MinimapConfig
+    from commentator.usage import UsageLog
+
+    class InlineJev(FakeJev):
+        async def system_one(self, state, questions, model=None, extra_headers=None, extra_body=None):
+            assets = extra_body["assets"]
+            assert set(assets) == {str(img) for img in state.values()}
+            assert all(base64.b64decode(a["data_base64"]) == img.data and a["format"] == "jpeg"
+                       for a, img in zip((assets[str(i)] for i in state.values()), state.values()))
+            return await super().system_one(state, questions, model, extra_headers)
+
+    fake = InlineJev()
+    cfg = MinimapConfig(provider="jev", via="openrouter")
+    await JevMinimap(cfg, client=fake, usage=UsageLog(str(tmp_path))).read(Image.new("RGB", (170, 310)))
+    assert {c[0] for c in fake.calls} == {"jev-latest"}   # OpenRouter has no jev-preview
+    assert cfg.box_model == "jev-preview"   # the config keeps it for a switch back to typesafe
+    rows = [json.loads(l) for l in (tmp_path / "usage.jsonl").read_text().splitlines()]
+    assert {r["provider"] for r in rows} == {"openrouter"}
+    monkeypatch.setenv("TYPESAFE_API_KEY", "k")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    assert JevMinimap.available("typesafe") is None
+    assert "OPENROUTER_API_KEY" in JevMinimap.available("openrouter")
+
+
 async def test_jev_read_skips_sides_without_a_confident_ball_and_pin():
     fake = FakeJev(box_conf=0.3)
     r = await JevMinimap(Config().minimap, client=fake).read(Image.new("RGB", (300, 500)))

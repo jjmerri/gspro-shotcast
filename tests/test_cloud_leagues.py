@@ -544,11 +544,11 @@ async def test_the_booth_syncs_at_most_once_a_minute_and_a_want_sooner_waits_for
     syncs.want("start")
     await _until(lambda: len(lg.calls) >= 1)
     await _until(lambda: syncs.task.done())
-    t = time.monotonic()
+    t = syncs.last   # (the gap runs from the first sync's start; it can take a while on a slow runner)
     for _ in range(5):
         syncs.want("course list")
     await _until(lambda: len([c for c in lg.calls if c[0] == "/api/sync"]) == 2)
-    assert time.monotonic() - t >= 0.3
+    assert time.monotonic() - t >= 0.35   # (GAP_S, less Windows' coarse clock)
     await asyncio.sleep(0.5)
     assert len([c for c in lg.calls if c[0] == "/api/sync"]) == 2   # (never on a timer)
 
@@ -648,6 +648,7 @@ async def test_the_engines_hooks_reach_the_syncs(tmp_path, paired_up, monkeypatc
     e._sync_leagues("setup screen", ["Ann"])
     assert e._league_syncs.task is not None and e._league_syncs.task.debounced and e._league_syncs.key == ("Ann",)
     await _until(lambda: _pairs(prof) == {L1: (1, 1, 1)})
+    await _until(lambda: e._league_syncs.task.done())   # (a want while a sync is under way stands down)
     lg.leagues[L1]["gen"] += 1
     e._leagues_after_upload()
     await _until(lambda: _pairs(prof) == {L1: (1, 1, 2)})

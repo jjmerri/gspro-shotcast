@@ -13,6 +13,8 @@ class LLMResult:
     cache_read_tokens: int | None = None
     cache_write_tokens: int | None = None
     latency_seconds: float = 0.0
+    # What the provider says the call cost, in USD (OpenRouter reports it); None: estimate from tokens.
+    cost_usd: float | None = None
 
 
 class LLMClient(ABC):

@@ -25,6 +25,7 @@ Only answers at or above `threshold` become facts, so a doubtful read stays sile
 """
 
 import asyncio
+import base64
 import io
 import logging
 import math
@@ -1159,6 +1160,26 @@ def _centre(box) -> tuple[float, float]:
     return ((box.left + box.right) / 2, (box.top + box.bottom) / 2)
 
 
+# OpenRouter's System One API, which the TypeSafe SDK calls as is (it appends /v1/systemone).
+OPENROUTER_BASE_URL = "https://openrouter.ai/api"
+
+
+def _key_env(via: str) -> str:
+    return "OPENROUTER_API_KEY" if via == "openrouter" else "TYPESAFE_API_KEY"
+
+
+def _inline_assets(state: dict) -> dict:
+    """The state's images as base64 `assets` entries, keyed by each image's reference. OpenRouter's System
+    One API rejects the SDK's multipart upload, and the SDK sends JSON when the body already names its assets."""
+    out = {}
+    for img in state.values():
+        data = getattr(img, "data", None)
+        if isinstance(data, (bytes, bytearray)):
+            fmt = "png" if bytes(data[:8]) == b"\x89PNG\r\n\x1a\n" else "jpeg"
+            out[str(img)] = {"type": "image", "format": fmt, "data_base64": base64.b64encode(data).decode()}
+    return out
+
+
 class JevMinimap:
     def __init__(self, cfg: MinimapConfig, client=None, usage=None) -> None:
         self.cfg = cfg
@@ -1166,29 +1187,38 @@ class JevMinimap:
         if client is None:
             from typesafe_sdk import AsyncTypeSafeClient
 
-            # Reads TYPESAFE_API_KEY.
-            client = AsyncTypeSafeClient(timeout=cfg.timeout_seconds)
+            if cfg.via == "openrouter":
+                client = AsyncTypeSafeClient(api_key=os.environ.get("OPENROUTER_API_KEY"),
+                                             base_url=OPENROUTER_BASE_URL, timeout=cfg.timeout_seconds)
+            else:
+                # Reads TYPESAFE_API_KEY.
+                client = AsyncTypeSafeClient(timeout=cfg.timeout_seconds)
         self._client = client
 
     @staticmethod
-    def available() -> str | None:
+    def available(via: str = "typesafe") -> str | None:
         """Why Jev can't run here, or None if it can."""
         try:
             import typesafe_sdk  # noqa: F401
         except ImportError:
             return "the typesafe-sdk package isn't installed (pip install -e \".[jev]\")"
-        if not os.environ.get("TYPESAFE_API_KEY"):
-            return "TYPESAFE_API_KEY isn't set"
+        if not os.environ.get(key := _key_env(via)):
+            return f"{key} isn't set"
         return None
 
     async def _ask(self, model: str, state: dict, questions: dict):
         started = time.perf_counter()
+        extra = {}
+        if self.cfg.via == "openrouter":
+            extra = {"extra_body": {"assets": _inline_assets(state)}}
+            if model == "jev-preview":
+                model = "jev-latest"
         resp = await self._client.system_one(state=state, questions=questions, model=model,
-                                             extra_headers=IMAGES_HEADER)
+                                             extra_headers=IMAGES_HEADER, **extra)
         if self.usage is not None:
             used = getattr(resp, "usage", None)
             try:
-                self.usage.record_jev("minimap", getattr(resp, "model", None) or model,
+                self.usage.record_jev("minimap", getattr(resp, "model", None) or model, self.cfg.via,
                                       getattr(used, "input_tokens", None), getattr(used, "output_tokens", None),
                                       time.perf_counter() - started)
             except Exception:

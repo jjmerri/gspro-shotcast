@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class Region(BaseModel):
@@ -193,8 +193,10 @@ class PersonaConfig(BaseModel):
 
 
 class LLMConfig(BaseModel):
-    # Cloud by default (OPENAI_API_KEY); `ollama` runs a model on the PC itself instead.
-    provider: Literal["ollama", "anthropic", "openai"] = "openai"
+    # Cloud by default (OPENAI_API_KEY); `ollama` runs a model on the PC itself instead. `openrouter`
+    # (OPENROUTER_API_KEY) reaches any vendor's model through OpenRouter: `model` is then its
+    # "vendor/model" id, e.g. openai/gpt-6-luna or anthropic/claude-haiku-5.5.
+    provider: Literal["ollama", "anthropic", "openai", "openrouter"] = "openai"
     model: str = "gpt-6-luna"
     base_url: str | None = None
     # Only send screenshots when the model can actually see them.
@@ -205,8 +207,9 @@ class LLMConfig(BaseModel):
     # xhigh, where "none" skips reasoning for the lowest latency (gpt-6.2 rejects "none": "low" is its
     # floor, and spends ~no reasoning tokens on these short replies). On Claude, "none" turns thinking off
     # (or falls back to "low" where a model can't). Higher effort trades latency for quality; for the
-    # booth's short commentary the fast settings ("none" or "low") win.
-    effort: Literal["none", "low", "medium", "high", "xhigh", "max"] | None = "none"
+    # booth's short commentary the fast settings ("none" or "low") win. "minimal" is for OpenRouter
+    # models that take it.
+    effort: Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"] | None = "none"
     # Ollama only. Thinking models (Qwen3, Gemma 4) otherwise spend the whole token budget
     # reasoning and return nothing. Harmless on models without a thinking mode.
     ollama_think: bool = False
@@ -217,7 +220,20 @@ class LLMConfig(BaseModel):
     timeout_seconds: float = 30.0
     # OpenAI only. "fast" (service_tier) buys up to 2.5x faster, more consistent latency at ~2x the
     # per-token price - trivial on gpt-6-luna, which is already cheap, so it's worth it on every call.
-    service_tier: Literal["auto", "default", "fast", "priority", "flex"] | None = "fast"
+    # OpenRouter also sells "ultrafast" and "scale" on some models.
+    service_tier: Literal["auto", "default", "fast", "priority", "flex", "ultrafast", "scale"] | None = "fast"
+    # OpenRouter only: its `provider` routing object, passed as is, e.g. {order: [anthropic],
+    # allow_fallbacks: false} to keep a Claude model on Anthropic's own servers, or
+    # {require_parameters: true} to skip hosts that can't do strict JSON output.
+    openrouter: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _openrouter_tier(self) -> "LLMConfig":
+        # The "fast" default is for OpenAI's own API. Through OpenRouter a tier is sent only when
+        # set, since most of its models and hosts sell just the standard one.
+        if self.provider == "openrouter" and "service_tier" not in self.model_fields_set:
+            self.service_tier = None
+        return self
 
 
 class LLMSection(BaseModel):
@@ -774,12 +790,17 @@ class MinimapConfig(BaseModel):
     """Where the pre-shot hazard read comes from. "llm" is the preshot vision model reading the whole
     screenshot (needs llm.preshot.vision and screen.send_images); "jev" is TypeSafe's Jev reading just
     the minimap region: about a third of a second instead of several, and it also reads the carry over
-    water and the front and back of the green. Needs the jev extra and TYPESAFE_API_KEY; if Jev fails
+    water and the front and back of the green. Needs the jev extra and TYPESAFE_API_KEY (or, with via
+    openrouter, OPENROUTER_API_KEY); if Jev fails
     or is late, the llm read is used when it's available."""
 
     provider: Literal["llm", "jev"] = "llm"
+    # Who Jev is reached through: TypeSafe itself (TYPESAFE_API_KEY), or OpenRouter's System One API
+    # (OPENROUTER_API_KEY, billed to the OpenRouter account).
+    via: Literal["typesafe", "openrouter"] = "typesafe"
     model: str = "jev-latest"
     # Finding the ball and pin dots needs Jev's Box questions, which only the preview model answers.
+    # OpenRouter has no jev-preview; its jev-latest answers them, so via openrouter asks that instead.
     box_model: str = "jev-preview"
     # A yes needs at least this probability to become a fact; a doubtful read says nothing.
     threshold: float = 0.7

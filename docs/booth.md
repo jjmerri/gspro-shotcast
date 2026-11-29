@@ -145,6 +145,19 @@ you can start with one and switch later.
 | **One key: Claude + local voices** (the commented "one key" block, plus `tts.provider: kokoro`) | Anthropic | text calls only | One account, and no voice bill, which is most of the default's cost. Kokoro voices are plainer (no delivery direction) and run on the PC's CPU next to GSPro. Claude Haiku on the fast calls kept every deadline in a scripted test round (flight branches ~2-3 s, mid-flight lines ~1 s); it hasn't had the default's live mileage |
 | **Fully local**: Ollama (`qwen3:8b`) + Kokoro | none | $0 | Nothing leaves the PC, but slower and plainer on a typical sim PC; a vision model for the hazard read needs ~8-10 GB of free VRAM next to GSPro, or go without it |
 
+**OpenRouter** (`provider: openrouter`, `OPENROUTER_API_KEY`) can serve any of the text calls,
+from any vendor, on one key and one bill: see the commented OpenRouter block in
+`config.example.yaml`. `model` is OpenRouter's `vendor/model` id, and the optional `openrouter`
+setting is its provider routing object, sent as is (e.g. `{order: [anthropic], allow_fallbacks:
+false}` to keep a Claude model on Anthropic's own servers; `require_parameters: true` to skip hosts
+that can't do strict JSON output). `effort` goes out as OpenRouter's `reasoning.effort`;
+`service_tier` only when set. Usage rows record what OpenRouter billed (with your own provider key
+in OpenRouter, its fee plus what the provider charged). OpenAI models there sometimes run on past
+their JSON reply; the client keeps just the first JSON value. It doesn't cover the voices (OpenAI,
+Google and Azure keep their own keys). The Jev minimap read can go through OpenRouter's System One
+API too: `minimap.via: openrouter` uses `OPENROUTER_API_KEY` instead of `TYPESAFE_API_KEY`, and
+a `jev-preview` box model is asked as `jev-latest` there (OpenRouter has no `jev-preview`).
+
 The voices are where the money goes, so the "one key" setup is the cheap cloud option, and it
 is the least to sign up for. Keeping OpenAI for voices only (Claude for the text) works too: put
 just the `tts` block back on `openai`.
@@ -247,7 +260,7 @@ Keeping spend in check:
 - **Voice on the PC**: Kokoro voices cost nothing per line, which removes most of the bill
   (see [Choosing a setup](#choosing-a-setup)); Ollama for the text too makes it $0.
 - **See what you actually spent.** `logs/usage.jsonl` gets a row for every model call (Jev's minimap
-  requests too, as provider `typesafe`), every voice request (`kind: tts`: time to first audio, audio length, outcome, estimated cost) and every line
+  requests too, as provider `typesafe`, or `openrouter` with `minimap.via: openrouter`), every voice request (`kind: tts`: time to first audio, audio length, outcome, estimated cost) and every line
   aired or dropped (`kind: line`: how long it waited to start). `cost` totals them per night: text
   cost by provider, voice cost, minutes voiced vs aired, voice requests that never answered, time to
   first audio and line wait (median/90th percentile), and lines dropped. The booth log also ends each

@@ -136,6 +136,7 @@ Advanced**).
 - **`.env` holds only secrets** (the Settings window's API keys go here). Keys the booth reads:
   - `ANTHROPIC_API_KEY` for Claude calls.
   - `OPENAI_API_KEY` for GPT models and the OpenAI voices.
+  - `OPENROUTER_API_KEY` for models reached through OpenRouter (`provider: openrouter`).
   - `GOOGLE_TTS_API_KEY` for the Google voices (`tts.provider: google`).
   - `AZURE_SPEECH_KEY` for the Azure voices (`tts.provider: azure`, or `azure` in `tts.fallback`).
   - `SQUABBIT_EMAIL` and `SQUABBIT_PASSWORD` for the live-handicap pull (only if

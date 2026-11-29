@@ -29,6 +29,8 @@ def model_config(base, spec: str):
     model, *rest = rest.split("+")
     # Another provider's endpoint would get this provider's key: always its default one.
     update = {"provider": provider, "model": model, "base_url": None}
+    if provider == "openrouter" and base.provider != "openrouter":
+        update["service_tier"] = None   # OpenAI's "fast" default; OpenRouter gets a tier only when given
     if rest and rest[0]:
         update["effort"] = rest[0]
     if len(rest) > 1 and rest[1]:
@@ -61,11 +63,11 @@ async def run(entries: list[dict], llms: dict) -> None:
             except Exception as ex:
                 print(f"\n-- {spec}: failed: {ex}")
                 continue
-            cost = estimate_cost(llm.model, {
+            cost = r.cost_usd if r.cost_usd is not None else estimate_cost(llm.model, {
                 "input_tokens": r.input_tokens, "output_tokens": r.output_tokens,
                 "cache_read_tokens": r.cache_read_tokens, "cache_write_tokens": r.cache_write_tokens,
-                "service_tier": llm.cfg.service_tier if llm.provider == "openai" else None})
-            price = f"~${cost:.4f}" if cost or llm.provider == "ollama" else "cost unknown"
+                "service_tier": llm.cfg.service_tier if llm.provider in ("openai", "openrouter") else None})
+            price = f"~${cost:.4f}" if cost or llm.provider == "ollama" or r.cost_usd is not None else "cost unknown"
             print(f"\n-- {spec} ({r.latency_seconds:.1f}s, {r.output_tokens} out, {price})")
             print("\n".join(lines_of(r.text)))
 
