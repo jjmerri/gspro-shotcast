@@ -475,7 +475,11 @@ def _sync(cl: Any, folder: Path, asked: set[str], now: Callable[[], float], hold
 
     done = Done()
     bound = list(cl.bound)
-    leagues = _setups(folder, bound, strict=True)   # (unreadable: nothing below runs, nothing is saved)
+    try:
+        leagues = _setups(folder, bound, strict=True)   # (unreadable: nothing below runs, nothing is saved)
+    except OSError:
+        _settings_alone(cl, folder.parent, done)   # (the booth settings aren't the leagues' file's)
+        raise
     done.dropped += _age(folder, leagues, now())
     try:
         r = _get(cl, SYNC_PATH)
@@ -518,9 +522,24 @@ def _settings(cl: Any, logs: Path, revision: Any, done: Done) -> None:
         done.settings = cloud_settings.update(cl, logs, revision)
     except (NotPaired, PairingChanged, TooOld, Unreachable):
         raise
-    except (Bad, cloud_settings.Bad, CloudError, Throttled, OSError) as e:
+    except Throttled as e:   # (the settings route's own 429: not the leagues')
+        done.settings_failed = f"Shotcast Cloud: this PC's settings allowance is spent; asking again in {int(e.wait)}s"
+        log.warning("%s", done.settings_failed)
+    except (Bad, cloud_settings.Bad, CloudError, OSError) as e:
         done.settings_failed = str(e)
         log.warning("Shotcast Cloud: the booth settings not brought up to date (the last good copy stays): %s", e)
+
+
+def _settings_alone(cl: Any, logs: Path, done: Done) -> None:
+    """The kept leagues can't be read: the sync asked all the same, for the booth settings only."""
+    from .cloud import CloudError
+
+    try:
+        r = _get(cl, SYNC_PATH)
+        if r.status_code == 200 and isinstance(got := _json(r, "the sync answer"), dict):
+            _settings(cl, logs, got.get("settings_revision"), done)
+    except (Bad, CloudError, Throttled) as e:   # (the leagues' own failure is the one raised)
+        log.warning("Shotcast Cloud: the booth settings not brought up to date: %s", e)
 
 
 def _newest(entry: dict[str, Any]) -> int:

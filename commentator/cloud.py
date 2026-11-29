@@ -871,11 +871,14 @@ def booth_config(cfg: Any, prof: Profile | None, replay: bool = False) -> Any:
     With it on, the booth reads and answers the cloud's chat (cloud_chat), at the chat's defaults.
     The booth settings kept from the website (cloud_settings), once there are any, are laid over the
     profile config's website-owned settings first (the chat's among them; it's on with the stream
-    unless they turn it off); not for a replay (`replay`, or the profile's source a replay)."""
+    unless they turn it off; the stream itself stays the profile's, each bay's own); not for a replay
+    (`replay`, or the profile's source a replay)."""
     if prof is None:
         return cfg
     src = cfg.model_copy(deep=True)
     web = None
+    if (kept := sys.modules.get(f"{__package__}.cloud_settings")) is not None:
+        kept.started = None   # (this config's own: a replay's, or one laid with nothing, has none)
     if not replay and src.source.type != "replay" and prof.bound is not None and not prof.damage:
         from . import cloud_settings
 
@@ -921,6 +924,12 @@ def web_stats_url(prof: Profile | None) -> str | None:
     if not isinstance(league, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", league):
         return None
     return f"{prof.origin}/leagues/{league}/"
+
+
+def web_booth_url(prof: Profile | None) -> str | None:
+    """The booth settings on Shotcast Cloud for a pairing's default league (web_stats_url's page)."""
+    url = web_stats_url(prof)
+    return url and url + "#booth"
 
 
 def check_api(api: str) -> str:
@@ -1758,7 +1767,7 @@ def _forget_cloud_copies(prof: Profile) -> None:
     try:
         if cloud_settings.forget(prof.logs):
             gone.append(cloud_settings.FILE)
-    except OSError as e:
+    except (OSError, TimeoutError) as e:
         print(f"{cloud_settings.path_for(prof.logs)} couldn't be deleted ({e}): delete it by hand once Shotcast "
               "is stopped.")
     history = prof.logs / cloud_history.FILE

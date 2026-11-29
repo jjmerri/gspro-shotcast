@@ -4,6 +4,7 @@ import asyncio
 import os
 import random
 import re
+import sys
 import threading
 import time
 from collections import Counter, deque
@@ -216,7 +217,10 @@ class Engine(HudWatchMixin,
         self.commentary_unavailable = commentary_unavailable
         self.commentary_on = cfg.commentary.enabled and not commentary_unavailable
         if commentary_unavailable and cfg.health.enabled:
-            self.health.raise_issue("commentary.unavailable", "warn", "Commentary is on in config.yaml but "
+            # (paired, with the website's booth settings laid over the config: it's on there)
+            web = getattr(sys.modules.get(f"{__package__.rsplit('.', 1)[0]}.cloud_settings"), "started", None)
+            self.health.raise_issue("commentary.unavailable", "warn", "Commentary is on "
+                                    f"{'in the booth settings on the website' if web else 'in config.yaml'} but "
                                     f"can't start: {commentary_unavailable}. Recording only.")
         else:
             self.health.clear("commentary.unavailable", why="commentary clients built or commentary off")

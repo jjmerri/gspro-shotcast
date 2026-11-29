@@ -587,14 +587,33 @@ def fields_for(paired: bool) -> tuple[list, list, list]:
     return [t for t in TABS if t in used], config, env
 
 
-def check_paired_changes(config_changes: dict, env_changes: dict) -> None:
-    """Paired with Shotcast Cloud: ValueError for a change to anything a cloud profile doesn't keep."""
+def check_paired_changes(config_changes: dict, env_changes: dict, web: bool = False) -> None:
+    """Paired with Shotcast Cloud: ValueError for a change to anything a cloud profile doesn't keep, and
+    with booth settings kept from the website (`web`), to one of theirs (cloud_settings.owned)."""
     from .cloud import CARRIED, ENV_KEYS
 
     bad = [".".join(k) for k in config_changes if not k or k[0] not in CARRIED]
     bad += [k for k in env_changes if k not in ENV_KEYS]
     if bad:
         raise ValueError("Not used while this PC is paired with Shotcast Cloud: " + ", ".join(bad))
+    if web:
+        from .cloud_settings import owned
+
+        if site := [".".join(k) for k in config_changes if owned(k)]:
+            raise ValueError("Set on the website (the league's booth settings), not here: " + ", ".join(site))
+
+
+def web_text(web, keys: tuple[str, ...], kind: str) -> str | None:
+    """Paired, with booth settings from the website (`web`: cloud_settings.parse's): how a Settings
+    field they set shows, read-only; None for one they don't set (edited here as ever)."""
+    from .cloud_settings import owned
+
+    if not owned(keys):
+        return None
+    if keys[0] == "personas" and len(keys) > 1 and keys[1] not in web.personas:
+        return "none (not one of the website's commentators)"
+    value = config_value(web, keys)
+    return f"{('on' if value else 'off') if kind == 'bool' else field_text(kind, value)} (set on the website)"
 
 
 def _get(data: Any, keys: tuple[str, ...]) -> Any:
@@ -689,6 +708,8 @@ class SettingsWindow:
         self.paired = getattr(tray, "cloud", None) is not None
         self.tabs, config_fields, env_fields = fields_for(self.paired)
         self.cfg = load_config(self.home / "config.yaml")
+        # Paired, with booth settings from the website: theirs, shown and not edited here.
+        self.web = tray.web_settings() if self.paired and hasattr(tray, "web_settings") else None
         env_path = self.home / ".env"
         self.env_text = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
         self.win = w = tk.Toplevel(ui.root)
@@ -781,6 +802,10 @@ class SettingsWindow:
         if kind == "heading":
             ttk.Label(f, text=label, font=("Segoe UI", 10, "bold")).grid(
                 row=r, column=0, columnspan=4, sticky="w", pady=(self._px(14), self._px(2)))
+            return
+        if self.web is not None and web_text(self.web, keys, kind) is not None:
+            ttk.Label(f, text=label).grid(row=r, column=0, sticky="w", pady=self._px(4), padx=(0, self._px(8)))
+            ttk.Label(f, text=web_text(self.web, keys, kind), foreground="#555").grid(row=r, column=1, sticky="w")
             return
         value = config_value(self.cfg, keys)
         if kind == "list" and not isinstance(value, list):
@@ -944,7 +969,7 @@ class SettingsWindow:
             else:
                 config_changes[k] = parse_field(kind, self.labels[k], v, config_value(self.cfg, k))
         if self.paired:
-            check_paired_changes(config_changes, env_changes)
+            check_paired_changes(config_changes, env_changes, self.web is not None)
         gspro = self.gspro.get().strip()
         if not gspro and self.gspro_orig:
             raise ValueError("The GSPro folder is empty: choose GSPro's folder (or Cancel to keep it as it was).")

@@ -2,6 +2,7 @@
 the website-owned ones are the app's defaults with the kept document laid over them, the PC's and the
 service's stay the profile's; fetched only when the sync's revision moves, the last good copy kept
 through failures; taken up between rounds; and nothing of it self-hosted or replaying."""
+import asyncio
 import json
 import sys
 
@@ -11,7 +12,7 @@ import yaml
 
 from commentator import cloud, cloud_leagues, cloud_settings
 from commentator.config import Config, load_config
-from tests.test_cloud import FakeAPI, mock_http, paired_cfg
+from tests.test_cloud import API, FakeAPI, mock_http, paired_cfg
 from tests.test_cloud_leagues import L1, Leagues, _cl, _sync
 
 DOC = {"commentary": {"language": "fr"},
@@ -47,6 +48,11 @@ class Booth(Leagues):
             return self.answers.pop(path)
         return httpx.Response(200, json={"format": 1, "revision": self.revision, "settings": self.settings,
                                          "updated_at": None})
+
+
+@pytest.fixture(autouse=True)
+def _a_run_of_its_own(monkeypatch):
+    monkeypatch.setattr(cloud_settings, "_LEFT", set())   # (what this process has left: per test)
 
 
 @pytest.fixture
@@ -114,12 +120,57 @@ def test_the_website_owned_settings_are_the_defaults_with_the_document_over_them
     assert cloud_settings.started[0] == 1
 
 
+def _stream(prof, on=True):
+    own = yaml.safe_load(prof.config.read_text())
+    own["live"] = {"enabled": on}
+    prof.config.write_text(yaml.safe_dump(own))
+
+
+@pytest.mark.parametrize("doc", [{}, {"live": {"enabled": False, "with_rounds": False}}])
+def test_the_stream_is_each_bays_own_whatever_the_document_says(booth, doc):
+    """(The owner's default, 2026-11-28: in cloud mode `live` is the bay's own setting; the cloud's
+    paid-bay rules decide whether it may stream.) The chat goes with the stream."""
+    prof, b = booth
+    _stream(prof)
+    _keep(prof.logs, 1, doc, prof.bound)
+    cfg = _cfg(prof)
+    assert cfg.live.enabled and cfg.live.with_rounds and cfg.chat.enabled
+    _stream(prof, False)
+    _keep(prof.logs, 2, {"live": {"enabled": True}}, prof.bound)
+    assert not _cfg(prof).live.enabled and not _cfg(prof).chat.enabled
+    assert "live" not in cloud_settings.web_fields() and not cloud_settings.owned(("live", "enabled"))
+
+
 def test_the_chat_goes_with_the_stream_unless_the_document_turns_it_off(booth):
     prof, b = booth
-    _keep(prof.logs, 1, {"live": {"enabled": True}}, prof.bound)
-    assert _cfg(prof).live.enabled and _cfg(prof).chat.enabled
-    _keep(prof.logs, 2, {"live": {"enabled": True}, "chat": {"enabled": False}}, prof.bound)
+    _stream(prof)
+    _keep(prof.logs, 1, {"chat": {"max_words": 20}}, prof.bound)
+    assert _cfg(prof).chat.enabled and _cfg(prof).chat.max_words == 20
+    _keep(prof.logs, 2, {"chat": {"enabled": False}}, prof.bound)
     assert not _cfg(prof).chat.enabled
+
+
+@pytest.mark.parametrize("bad", [{"personas": {}}, {"tts": {"voices": {}}}, {"tts": {"openai_voices": {}}},
+                                 {"tts": {"google_voices": {}}}, {"tts": {"azure_voices": {}}}])
+def test_a_document_the_booth_couldnt_run_is_refused_and_the_last_good_stays(booth, bad):
+    prof, b = booth
+    with pytest.raises(cloud_settings.Bad):
+        cloud_settings.parse(bad)
+    b.save(DOC)
+    _sync(prof)
+    b.save(bad)
+    done = _sync(prof)
+    assert done.settings is None and "settings" in done.settings_failed
+    assert json.loads(cloud_settings.path_for(prof.logs).read_text())["revision"] == 1
+
+
+def test_the_config_laid_at_start_is_each_booth_configs_own(booth):
+    prof, b = booth
+    _keep(prof.logs, 1, DOC, prof.bound)
+    _cfg(prof)
+    assert cloud_settings.started[0] == 1
+    _cfg(prof, replay=True)
+    assert cloud_settings.started is None
 
 
 def test_a_kept_document_this_app_cant_take_or_another_pairings_isnt_used(booth, caplog):
@@ -199,6 +250,61 @@ def test_a_format_this_app_doesnt_read_is_left(booth, caplog):
     done = _sync(prof)
     assert done.settings is None and not done.settings_failed and not cloud_settings.path_for(prof.logs).exists()
     assert "doesn't read" in caplog.text
+    b.calls.clear()
+    _sync(prof)   # (once a run for that revision: not asked again)
+    assert all(c[0] != "/api/settings" for c in b.calls)
+    b.save(DOC)
+    assert _sync(prof).settings == 2
+
+
+def test_a_fetched_revision_newer_than_the_syncs_is_kept_as_its_own(booth):
+    prof, b = booth
+    b.save(DOC)
+    b.save({"commentary": {"language": "es"}})
+    real = b.__call__
+
+    def behind(req):   # (the sync read before the second save)
+        got = real(req)
+        if req.url.path == "/api/sync":
+            return httpx.Response(200, json=got.json() | {"settings_revision": 1})
+        return got
+    b.api.hook = behind
+    assert _sync(prof).settings == 2
+    b.calls.clear()
+    b.api.hook = b
+    assert _sync(prof).settings is None and all(c[0] != "/api/settings" for c in b.calls)
+    assert _cfg(prof).commentary.language == "es"
+
+
+def test_a_429_on_the_settings_says_settings(booth):
+    prof, b = booth
+    b.add(L1)
+    b.save(DOC)
+    b.answers["/api/settings"] = httpx.Response(429, headers={"Retry-After": "30"}, json={"error": "rate_limited"})
+    done = _sync(prof)
+    assert "settings allowance" in done.settings_failed and "league" not in done.settings_failed
+    assert done.pairs == 1
+
+
+def test_the_settings_are_fetched_even_when_the_kept_leagues_cant_be_read(booth):
+    prof, b = booth
+    b.save(DOC)
+    (cloud_leagues.folder_for(prof.logs) / cloud_leagues.SETUPS).mkdir(parents=True)   # (reading it fails)
+    with pytest.raises(OSError):
+        _sync(prof)
+    assert json.loads(cloud_settings.path_for(prof.logs).read_text())["revision"] == 1
+
+
+def test_forgetting_waits_for_a_sync_under_way(booth):
+    from commentator.locks import file_lock
+
+    prof, b = booth
+    b.save(DOC)
+    _sync(prof)
+    with file_lock(cloud_leagues.lock_path(cloud_leagues.folder_for(prof.logs)), 5, "test"):
+        with pytest.raises(TimeoutError):
+            cloud_settings.forget(prof.logs, wait=0.2)
+    assert cloud_settings.forget(prof.logs) and not cloud_settings.path_for(prof.logs).exists()
 
 
 def test_the_cloud_sync_command_says_so(booth, capsys):
@@ -292,9 +398,124 @@ async def test_the_first_document_lands_on_a_booth_started_on_its_own_config(tmp
 
 async def test_the_stream_and_chat_wait_for_the_next_start(tmp_path, monkeypatch):
     e = _paired_engine(tmp_path, monkeypatch, {})
-    _keep(tmp_path / "logs", 2, {"live": {"enabled": True}, "chat": {"max_words": 9}}, BOUND)
+    _keep(tmp_path / "logs", 2, {"live": {"enabled": True}, "chat": {"max_words": 20}}, BOUND)
     e._pick_round(["MikeD"], "Pebble Beach")
-    assert not e.cfg.live.enabled and e.cfg.chat.max_words != 9 and e._web_settings["revision"] == 2
+    assert not e.cfg.live.enabled and e.cfg.chat.max_words != 20 and e._web_settings["revision"] == 2
+
+
+async def test_an_opener_written_under_the_old_settings_is_written_again(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    e = _paired_engine(tmp_path, monkeypatch, DOC)
+    e._pending_opening, e._opener_prepared_for, gen = SimpleNamespace(aired=False), frozenset({"mike"}), e._opener_gen
+    _keep(tmp_path / "logs", 2, {"personas": {"host": {"name": "Bea", "style": "bright"}},
+                                 "tts": {"voices": {"host": "af_bella"}, "openai_voices": {"host": "sage"},
+                                         "google_voices": {"host": "g"}, "azure_voices": {"host": "a"}}}, BOUND)
+    e._pick_round(["MikeD"], "Pebble Beach")
+    assert e._pending_opening is None and e._opener_gen == gen + 1 and e._opener_prepared_for == frozenset()
+    assert e.speakers == ["host"] and "Bea" in e._system_practice
+    aired = e._pending_opening = SimpleNamespace(aired=True)   # (one that played over the load stays)
+    _keep(tmp_path / "logs", 3, {"personas": {"host": {"name": "Bo", "style": "bright"}},
+                                 "tts": {"voices": {"host": "af_bella"}, "openai_voices": {"host": "sage"},
+                                         "google_voices": {"host": "g"}, "azure_voices": {"host": "a"}}}, BOUND)
+    e._pick_round(["MikeD"], "Pebble Beach")
+    assert e._pending_opening is aired and e._persona_names == ["Bo"]
+
+
+async def test_a_take_up_that_fails_still_picks_the_round_and_is_tried_again(tmp_path, monkeypatch, caplog):
+    from commentator.engine.core import Engine
+
+    e = _paired_engine(tmp_path, monkeypatch, DOC)
+    real, calls = Engine._settings_changed, []
+
+    def once(self, *a):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+        return real(self, *a)
+    monkeypatch.setattr(Engine, "_settings_changed", once)
+    _keep(tmp_path / "logs", 2, {"commentary": {"language": "es"}}, BOUND)
+    assert e._pick_round(["MikeD"], "Pebble Beach") is not None
+    assert e._web_settings["revision"] == 1 and "couldn't be taken up" in caplog.text
+    e._pick_round(["MikeD"], "Pebble Beach")
+    assert e._web_settings["revision"] == 2 and len(calls) == 2 and e.cfg.commentary.language == "es"
+
+
+async def test_commentary_and_news_turned_on_in_one_revision(tmp_path, monkeypatch):
+    from commentator.engine.core import Engine
+
+    async def idle(self):
+        await asyncio.sleep(3600)
+    monkeypatch.setattr(Engine, "_news_loop", idle)
+    e = _paired_engine(tmp_path, monkeypatch, {"commentary": {"enabled": False}})
+    e.set_commentary(False)
+    _keep(tmp_path / "logs", 2, {"commentary": {"enabled": True}, "news": {"enabled": True}}, BOUND)
+    e._pick_round(["MikeD"], "Pebble Beach")
+    await asyncio.sleep(0)
+    assert e.commentary_on and e.news is not None
+    news = [t for t in asyncio.all_tasks() if t.get_name() == "news" and not t.done()]
+    assert news == [e._news_task]   # (one loop: set_commentary's own was replaced)
+    _keep(tmp_path / "logs", 3, {"commentary": {"enabled": True}}, BOUND)
+    e._pick_round(["MikeD"], "Pebble Beach")
+    await asyncio.sleep(0)
+    assert e.news is None and not [t for t in asyncio.all_tasks() if t.get_name() == "news" and not t.done()]
+
+
+async def test_the_weather_loop_starts_again_for_a_new_place(tmp_path, monkeypatch):
+    from commentator.engine.core import Engine
+
+    async def idle(self):
+        await asyncio.sleep(3600)
+    monkeypatch.setattr(Engine, "_weather_loop", idle)
+    e = _paired_engine(tmp_path, monkeypatch, {})
+    _keep(tmp_path / "logs", 2, {"weather": {"enabled": True, "location": "Boston"}}, BOUND)
+    e._pick_round(["MikeD"], "Pebble Beach")
+    first = e._weather_task
+    assert e.weather is not None and first is not None
+    _keep(tmp_path / "logs", 3, {"weather": {"enabled": True, "location": "Denver"}}, BOUND)
+    e._pick_round(["MikeD"], "Pebble Beach")
+    await asyncio.sleep(0)
+    assert first.cancelled() and e._weather_task is not first and e.weather.location == "Denver"
+
+
+async def test_a_recording_only_booth_waits_for_its_next_start_to_go_on_air(tmp_path, monkeypatch, caplog):
+    import logging
+    from types import SimpleNamespace
+
+    caplog.set_level(logging.INFO)
+    e = _paired_engine(tmp_path, monkeypatch, {"commentary": {"enabled": False}})
+    e.set_commentary(False)
+    e.live_llm = SimpleNamespace(provider="off")   # (as __main__'s recording engine has it)
+    _keep(tmp_path / "logs", 2, {"commentary": {"enabled": True}}, BOUND)
+    e._pick_round(["MikeD"], "Pebble Beach")
+    assert not e.commentary_on and "when it starts again" in caplog.text
+
+
+async def test_asides_turned_on_get_their_own_model_and_the_altitudes_are_replaced(tmp_path, monkeypatch):
+    from commentator import llm
+    from commentator.config import LLMConfig
+
+    e = _paired_engine(tmp_path, monkeypatch, {"commentary": {"course_altitude_ft": {"Wynn": 2080, "Old": 50}}})
+    e.carry.altitude = dict(e.cfg.commentary.course_altitude_ft) | {"Played": 900}   # (one read in play)
+    e.cfg.llm.news = LLMConfig()
+    built = []
+    monkeypatch.setattr(llm, "build_llm", lambda c: built.append(c) or "news model")
+    _keep(tmp_path / "logs", 2, {"trivia": {"enabled": True}, "commentary": {"course_altitude_ft": {"Wynn": 2100}}},
+          BOUND)
+    e._pick_round(["MikeD"], "Pebble Beach")
+    assert e.news_llm == "news model" and built == [e.cfg.llm.news]
+    assert e.carry.altitude == {"Wynn": 2100, "Played": 900}
+
+
+def test_the_health_warning_says_commentary_is_on_on_the_website(tmp_path, monkeypatch):
+    from commentator.engine.core import Engine
+    from tests.test_round import _engine
+
+    real = Engine.__init__
+    monkeypatch.setattr(cloud_settings, "started", (1, {}))
+    monkeypatch.setattr(Engine, "__init__", lambda self, **kw: real(self, **kw | {"commentary_unavailable": "no key"}))
+    e = _engine(tmp_path)
+    assert "Commentary is on in the booth settings on the website" in e.health.status()[1][0]
 
 
 # ---- self-hosted, replaying ------------------------------------------------------------------------------
@@ -302,7 +523,10 @@ async def test_the_stream_and_chat_wait_for_the_next_start(tmp_path, monkeypatch
 def test_self_hosted_or_replaying_nothing_runs_no_file_is_made_and_the_module_isnt_imported(tmp_path, api, monkeypatch):
     from tests.test_round import _engine
 
+    import commentator
+
     monkeypatch.delitem(sys.modules, "commentator.cloud_settings")
+    monkeypatch.delattr(commentator, "cloud_settings")   # (else `from . import` finds it without importing)
     cfg = Config(log_dir=str(tmp_path / "self"))
     assert cloud.booth_config(cfg, None) is cfg
     e = _engine(tmp_path / "self")   # (cloud.startup None: self-hosted)
@@ -312,6 +536,7 @@ def test_self_hosted_or_replaying_nothing_runs_no_file_is_made_and_the_module_is
 
     paired_cfg(tmp_path / "paired", api)
     monkeypatch.delitem(sys.modules, "commentator.cloud_settings", raising=False)
+    monkeypatch.delattr(commentator, "cloud_settings", raising=False)
     prof = cloud.locate()
     _keep(prof.logs, 1, DOC, prof.bound)
     monkeypatch.setattr(cloud, "startup", prof)
@@ -328,3 +553,50 @@ def test_a_paired_booths_sync_without_settings_makes_no_file(booth):
     cloud_leagues.sync(_cl(prof), prof.logs)
     assert not cloud_settings.path_for(prof.logs).exists()
 
+
+
+# ---- the tray ---------------------------------------------------------------------------------------------
+
+def _tray(prof, monkeypatch):
+    from commentator import tray
+
+    opened, told = [], []
+    monkeypatch.setattr(tray.webbrowser, "open", opened.append)
+    monkeypatch.setattr(tray, "AutoPublisher", lambda *a, **kw: None)
+    t = tray.Tray(prof.home, load_config(prof.config), paired=prof)
+    t.info = told.append
+    t.booth.state = "running"
+    return t, opened, told
+
+
+def test_the_paired_trays_ai_switch_is_on_the_website_once_it_sets_the_booth(booth, monkeypatch):
+    prof, b = booth
+    t, opened, told = _tray(prof, monkeypatch)
+    assert t.web_settings() is None and "website" not in t.status()   # (nothing kept: config.yaml's, as before)
+    _keep(prof.logs, 1, {"commentary": {"enabled": False}}, prof.bound)
+    before = prof.config.read_text()
+    restarted = []
+    t.restart_booth = lambda *a: restarted.append(1)
+    t.toggle_commentary()
+    assert prof.config.read_text() == before and restarted == []
+    assert opened == [f"{API}/leagues/lg1/#booth"] and "on the website" in told[0]
+    assert not t._commentary_on() and t.status().startswith("Recording shots (set on the website)")
+    _keep(prof.logs, 2, {}, prof.bound)   # (on: the app's default)
+    assert t._commentary_on() and t.status().startswith("Commentary on (set on the website)")
+
+
+def test_the_paired_settings_show_the_websites_settings_read_only(booth):
+    from commentator import tray_ui
+
+    prof, b = booth
+    web = cloud_settings.parse({"commentary": {"language": "fr"}, "personas": {"pbp": {"name": "Ian", "style": "x"}}})
+    assert tray_ui.web_text(web, ("commentary", "language"), "choice:en|fr") == "fr (set on the website)"
+    assert tray_ui.web_text(web, ("commentary", "enabled"), "bool") == "on (set on the website)"
+    assert tray_ui.web_text(web, ("personas", "pbp", "name"), "str") == "Ian (set on the website)"
+    assert tray_ui.web_text(web, ("personas", "color", "name"), "str").startswith("none")
+    for keys in (("llm", "live", "model"), ("tts", "provider"), ("screen", "monitor"), ("live", "enabled")):
+        assert tray_ui.web_text(web, keys, "str") is None   # (the PC's and the service's: edited here)
+    tray_ui.check_paired_changes({("commentary", "language"): "de"}, {})   # (none kept: config.yaml's)
+    with pytest.raises(ValueError, match="Set on the website"):
+        tray_ui.check_paired_changes({("commentary", "language"): "de"}, {}, web=True)
+    tray_ui.check_paired_changes({("llm", "live", "model"): "x", ("tts", "provider"): "google"}, {}, web=True)

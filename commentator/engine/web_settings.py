@@ -42,31 +42,45 @@ class WebSettingsMixin:
         doc = cloud_settings.kept(held["logs"], held["bound"])
         if doc is None or doc["revision"] == held["revision"]:
             return
-        held["revision"] = doc["revision"]
         try:
             new = cloud_settings.values(cloud_settings.parse(doc["settings"]), cloud_settings.AT_START)
-        except Exception as e:   # noqa: BLE001 - what's taken up stands
+        except Exception as e:   # noqa: BLE001 - what's taken up stands (and it's said once)
+            held["revision"] = doc["revision"]
             log.warning("Shotcast Cloud: booth settings revision %s can't be used (what's taken up stands): %s",
                         doc["revision"], e)
             return
-        changed = {k: v for k, v in new.items() if held["values"].get(k) != v}
-        held["values"] = new
+        old = held["values"]
+        changed = {k: v for k, v in new.items() if old.get(k) != v}
         log.info("Shotcast Cloud: taking up booth settings revision %s%s", doc["revision"],
                  f": {', '.join(changed)}" if changed else " (nothing the booth uses changed)")
-        if changed:
-            cloud_settings.apply(self.cfg, changed)
-            self._settings_changed({k.split(".", 1)[0] for k in changed}, changed)
+        try:
+            if changed:
+                cloud_settings.apply(self.cfg, changed)
+                self._settings_changed({k.split(".", 1)[0] for k in changed}, changed, old)
+        except Exception:   # (the round is picked all the same; the next pick tries this revision again)
+            log.exception("Shotcast Cloud: booth settings revision %s couldn't be taken up", doc["revision"])
+            return
+        held["revision"], held["values"] = doc["revision"], new
 
-    def _settings_changed(self, sections: set[str], changed: dict) -> None:
-        """What the engine built from the changed settings at start, built again (Engine.__init__'s)."""
+    def _settings_changed(self, sections: set[str], changed: dict, old: dict) -> None:
+        """What the engine built from the changed settings at start, built again (Engine.__init__'s),
+        and an opener written ahead under the old ones (its roster's) written again."""
         cfg = self.cfg
+        p = self._pending_opening
+        if p is not None and not p.aired:
+            self._pending_opening = None
+        self._opener_gen += 1   # (one still composing is dropped as it finishes)
+        self._opener_prepared_for = frozenset()
         self.speakers = list(cfg.personas)
         self._persona_names = [p.name for p in cfg.personas.values()]
         self.schema = output_schema(self.speakers)
         self._use_league(self.league)   # (the prompts: the personas, the language)
         self._on_air_cache = None
         self.state.recent_lines_max = cfg.commentary.recent_lines
-        self.carry.altitude.update(cfg.commentary.course_altitude_ft)
+        if "commentary.course_altitude_ft" in changed:   # (the config's replaced; those read in play stay)
+            for course in old.get("commentary.course_altitude_ft") or {}:
+                self.carry.altitude.pop(course, None)
+            self.carry.altitude.update(cfg.commentary.course_altitude_ft)
         self._putt_read_ok = (cfg.putt_read.enabled and self.screen is not None and cfg.screen.capture == "monitor")
         if "commentary.enabled" in changed:
             if getattr(self.live_llm, "provider", None) == "off":   # (a recording-only booth: no clients)
@@ -96,3 +110,12 @@ class WebSettingsMixin:
             self.scores = LiveScores(cfg.scores.tours, cfg.scores.teams) if cfg.scores.enabled and on else None
         if "trivia" in sections:
             self.trivia = CourseTrivia(cfg.trivia.pages) if cfg.trivia.enabled and on else None
+        if cfg.asides_on and cfg.llm.news and self.news_llm is self.closer_llm:
+            # Asides turned on since the start: their own model, as the start builds it (llm.news).
+            try:
+                from ..llm import build_llm
+
+                self.news_llm = build_llm(cfg.llm.news)
+            except Exception as e:   # noqa: BLE001 - (a key missing, say)
+                log.warning("Shotcast Cloud: the asides' model (llm.news) couldn't be built (%s); the closer's "
+                            "writes them till the booth starts again", e)

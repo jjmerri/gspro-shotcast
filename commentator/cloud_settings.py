@@ -8,26 +8,30 @@ From revision 1 the website-owned settings are the app's defaults with the docum
 a section field by field (a field's value replaced whole, maps included: `tts.openai_voices`),
 `personas` whole. The PC's and the service's settings (screen, source, the models, the voice provider)
 stay as the profile's config.yaml has them, whatever the document says. `league_file` is web-owned but
-not a booth setting (the cloud's league setup takes its place). A key this app doesn't know is
-ignored; a document whose values this app can't take (`parse`) isn't kept.
+not a booth setting (the cloud's league setup takes its place), and in cloud mode the live stream
+(`live.enabled`, `live.with_rounds`) is each bay's own: the profile's config.yaml says whether a bay
+streams (the cloud's paid-bay rules still decide whether it may). A key this app doesn't know is
+ignored; a document whose values this app can't take, or the booth couldn't run (no commentators, a
+voice map left empty: `parse`), isn't kept.
 
 The sync: `GET /api/sync` carries `settings_revision`, so the league sync (cloud_leagues, which reads
 it at start, after uploads and on GSPro's course screens) fetches `GET /api/settings` only when the
 revision moved from the one kept (`update`). The route has no ETag and no plan gate: without the
 plan's `booth_settings` the website can't change the document, and the PCs keep reading the last
 saved. Any other answer (a failed call, a 403 or 404 page, an answer that isn't whole, a format this
-app doesn't read) keeps the last good copy, and the next sync asks again. No aging: the last good
+app doesn't read) keeps the last good copy, and the next sync asks again (a format this app doesn't
+read, once a run for that revision). No aging: the last good
 copy is the booth's settings until the cloud says otherwise, offline or not.
 
 Kept in the profile's logs as `FILE` (bound to the pairing, as the leagues are; another pairing's
 copy is never read), written whole (a temporary file, then renamed over), under the league sync's
-lock; deleted on unpair with the cloud's other copies (cloud._forget_cloud_copies).
+lock; deleted on unpair with the cloud's other copies (cloud._forget_cloud_copies), under that lock too.
 
 Applied: as the booth starts (cloud.booth_config lays the kept copy over the profile's config), and
 in a running booth between rounds, never mid-round (Engine._take_up_settings, as a round is picked).
-`live` and `chat` (the stream and its chat) are set up as the booth starts, so a change to them waits
-for the next start; `publish`'s are the cloud's own site's (a paired PC publishes nothing). Self-hosted, replaying, or a damaged pairing: none of this runs, no file is made,
-and this module isn't imported.
+The chat is set up as the booth starts (it goes with the stream), so a change to it waits for the
+next start; `publish`'s are the cloud's own site's (a paired PC publishes nothing). Self-hosted,
+replaying, or a damaged pairing: none of this runs, no file is made, and this module isn't imported.
 """
 from __future__ import annotations
 
@@ -44,10 +48,15 @@ FILE = "settings.json"             # in the profile's logs
 FORMAT = 1                         # settings.json's own shape
 DOC_FORMAT = 1                     # GET /api/settings's `format`: another is left (the last good stays)
 PATH = "/api/settings"
-EXCLUDED = frozenset({"league_file"})   # web-owned, but the cloud's league setup takes its place
-# Not taken up by a running booth: the stream and its chat are set up as the booth starts (a change
+# Web-owned, but not the document's here: the cloud's league setup takes the league file's place, and
+# in cloud mode the live stream is each bay's own (the profile's config.yaml; the owner's default,
+# 2026-11-28: the cloud's paid-bay rules still decide whether a bay may stream).
+EXCLUDED = frozenset({"league_file", "live"})
+# Not taken up by a running booth: the chat is set up as the booth starts, with the stream (a change
 # waits for the next start), and `publish` is the cloud's own site's (a paired PC publishes nothing).
-AT_START = frozenset({"live", "chat", "publish"})
+AT_START = frozenset({"chat", "publish"})
+VOICE_MAPS = ("voices", "openai_voices", "google_voices", "azure_voices")   # each speaker's voice, per provider
+_LEFT: set[tuple] = set()   # (pairing, revision) whose document is of a format this app doesn't read: once a run
 
 # What booth_config laid over the config it built, for the engine to tell later documents from it:
 # (revision, values) or None (none kept: config.yaml's own).
@@ -89,6 +98,14 @@ def web_fields() -> dict[str, frozenset[str] | None]:
     return out
 
 
+def owned(keys: tuple[str, ...] | list[str]) -> bool:
+    """A config path (("commentary", "language"), ("personas", "pbp", "name")) the document sets."""
+    fields = web_fields()
+    if not keys or keys[0] not in fields:
+        return False
+    return fields[keys[0]] is None or (len(keys) > 1 and keys[1] in fields[keys[0]])
+
+
 def parse(settings: Any) -> Any:
     """The app's defaults with the document laid over them (a Config); only the website-owned
     settings of it mean anything. Unknown keys are ignored; a value this app can't take raises Bad."""
@@ -110,10 +127,16 @@ def parse(settings: Any) -> Any:
         else:
             raise Bad(f"the settings' {section} isn't a map")
     try:
-        return Config.model_validate(known)
+        cfg = Config.model_validate(known)
     except ValidationError as e:
         raise Bad(f"the settings don't fit this app: {e.error_count()} problem(s), first "
                   f"{'.'.join(map(str, e.errors()[0]['loc']))}: {e.errors()[0]['msg']}") from None
+    # (ones the booth couldn't run: nobody to speak, or a provider with no voice for anyone)
+    if not cfg.personas:
+        raise Bad("the settings have no commentators (personas)")
+    if empty := [m for m in VOICE_MAPS if not getattr(cfg.tts, m)]:
+        raise Bad(f"the settings leave a voice map empty: tts.{', tts.'.join(empty)}")
+    return cfg
 
 
 def values(cfg: Any, skip: frozenset[str] = frozenset()) -> dict[str, Any]:
@@ -175,12 +198,18 @@ def lay(cfg: Any, prof: Any) -> dict[str, Any] | None:
     return doc["settings"]
 
 
-def forget(logs: str | Path) -> bool:
-    """Delete the kept document (on unpair). True: there was one."""
+def forget(logs: str | Path, wait: float = 60.0) -> bool:
+    """Delete the kept document (on unpair), after any sync under way has finished (the league sync's
+    lock). True: there was one. OSError if it couldn't be, TimeoutError if a sync held it past `wait`."""
+    from .cloud_leagues import folder_for, lock_path
+    from .locks import file_lock
+
     path = path_for(logs)
-    there = path.exists()
-    path.unlink(missing_ok=True)
-    return there
+    if not path.exists():
+        return False
+    with file_lock(lock_path(folder_for(logs)), wait, "a league sync holds"):
+        path.unlink(missing_ok=True)
+    return True
 
 
 # ---- the sync ------------------------------------------------------------------------------------------
@@ -204,7 +233,7 @@ def update(cl: Any, logs: str | Path, revision: Any) -> int | None:
         return None
     bound = list(cl.bound)
     have = kept(logs, bound)
-    if have is not None and have["revision"] == revision:
+    if (have is not None and have["revision"] == revision) or (tuple(bound), revision) in _LEFT:
         return None
     r = _get(cl, PATH)
     if r.status_code != 200:
@@ -213,6 +242,7 @@ def update(cl: Any, logs: str | Path, revision: Any) -> int | None:
     if isinstance(got, dict) and got.get("format", DOC_FORMAT) != DOC_FORMAT:
         log.info("Shotcast Cloud: the booth settings are of format %r, which this PC doesn't read; the last "
                  "good copy stays", got.get("format"))
+        _LEFT.add((tuple(bound), revision))
         return None
     doc = check(got)
     if doc["revision"] < 1 or (have is not None and doc["revision"] == have["revision"]):

@@ -214,8 +214,11 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   copy kept through any failure. From revision 1 they're the app's defaults with the document laid
   over them (a section field by field, `personas` whole) as the booth starts (`cloud.booth_config`),
   and, running, as the next round is picked, never mid-round (`engine/web_settings.py`: the prompts,
-  speakers, voices, news, weather, scores and trivia built again; the stream and its chat wait for the
-  next start). The PC's and the service's settings (the models, the voice provider) stay config.yaml's.
+  speakers, voices, news, weather, scores and trivia built again, and an opener written ahead under the
+  old ones written again; the chat waits for the next start). The PC's and the service's settings (the
+  models, the voice provider) stay config.yaml's, and so does the live stream: in cloud mode each bay's
+  own. A document the booth couldn't run (no commentators, an empty voice map) isn't kept. With one
+  kept, the tray's AI switch and its Settings show those settings as the website's (read-only there).
   Self-hosted, nothing is kept or imported, and `tests/test_golden_unpaired.py` holds an unpaired
   booth to what it did before.
 - **`stats_web.py`** / **`stats_web.html`** / **`season_analytics.py`** the `stats-web` viewer: a

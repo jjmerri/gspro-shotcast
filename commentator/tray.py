@@ -22,7 +22,7 @@ from collections import deque
 from pathlib import Path
 
 from . import changelog
-from .cloud import EXPECT_ENV, booth_config, expectation, web_stats_url
+from .cloud import EXPECT_ENV, booth_config, expectation, web_booth_url, web_stats_url
 from .cloud import enabled as cloud_enabled
 from .config import BOOTH_NOTE, BOOTH_STOP_CODE, BOOTH_STOPPED, ROUND_STATUS, ROUND_STATUS_EVERY_S
 from .settings_files import env_value, set_commentary, set_env, set_yaml
@@ -576,6 +576,8 @@ class Tray:
             return self.booth.note or "Starting the booth\u2026"
         issues = self.issues()
         mode = "Commentary on" if self._commentary_on() else "Recording shots"
+        if self.web_settings() is not None:
+            mode += " (set on the website)"
         return f"{mode} \u00b7 {len(issues)} warning{'s' * (len(issues) != 1)}" if issues else f"{mode} \u00b7 all good"
 
     def _ready_notice(self) -> str:
@@ -585,9 +587,26 @@ class Tray:
         n = len(issues)
         return f"The booth is ready, with {n} warning{'s' * (n != 1)}: {issues[0][1]}"[:250]
 
+    def web_settings(self):
+        """Paired, with booth settings kept from the website (revision 1 on): its website-owned settings
+        (a Config: the document over the app's defaults, cloud_settings.parse), which config.yaml no
+        longer sets. None otherwise, and always self-hosted."""
+        prof = getattr(self, "cloud", None)
+        if prof is None or prof.bound is None or prof.damage:
+            return None
+        from . import cloud_settings
+
+        doc = cloud_settings.kept(prof.logs, prof.bound)
+        try:
+            return cloud_settings.parse(doc["settings"]) if doc is not None else None
+        except Exception:   # (one this app can't use: config.yaml's stand, as the booth does)
+            return None
+
     def _commentary_on(self) -> bool:
         from .config import load_config
 
+        if (web := self.web_settings()) is not None:
+            return web.commentary.enabled
         try:
             return load_config(self.home / "config.yaml").commentary.enabled
         except Exception:
@@ -638,6 +657,13 @@ class Tray:
         self.booth.restart()
 
     def toggle_commentary(self, *_) -> None:
+        if self.web_settings() is not None:   # (paired: set on the website, config.yaml's doesn't count)
+            url = web_booth_url(self.cloud)
+            if url:
+                webbrowser.open(url)
+            self.info("The AI booth is turned on and off on the website now: in the league's booth settings"
+                      + (" (opened)." if url else ".") + " The booth takes the change up between rounds.")
+            return
         path = self.home / "config.yaml"
         on = not self._commentary_on()
         path.write_text(set_commentary(path.read_text(encoding="utf-8"), on), encoding="utf-8")
