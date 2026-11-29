@@ -453,17 +453,20 @@ def local_played(db: sqlite3.Connection, league: CloudLeague, week_id: str, team
                for _, _, got in unlisted(db, league, week_id, but, now))
 
 
-def hint(db: sqlite3.Connection, uuid: str, slots: list[dict[str, Any]]) -> dict[str, Any] | None:
+def hint(db: sqlite3.Connection, uuid: str, slots: list[dict[str, Any]],
+         unanswered: bool = False) -> dict[str, Any] | None:
     """The upload's `round.league` for a round (shotcast-cloud's league-setup.md, "From the PC"):
     decided, {how: auto, league_id, week_id, teams: {slot id: team id}}; not a league round,
     {how: auto, league_id: null}; undecided, or no decision (no league loaded), None. Decided by the
     players' answer to "League round?": how `asked` (league_id null is their "Practice"). Whenever the
     players were asked, `asked` names the leagues (an auto decision after a question nobody answered
-    is one the leagues' admins see as unconfirmed). Asked but not answered and not decided sends
-    none: the server would read a hint with no league as a decision (assignment.apply_hint)."""
+    is one the leagues' admins see as unconfirmed). Asked but not answered and not decided:
+    {how: unanswered, asked} when the server takes it (`unanswered`: its sync's `hint_hows` lists it,
+    cloud_leagues.hint_hows), so the leagues' admins see the round as asked; else none, as an older
+    server refuses a `how` it doesn't know (and would read a hint with no league as a decision)."""
     d = decision(db, uuid)
     if d is None or d["outcome"] == UNDECIDED:
-        return None
+        return {"how": "unanswered", "asked": d["asked"]} if unanswered and d and d["asked"] else None
     how = "asked" if d["how"] == "asked" else "auto"
     asked = {"asked": d["asked"]} if d["asked"] else {}
     if d["outcome"] == NOT_LEAGUE or not d["league_id"]:

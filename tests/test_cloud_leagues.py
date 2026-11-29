@@ -30,6 +30,7 @@ class Leagues:
         self.answers = {}       # path -> a scripted httpx.Response, once
         self.synced_rev = {}    # id -> the setup_revision sync says (else the newest)
         self.seasons = {}       # id -> its seasons part's {gen, seasons, trimmed} (none: generation 0)
+        self.hint_hows = None   # the sync's `hint_hows` (None: an older server, without the field)
         api.hook = self
 
     def add(self, league, rev=1, gen=1, pack_rev=None, status="active"):
@@ -79,7 +80,8 @@ class Leagues:
                  "setup_revision": self.synced_rev.get(i, max(lg["setups"])),
                  "pack_generation": lg["gen"] if self.play else 0,
                  "seasons_generation": self.seasons[i]["gen"] if i in self.seasons and self.play and self.booth else 0}
-                for i, lg in sorted(self.leagues.items())]})
+                for i, lg in sorted(self.leagues.items())]}
+                | ({"hint_hows": self.hint_hows} if self.hint_hows is not None else {}))
         if not self.play:
             return httpx.Response(403, json={"error": "not_in_plan", "action": "fix", "message": "no league play"})
         league = path.split("/")[3] if path.startswith("/api/setup/") else path.split("/")[4]
@@ -186,6 +188,29 @@ def test_a_sync_fetches_each_leagues_setup_and_pack_and_after_that_only_what_mov
     _sync(prof, asked)
     assert lg.fetched() == [(PACK1, '"1.b.abc123abc123"')]
     assert _pairs(prof)[L1] == (1, 1, 2)
+
+
+def test_the_hint_hows_the_server_takes_are_kept_from_its_last_sync_that_went_through(paired_up):
+    prof, lg, _ = paired_up
+    lg.add(L1)
+    assert cloud_leagues.hint_hows(prof.logs, prof.bound) == {"auto", "asked"}   # (nothing kept)
+    _sync(prof)                                     # (an older server: no field)
+    assert cloud_leagues.hint_hows(prof.logs, prof.bound) == {"auto", "asked"}
+    lg.hint_hows = ["auto", "asked", "unanswered", 7]
+    _sync(prof)
+    assert cloud_leagues.hint_hows(prof.logs, prof.bound) == {"auto", "asked", "unanswered"}
+    lg.leagues[L1]["gen"] += 1
+    lg.answers[PACK1] = httpx.Response(500, json={"detail": "boom"})
+    _sync(prof)                                     # (a league's failed call: the sync's word stands)
+    assert cloud_leagues.hint_hows(prof.logs, prof.bound) == {"auto", "asked", "unanswered"}
+    lg.answers["/api/sync"] = httpx.Response(503, json={"detail": "down"})
+    with pytest.raises(cloud.CloudError):
+        _sync(prof)                                 # (no answer: the last word kept)
+    assert cloud_leagues.hint_hows(prof.logs, prof.bound) == {"auto", "asked", "unanswered"}
+    assert cloud_leagues.hint_hows(prof.logs, ["elsewhere", "t", "d"]) == {"auto", "asked"}   # (another pairing's)
+    lg.hint_hows = None                             # (rolled back)
+    _sync(prof)
+    assert cloud_leagues.hint_hows(prof.logs, prof.bound) == {"auto", "asked"}
 
 
 def test_an_account_that_gains_the_booth_gets_the_packs_other_shape_at_the_next_run(paired_up):
@@ -457,7 +482,7 @@ def test_a_reader_finds_the_pair_by_the_packs_revision_between_the_two_writes(pa
     real = cloud_leagues._save
     calls = []
 
-    def crash(folder, bound, leagues):
+    def crash(folder, bound, leagues, *hows):
         calls.append(1)
         raise OSError("power cut")
     monkeypatch.setattr(cloud_leagues, "_save", crash)
@@ -744,7 +769,7 @@ def test_a_pair_written_before_a_crash_survives_the_next_setup_move(paired_up, m
     _sync(prof, asked)
     lg.leagues[L1]["gen"], lg.leagues[L1]["pack_rev"] = 2, 2
 
-    def crash(folder, bound, leagues):
+    def crash(folder, bound, leagues, *hows):
         raise OSError("power cut")
     real = cloud_leagues._save
     monkeypatch.setattr(cloud_leagues, "_save", crash)

@@ -112,7 +112,7 @@ async def test_a_practice_answer_keeps_it_practice_and_says_so(tmp_path, asked):
     assert not r.is_league
     kept = cloud_league.decision(e.store.db, r.uuid)
     assert (kept["outcome"], kept["how"]) == (NOT_LEAGUE, "asked")
-    assert _hint(e, r) == {"how": "asked", "league_id": None, "asked": sorted([L1, L2])}
+    assert _hint(e, r) == _hint(e, r, unanswered=True) == {"how": "asked", "league_id": None, "asked": sorted([L1, L2])}
 
 
 async def test_a_misread_name_is_asked_and_a_yes_takes_the_member_and_their_team(tmp_path, asked):
@@ -239,7 +239,9 @@ async def test_asked_once_and_no_answer_by_the_end_is_no_decision(tmp_path, aske
     assert q.closed
     kept = cloud_league.decision(e.store.db, r.uuid)
     assert kept["outcome"] == UNDECIDED and kept["asked"] == sorted([L1, L2])
-    assert _hint(e, r) is None   # (the server would read an asked-only hint as a decision)
+    assert _hint(e, r) is None   # (an older server: it would refuse the `unanswered` hint)
+    # A server whose sync lists it: the leagues asked about, and no decision.
+    assert _hint(e, r, unanswered=True) == {"how": "unanswered", "asked": sorted([L1, L2])}
     await q.press("A League, week 1")   # too late
     assert not r.is_league and cloud_league.decision(e.store.db, r.uuid)["outcome"] == UNDECIDED
 
@@ -249,8 +251,10 @@ async def test_an_auto_decision_after_an_unanswered_question_still_names_the_lea
     r = await _start(e)
     e._keep_decision(r, LEAGUE, L1, "wk_1")
     assert _hint(e, r)["how"] == "auto" and _hint(e, r)["asked"] == sorted([L1, L2])
+    assert _hint(e, r, unanswered=True) == _hint(e, r)   # (decided: the same to any server)
     e._keep_decision(r, NOT_LEAGUE)
     assert _hint(e, r) == {"how": "auto", "league_id": None, "asked": sorted([L1, L2])}
+    assert _hint(e, r, unanswered=True) == _hint(e, r)
 
 
 async def test_an_answer_takes_up_the_league_as_kept_then_a_sync_since_or_not(tmp_path, asked):

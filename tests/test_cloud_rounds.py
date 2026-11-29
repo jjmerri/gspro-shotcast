@@ -628,10 +628,10 @@ def test_one_round_that_cant_be_read_doesnt_hold_up_the_others(tmp_path, api, mo
     bad, good = _round(s, 1), _round(s, 100)
     real = cloud_rounds.body
 
-    def body(db, uuid):
+    def body(db, uuid, *a):
         if uuid == bad:
             raise ValueError("a row that can't be read")
-        return real(db, uuid)
+        return real(db, uuid, *a)
     monkeypatch.setattr(cloud_rounds, "body", body)
     out = _drain(cl, cfg)
     assert out.sent == [good] and out.settling == 0 and out.waiting == 0   # (so `cloud upload` doesn't wait for it)
@@ -918,3 +918,157 @@ def test_a_round_too_big_goes_without_its_heaviest_optional_parts_the_tees_yards
     assert sent["course_card"]["tees"][0] == {"name": "T0", "rating": 70.0, "slope": 120.0}
     monkeypatch.setattr(cloud_rounds, "MAX_INFLATED", whole)
     assert json.loads(gzip.decompress(cloud_rounds.encode(b)))["course_card"]["tees"][0]["yards"] == yards
+
+
+# ---- the `unanswered` league hint --------------------------------------------------------------------
+
+L1, L2 = "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"
+
+
+def _hows(cfg, cl, hows):
+    """What the server's last sync said of the hint's `how`s (cloud_leagues keeps it in setups.json)."""
+    from pathlib import Path
+
+    from commentator import cloud_leagues
+
+    cloud_leagues._save(cloud_leagues.folder_for(Path(cfg.db_path).parent), cl.bound, {}, hows)
+
+
+def _asked(s, u, outcome="undecided", **kw):
+    from commentator import cloud_league
+
+    cloud_league.keep(s.db, u, outcome, asked=[L2, L1], **kw)
+
+
+def test_an_asked_unanswered_round_goes_up_with_the_hint_only_to_a_server_that_takes_it(tmp_path, api):
+    cfg, s, cl = _booth(tmp_path, api)
+    old = _round(s, 1)
+    _asked(s, old)
+    _hows(cfg, cl, ["auto", "asked"])                         # (an older server)
+    assert _drain(cl, cfg).sent == [old] and api.puts[0][2]["round"]["league"] is None
+    new, decided = _round(s, 100), _round(s, 200)
+    _asked(s, new)
+    _asked(s, decided, "not_league", how="asked")
+    _hows(cfg, cl, ["auto", "asked", "unanswered"])
+    out = _drain(cl, cfg)
+    assert out.sent == [new, decided]
+    assert api.puts[1][2]["round"]["league"] == {"how": "unanswered", "asked": [L1, L2]}
+    assert api.puts[2][2]["round"]["league"] == {"how": "asked", "league_id": None, "asked": [L1, L2]}   # (as ever)
+
+
+def test_no_word_from_the_server_kept_sends_no_unanswered_hint(tmp_path, api):
+    cfg, s, cl = _booth(tmp_path, api)
+    u = _round(s, 1)
+    _asked(s, u)
+    assert _drain(cl, cfg).sent == [u] and api.puts[0][2]["round"]["league"] is None
+
+
+def test_a_rolled_back_server_refusing_the_hint_gets_the_round_once_more_without_it_and_no_more_this_run(
+        tmp_path, api):
+    cfg, s, cl = _booth(tmp_path, api)
+    a, b = _round(s, 1), _round(s, 100)
+    for u in (a, b):
+        _asked(s, u)
+    _hows(cfg, cl, ["auto", "asked", "unanswered"])
+    pace = cloud_rounds.Pace()
+    api.answers = [_refusal(HOW)]   # (pydantic's loc for a `how` it doesn't know)
+    out = _drain(cl, cfg, pace=pace)
+    assert out.sent == [a, b] and out.waiting == 0
+    assert [p[0] for p in api.puts] == [a, a, b]
+    assert api.puts[0][2]["round"]["league"]["how"] == "unanswered"
+    assert api.puts[1][2]["round"]["league"] is None and api.puts[2][2]["round"]["league"] is None
+    assert {k: v for k, v in api.puts[0][2].items() if k != "round"} == \
+        {k: v for k, v in api.puts[1][2].items() if k != "round"}   # (the same round, but for the hint)
+    assert _upload(cfg, a)["error"] is None and pace.unanswered_refused
+
+
+def _refusal(*locs, error="invalid_body"):
+    """The API's 422 for a round body, naming the parts it refused (`fields`)."""
+    return httpx.Response(422, json={"error": error, "action": "fix", "message": "not a round",
+                                     "fields": [{"loc": list(loc), "msg": "no"} for loc in locs]})
+
+
+HOW = ("round", "league", "how")
+
+
+def test_the_resend_without_the_hint_is_once_and_a_refusal_of_it_is_the_rounds(tmp_path, api):
+    cfg, s, cl = _booth(tmp_path, api)
+    u, plain = _round(s, 1), _round(s, 100)
+    _asked(s, u)
+    _hows(cfg, cl, ["auto", "asked", "unanswered"])
+    api.answers = [_refusal(HOW), _refusal(("shots", 0, "carry"))]
+    pace = cloud_rounds.Pace()
+    out = _drain(cl, cfg, pace=pace)
+    assert out.sent == [plain] and out.waiting == 1 and len(api.puts) == 3   # (u twice, then the next)
+    assert api.puts[1][2]["round"]["league"] is None and pace.unanswered_refused
+    assert "not a round" in _upload(cfg, u)["error"] and _upload(cfg, u)["tries"] == 1
+    # (a round with no unanswered hint refused: refused as ever, never sent again here)
+    v = _round(s, 300)
+    api.answers = [_refusal(HOW)]
+    out = _drain(cl, cfg, pace=pace)
+    assert out.sent == [] and [p[0] for p in api.puts[3:]] == [v] and "not a round" in _upload(cfg, v)["error"]
+
+
+@pytest.mark.parametrize("answer", [
+    _refusal(("shots", 0, "carry")),                          # (another part of the round: its own refusal)
+    _refusal(("round", "leagues")),                           # (not the hint, whatever it starts with)
+    httpx.Response(422, json={"error": "invalid_body", "action": "fix", "message": "not a round"}),   # (no fields)
+    _refusal(HOW, error="unsupported_format"),                # (another code)
+    _refusal(HOW, error="body_too_large"),
+])
+def test_a_refusal_that_isnt_of_the_hint_is_the_rounds_own_and_the_hint_goes_on(tmp_path, api, answer):
+    cfg, s, cl = _booth(tmp_path, api)
+    u, later = _round(s, 1), _round(s, 100)
+    for r in (u, later):
+        _asked(s, r)
+    _hows(cfg, cl, ["auto", "asked", "unanswered"])
+    api.answers = [answer]
+    pace = cloud_rounds.Pace()
+    _drain(cl, cfg, pace=pace)
+    assert [p[0] for p in api.puts].count(u) == 1 and not pace.unanswered_refused   # (one PUT: no resend)
+    assert all(p[2]["round"]["league"] == {"how": "unanswered", "asked": [L1, L2]} for p in api.puts)
+    assert [p[0] for p in api.puts] == [u, later] and _upload(cfg, u)["error"]   # (the next goes on, hint and all)
+    third = _round(s, 200)
+    _asked(s, third)
+    assert _drain(cl, cfg, pace=pace).sent == [third]
+    assert api.puts[-1][2]["round"]["league"] == {"how": "unanswered", "asked": [L1, L2]}
+
+
+def test_a_setups_file_that_cant_be_read_just_now_leaves_the_last_word_this_run_had(tmp_path, api, monkeypatch):
+    from commentator import cloud_leagues
+
+    cfg, s, cl = _booth(tmp_path, api)
+    _hows(cfg, cl, ["auto", "asked", "unanswered"])
+    pace = cloud_rounds.Pace()
+    _drain(cl, cfg, pace=pace)
+    assert pace.hint_unanswered
+    real = cloud_leagues.hint_hows
+    monkeypatch.setattr(cloud_leagues, "hint_hows", lambda logs, bound: None)   # (held open as it's replaced)
+    u = _round(s, 1)
+    _asked(s, u)
+    assert _drain(cl, cfg, pace=pace).sent == [u] and pace.hint_unanswered
+    assert api.puts[-1][2]["round"]["league"]["how"] == "unanswered"
+    monkeypatch.setattr(cloud_leagues, "hint_hows", real)
+    _hows(cfg, cl, ["auto", "asked"])
+    _drain(cl, cfg, pace=pace)
+    assert not pace.hint_unanswered
+
+
+def test_hint_hows_tells_a_file_it_cant_read_from_none(tmp_path, api, monkeypatch):
+    from pathlib import Path
+
+    from commentator import cloud_leagues
+
+    cfg, s, cl = _booth(tmp_path, api)
+    logs = Path(cfg.db_path).parent
+    assert cloud_leagues.hint_hows(logs, cl.bound) == {"auto", "asked"}   # (none kept)
+    _hows(cfg, cl, ["auto", "asked", "unanswered"])
+    assert cloud_leagues.hint_hows(logs, cl.bound) == {"auto", "asked", "unanswered"}
+    real = Path.read_text
+
+    def held(self, *a, **kw):
+        if self.name == cloud_leagues.SETUPS:
+            raise PermissionError("held open")
+        return real(self, *a, **kw)
+    monkeypatch.setattr(Path, "read_text", held)
+    assert cloud_leagues.hint_hows(logs, cl.bound) is None
