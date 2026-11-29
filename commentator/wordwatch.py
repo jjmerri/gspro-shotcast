@@ -10,7 +10,7 @@ leaned on; nothing is banned or filtered.
 import asyncio
 import logging
 import threading
-from collections import Counter
+from collections import Counter, deque
 
 log = logging.getLogger(__name__)
 
@@ -91,17 +91,17 @@ class WordWatch:
 
     def __init__(self) -> None:
         self.counts: Counter[str] = Counter()
-        self._waiting: list[str] = []   # lines recorded while the tagger was loading
+        self._waiting: deque[str] = deque()   # lines recorded while the tagger was loading
 
     def add(self, text: str) -> None:
         self._waiting.append(text)
         self._count()
 
     def _count(self) -> None:
-        if self._waiting and (nlp := _nlp()) is not None:
-            for text in self._waiting:
-                self.counts.update(colour_words(text, nlp))
-            self._waiting.clear()
+        nlp = _nlp() if self._waiting else None
+        while nlp is not None and self._waiting:
+            self.counts.update(colour_words(self._waiting[0], nlp))
+            self._waiting.popleft()   # only once counted: a line that fails is tried again, never counted twice
 
     def reset(self) -> None:
         self.counts.clear()

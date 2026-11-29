@@ -1,3 +1,4 @@
+import asyncio
 import threading
 
 from commentator import wordwatch
@@ -47,6 +48,7 @@ async def test_lines_recorded_while_the_tagger_loads_wait_for_it_instead_of_stal
 
     monkeypatch.setattr(wordwatch, "_load", slow_load)
     warming = wordwatch.warm()
+    await asyncio.sleep(0)   # the loader thread is running (and held) during the adds
     w = WordWatch()
     for text in ("That's a tidy finish.", "A tidier strike.", "He keeps it tidy."):
         w.add(text)
@@ -54,3 +56,38 @@ async def test_lines_recorded_while_the_tagger_loads_wait_for_it_instead_of_stal
     loaded.set()
     await warming
     assert w.overused() == [("tidy", 3)]
+
+
+async def test_a_new_round_drops_lines_still_waiting_for_the_tagger(monkeypatch):
+    monkeypatch.setattr(wordwatch, "_model", None)
+    loaded, load = threading.Event(), wordwatch._load
+    monkeypatch.setattr(wordwatch, "_load", lambda: loaded.wait(10) and load())
+    warming = wordwatch.warm()
+    await asyncio.sleep(0)
+    w = WordWatch()
+    for _ in range(3):
+        w.add("That's a tidy finish.")
+    w.reset()   # those were last round's
+    loaded.set()
+    await warming
+    w.add("That's a tidy finish.")
+    assert w.overused() == [] and w.counts["tidy"] == 1
+
+
+async def test_a_tagger_that_fails_to_load_in_the_background_loads_on_first_use_instead(monkeypatch):
+    monkeypatch.setattr(wordwatch, "_model", None)
+    load, calls = wordwatch._load, []
+
+    def flaky_load():
+        calls.append(threading.current_thread() is threading.main_thread())
+        if len(calls) == 1:
+            raise OSError("disk hiccup")
+        return load()
+
+    monkeypatch.setattr(wordwatch, "_load", flaky_load)
+    await wordwatch.warm()   # logged, not raised
+    w = WordWatch()
+    for text in ("That's a tidy finish.", "A tidier strike.", "He keeps it tidy."):
+        w.add(text)
+    assert w.overused() == [("tidy", 3)]
+    assert calls[:2] == [False, True]   # the thread's try failed; the first line loaded it

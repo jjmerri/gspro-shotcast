@@ -367,7 +367,22 @@ class FakeLLM(LLMClient):
         return LLMResult(text=json.dumps({"lines": [{"speaker": "pbp", "text": text}]}), input_tokens=100, output_tokens=20)
 
 
-async def test_engine_replay_end_to_end(tmp_path):
+async def test_engine_replay_end_to_end(tmp_path, monkeypatch):
+    import threading
+
+    from commentator import wordwatch
+
+    # The pet-word tagger loads in a thread at startup, never on the event loop at the first line (that
+    # stalled the booth for seconds, and lines voiced meanwhile were dropped as late).
+    monkeypatch.setattr(wordwatch, "_model", None)
+    load, loads_on_loop = wordwatch._load, []
+
+    def watched_load():
+        if wordwatch._model is None:
+            loads_on_loop.append(threading.current_thread() is threading.main_thread())
+        return load()
+
+    monkeypatch.setattr(wordwatch, "_load", watched_load)
     cfg = Config(log_dir=str(tmp_path))
     cfg.tts.provider = "console"
     cfg.tts.console_simulate_duration = False
@@ -393,7 +408,25 @@ async def test_engine_replay_end_to_end(tmp_path):
     water_prompt = next(p for p in llm.prompts if "now in the water" in p)
     assert "started well left and curved hard left" in water_prompt
     assert engine.stats["lines_rejected"] == 0
-    assert len((tmp_path / "usage.jsonl").read_text().splitlines()) == len(llm.prompts)
+    assert loads_on_loop and not any(loads_on_loop)
+    rows = [json.loads(r) for r in (tmp_path / "usage.jsonl").read_text().splitlines()]
+    assert not [r for r in rows if r.get("outcome") == "dropped"]
+    assert len(rows) == len(llm.prompts)
+
+
+async def test_going_on_air_loads_the_first_lines_needs_off_the_event_loop(tmp_path, monkeypatch):
+    from commentator import speech, wordwatch
+
+    warmed = []
+    monkeypatch.setattr(wordwatch, "warm", lambda: warmed.append("tagger"))
+    monkeypatch.setattr(speech, "warm_audio", lambda: warmed.append("audio"))
+    cfg = Config(log_dir=str(tmp_path))
+    cfg.commentary.enabled = False
+    engine = Engine(cfg=cfg, league=League.load("data/league.example.json"), source=None,
+                    live_llm=None, segment_llm=None, speech=None)
+    engine.set_commentary(True)   # a booth started off air, switched on from the overlay
+    await asyncio.sleep(0.05)
+    assert sorted(warmed) == ["audio", "tagger"]
 
 
 async def test_speech_queue_stays_busy_until_playback_finishes():

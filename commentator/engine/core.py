@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .common import BoothCall, HoleWatch, PendingOpening, PreparedChat, PreparedNews, log
-from .. import round_file, wordwatch
+from .. import round_file
 from ..alerts import Alerts
 from ..board import Board
 from ..carry_model import CarryModel
@@ -650,7 +650,7 @@ class Engine(HudWatchMixin,
         if self.screen and self.cfg.screen.ocr:
             asyncio.create_task(self._warm_ocr())
         if self.commentary_on:
-            wordwatch.warm()   # the pet-word tagger, off the event loop
+            self._warm_for_air()
         self._fill_course_layouts()
         self._start_cloud_history()
         self._start_cloud_leagues()

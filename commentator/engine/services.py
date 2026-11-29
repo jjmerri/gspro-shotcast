@@ -7,6 +7,7 @@ import os
 import time
 
 from .common import log
+from .. import speech, wordwatch
 from ..board import Board
 from ..booking import Bookings
 from ..facts import ctp_text as _ctp_text
@@ -30,6 +31,8 @@ class ServicesMixin:
             log.warning("Can't go on air: %s", self.commentary_unavailable)
             return
         self.commentary_on = on
+        if on:   # started off air: what the first line needs wasn't loaded
+            self._warm_for_air()
         log.info("Booth %s", "on air" if on else "off air: recording shots and rounds only")
         if on and (card := getattr(self.round, "course_card", None)):   # read off air: no listing notes yet
             try:
@@ -71,6 +74,12 @@ class ServicesMixin:
         # about to build. A superseded call just finishes unused - a cheap wasted request.
         if self._preshot_task and not self._preshot_task.done():
             self._preshot_task.cancel()
+
+    def _warm_for_air(self) -> None:
+        """Load in threads what the first line on air would otherwise load on the event loop, stalling the
+        booth: the pet-word tagger (seconds; tens of them on a cold PC) and the sound library."""
+        wordwatch.warm()
+        asyncio.create_task(asyncio.to_thread(speech.warm_audio), name="audio-warm")
 
     async def _warm_ocr(self) -> None:
         """Load the OCR model with a throwaway read at startup, so the first hole's reads aren't cold

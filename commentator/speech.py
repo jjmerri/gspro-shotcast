@@ -1,4 +1,5 @@
 import asyncio
+import importlib
 import itertools
 import logging
 import threading
@@ -27,6 +28,15 @@ _MAX_REQUESTS = 5
 _STREAM_GAP_SECONDS = 3.0
 # A live line that takes longer than this from being queued to starting to play is logged.
 _SLOW_LINE_SECONDS = 1.5
+
+
+def warm_audio() -> None:
+    """Import the sound library (PortAudio starting up: up to a second), in a thread at startup rather
+    than on the event loop at the first line played."""
+    try:
+        importlib.import_module("sounddevice")
+    except Exception:
+        pass   # no sound here: playing a line says so
 
 
 async def play(audio: Audio) -> None:
