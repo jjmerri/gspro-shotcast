@@ -1,3 +1,6 @@
+import threading
+
+from commentator import wordwatch
 from commentator.models import Line
 from commentator.prompts import closer_prompt
 from commentator.state import SessionState
@@ -30,3 +33,24 @@ def test_the_booth_hears_its_leaned_on_words_in_the_prompt_and_a_new_round_forge
     state.recent_lines.words.reset()
     user, _ = closer_prompt(facts=["Josh shot 37."], recent_lines=state.recent_lines)
     assert "leaned on" not in user
+
+
+async def test_lines_recorded_while_the_tagger_loads_wait_for_it_instead_of_stalling_the_loop(monkeypatch):
+    # The engine loads the tagger in a thread at startup: on a cold PC that takes tens of seconds, and
+    # loading it on the event loop at the first line made lines voiced meanwhile miss their deadlines.
+    monkeypatch.setattr(wordwatch, "_model", None)
+    loaded, load = threading.Event(), wordwatch._load
+
+    def slow_load():
+        assert loaded.wait(10), "a line waited on the tagger"
+        return load()
+
+    monkeypatch.setattr(wordwatch, "_load", slow_load)
+    warming = wordwatch.warm()
+    w = WordWatch()
+    for text in ("That's a tidy finish.", "A tidier strike.", "He keeps it tidy."):
+        w.add(text)
+    assert w.overused() == []   # still loading: not counted yet, and nothing waited
+    loaded.set()
+    await warming
+    assert w.overused() == [("tidy", 3)]
