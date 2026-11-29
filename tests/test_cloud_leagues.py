@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import sys
+import threading
 import time
 
 import httpx
@@ -682,15 +683,25 @@ async def test_the_engines_hooks_reach_the_syncs(tmp_path, paired_up, monkeypatc
 # ---- self-hosted, replaying, refused: nothing ------------------------------------------------------
 
 def test_self_hosted_or_replaying_nothing_runs_no_file_is_made_and_the_module_isnt_imported(tmp_path, api, monkeypatch):
+    import builtins
     from tests.test_round import _engine
 
-    monkeypatch.delitem(sys.modules, "commentator.cloud_leagues")
+    # Watched at the import statement, from this thread only: a sync another test left running may
+    # import the module meanwhile.
+    me, imported, real = threading.get_ident(), [], builtins.__import__
+
+    def watch(name, globals=None, locals=None, fromlist=(), level=0):
+        if threading.get_ident() == me and (name.endswith("cloud_leagues") or "cloud_leagues" in (fromlist or ())):
+            imported.append(name)
+        return real(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", watch)
     e = _engine(tmp_path / "self")   # (cloud.startup None: self-hosted)
     e._start_cloud_leagues()
     e._sync_leagues("course list")
     e._sync_leagues("setup screen", ["Ann"])
     e._leagues_after_upload()
-    assert e._league_syncs is None and "commentator.cloud_leagues" not in sys.modules
+    assert e._league_syncs is None and imported == []
     assert not any(p.name == cloud_leagues.FOLDER for p in (tmp_path / "self").rglob("*"))
 
     cfg = paired_cfg(tmp_path / "paired", api)
@@ -699,7 +710,7 @@ def test_self_hosted_or_replaying_nothing_runs_no_file_is_made_and_the_module_is
     e = _engine(tmp_path / "replay")
     e.cfg.source.type = "replay"
     e._start_cloud_leagues()
-    assert e._league_syncs is None and "commentator.cloud_leagues" not in sys.modules
+    assert e._league_syncs is None and imported == []
     cfg.source.type = "replay"
     assert cloud_leagues.start(cfg) is None
     assert not _folder(prof).exists() and all(c[2] != "/api/sync" for c in api.calls)
