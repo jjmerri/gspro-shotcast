@@ -362,7 +362,7 @@ async function getJSON(url, opts) {
 // shots, transcripts and hole replays, read a few pages at a time. A site from before data files has
 // one, v/<version>/stats.db.
 const LIB = "vendor/sql.js-httpvfs-0.8.12/";
-const PAGE_FORMAT = 2;   // the summaries' shape this page reads (stats_site.PAGE_FORMAT; latest.json's "page")
+const PAGE_FORMAT = 3;   // the summaries' shape this page reads (stats_site.PAGE_FORMAT; latest.json's "page")
 // Reload the page for `why`, once a tab: true when it's reloading.
 function reloadOnce(why) {
   try {
@@ -1433,7 +1433,7 @@ function renderPlayer(p) {
     r => `<tr><td class="l">${esc(r.lie)}</td><td class="l">${r.band === "greenside" ? "greenside (≤50 yd)" : "longer"}</td><td>${r.n}</td>
       <td>${r.avg_from} yd</td><td>${dash(r.green_pct, "%")}${r.holed ? ` <span class="sub">${r.holed} holed</span>` : ""}</td><td>${dash(r.avg_left, " yd")}</td></tr>`)}
   <h2>Rounds</h2>
-  <p class="sub">Their individual-ball rounds of a nine or more. Tap one for its page.</p>
+  <p class="sub">Their individual-ball rounds. Tap one for its page. A round of fewer than nine holes is listed, but left out of the scoring averages.</p>
   ${sortable("hist", p.history.map(h => ({ ...h, side: sideOf(h.round, p.name) })), [
     { key: "date", label: "Date" }, { key: "course", label: "Course", cls: "l" }, { key: "played", label: "Holes" },
     { key: "gross", label: "Gross" }, { key: "to_par", label: "To par" }],
@@ -1564,8 +1564,8 @@ function renderVersus() {
     tally[(better > 0 ? x > y : x < y) ? 0 : 1]++;
   });
   const courseA = {}, courseB = {};
-  A.history.forEach(h => (courseA[h.course] = courseA[h.course] || []).push(h.to_par * 9 / h.played));
-  B.history.forEach(h => (courseB[h.course] = courseB[h.course] || []).push(h.to_par * 9 / h.played));
+  A.history.filter(h => h.counts).forEach(h => (courseA[h.course] = courseA[h.course] || []).push(h.to_par * 9 / h.played));
+  B.history.filter(h => h.counts).forEach(h => (courseB[h.course] = courseB[h.course] || []).push(h.to_par * 9 / h.played));
   const avg = xs => xs.reduce((s, x) => s + x, 0) / xs.length;
   const shared = Object.keys(courseA).filter(c => courseB[c]);
   return `<h2>Head-to-head</h2><div class="controls">${opt(a, 0)} <span class="sub">vs</span> ${opt(b, 1)}

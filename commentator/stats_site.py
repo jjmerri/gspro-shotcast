@@ -67,7 +67,7 @@ DATA_FILE = re.compile(r"[0-9a-f]{20}\.db")   # a data file's name: its content'
 ROUND_DETAILS = ("card", "summary", "tee", "tee_yards", "course_yards", "course_holes", "mulligans",
                  "putt_split", "scramble", "sand", "penalties", "longest_drive")
 # latest.json's "page": the summaries' shape. A page open across a publish that changes it reloads.
-PAGE_FORMAT = 2
+PAGE_FORMAT = 3
 
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".json": "application/json", ".wasm": "application/wasm",
