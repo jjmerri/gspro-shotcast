@@ -858,7 +858,7 @@ def _new_season(logs: Path, key: tuple | list) -> None:
     os.replace(new, logs / "season.db")
 
 
-def booth_config(cfg: Any, prof: Profile | None) -> Any:
+def booth_config(cfg: Any, prof: Profile | None, replay: bool = False) -> Any:
     """The config a process runs with: `cfg` itself unpaired (prof None). Paired, one built from
     scratch: the profile config's CARRIED settings, every other one its default, working in the
     profile's home with no league (every round practice), and the self-hosted booth's jobs off: the
@@ -868,10 +868,18 @@ def booth_config(cfg: Any, prof: Profile | None) -> Any:
     through OpenRouter unless the profile's config names `minimap.via`.
     The live stream itself (OBS, its folder and when it's on air) is the profile config's own `live`
     settings: on there, it goes to Shotcast Cloud (cloud_stream), never to a bucket; off by default.
-    With it on, the booth reads and answers the cloud's chat (cloud_chat), at the chat's defaults."""
+    With it on, the booth reads and answers the cloud's chat (cloud_chat), at the chat's defaults.
+    The booth settings kept from the website (cloud_settings), once there are any, are laid over the
+    profile config's website-owned settings first (the chat's among them; it's on with the stream
+    unless they turn it off); not for a replay (`replay`, or the profile's source a replay)."""
     if prof is None:
         return cfg
     src = cfg.model_copy(deep=True)
+    web = None
+    if not replay and src.source.type != "replay" and prof.bound is not None and not prof.damage:
+        from . import cloud_settings
+
+        web = cloud_settings.lay(src, prof)
     out = type(cfg)()
     for name in CARRIED:
         setattr(out, name, getattr(src, name))
@@ -889,7 +897,12 @@ def booth_config(cfg: Any, prof: Profile | None) -> Any:
     else:
         out.live.enabled, out.live.with_rounds, out.live.launch_obs, out.live.local_keep_days = False, False, False, 0
     # The chat is the cloud's (its members', on the Live tab), while the stream goes there; no table, no alerts.
-    out.chat.enabled, out.chat.table, out.chat.alerts = bool(src.live.enabled), None, False
+    said = (web or {}).get("chat")
+    if web is not None:
+        out.chat = src.chat
+    out.chat.enabled = bool(src.live.enabled) and (not isinstance(said, dict) or "enabled" not in said
+                                                   or src.chat.enabled)
+    out.chat.table, out.chat.alerts = None, False
     out.squabbit.enabled = out.booking.enabled = False
     out.notify.provider = "none"
     # Jev goes through OpenRouter (whose key the profile has) unless the profile's config says otherwise:
@@ -1591,11 +1604,14 @@ def main(argv: list[str] | None = None) -> None:
             print(f"Leagues: {len(done.setups)} setup(s) and {len(done.packs)} pack(s) fetched"
                   + (f" (and {len(done.seasons)} seasons part(s))" if done.seasons else "")
                   + f", {len(done.dropped)} forgotten; {done.pairs} ready")
+            if done.settings is not None:
+                print(f"Booth settings: revision {done.settings} kept; the booth takes them up between rounds")
             if done.held:
                 print(f"Not asked for: the {cloud_leagues.held_text(done.held)} is spent; try again in "
                       f"{int(max(done.held.values()))}s")
-            if done.failed:
-                sys.exit(f"Not brought up to date (what's kept stays): {', '.join(done.failed)}")
+            if done.failed or done.settings_failed:
+                sys.exit("Not brought up to date (what's kept stays): "
+                         + ", ".join(done.failed + (["the booth settings"] if done.settings_failed else [])))
         elif a.cmd == "unpair":
             _unpair(prof, st, a.force)
             print("Unpaired: this PC is a self-hosted booth again, with its own data"
@@ -1730,14 +1746,21 @@ def _unpair(prof: Profile, st: TokenStore, force: bool) -> None:
 
 def _forget_cloud_copies(prof: Profile) -> None:
     """The cloud's copies kept in the profile go with the pairing: the history answers (cloud_history,
-    with SQLite's files beside it) and the leagues (cloud_leagues); another pairing's are its own. The
-    profile's own season file, its backups, settings and logs stay. Says what was deleted; what can't be
-    (a booth still holding it, unpaired with --force, say) is said, not raised."""
+    with SQLite's files beside it), the leagues (cloud_leagues) and the booth settings (cloud_settings);
+    another pairing's are its own. The profile's own season file, its backups, config.yaml and logs
+    stay. Says what was deleted; what can't be (a booth still holding it, unpaired with --force, say) is
+    said, not raised."""
     if prof.home is None:
         return
-    from . import cloud_history, cloud_leagues
+    from . import cloud_history, cloud_leagues, cloud_settings
 
     gone: list[str] = []
+    try:
+        if cloud_settings.forget(prof.logs):
+            gone.append(cloud_settings.FILE)
+    except OSError as e:
+        print(f"{cloud_settings.path_for(prof.logs)} couldn't be deleted ({e}): delete it by hand once Shotcast "
+              "is stopped.")
     history = prof.logs / cloud_history.FILE
     for path in [history.with_name(history.name + end) for end in ("", "-wal", "-shm", "-journal")]:
         try:
@@ -1756,8 +1779,8 @@ def _forget_cloud_copies(prof: Profile) -> None:
     except (OSError, TimeoutError) as e:
         print(f"The leagues kept in {folder} couldn't be deleted ({e}): delete that folder by hand.")
     if gone:
-        print(f"Deleted Shotcast Cloud's copies from {prof.logs}: {', '.join(gone)} (the history answers and "
-              "leagues it gave this PC). Kept: the season file and its backups.")
+        print(f"Deleted Shotcast Cloud's copies from {prof.logs}: {', '.join(gone)} (the history answers, "
+              "leagues and booth settings it gave this PC). Kept: the season file and its backups.")
 
 
 def _forget_earlier(st: TokenStore, home: Path) -> None:

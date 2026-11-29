@@ -1264,7 +1264,8 @@ def _main(parser, args, prof) -> None:
     cfg = load_config(args.config) if Path(args.config).exists() else Config()
     if not Path(args.config).exists():
         logging.warning("%s not found; using defaults", args.config)
-    cfg = cloud.booth_config(cfg, prof)   # (paired: the allow-list again, in the profile)
+    # (paired: the allow-list again, in the profile, and the website's booth settings unless replaying)
+    cfg = cloud.booth_config(cfg, prof, replay=bool(getattr(args, "replay", None)))
 
     handlers = {
         "run": cmd_run, "sniff": cmd_sniff, "calibrate": cmd_calibrate, "ocr-test": cmd_ocr_test, "screen-check": cmd_screen_check, "fixture": cmd_fixture, "notify-test": cmd_notify_test,
