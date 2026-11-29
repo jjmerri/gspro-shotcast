@@ -476,6 +476,8 @@ CONFIG_FIELDS: list[tuple[str, str, tuple[str, ...], str, str]] = [
      "any launch monitor, ball data only. gspro_sniffer: Open Connect traffic (needs Npcap)."),
     ("GSPro", "Hazard read before a shot", ("minimap", "provider"), "choice:llm|jev",
      "llm: the pre-shot model reads the screenshot. jev: TypeSafe's Jev reads the minimap (TYPESAFE_API_KEY)."),
+    ("GSPro", "Reach Jev through", ("minimap", "via"), "choice:typesafe|openrouter",
+     "typesafe: TypeSafe itself (TYPESAFE_API_KEY). openrouter: OpenRouter's System One API (OPENROUTER_API_KEY)."),
     ("GSPro", "Read the break on putts", ("putt_read", "enabled"), "bool", "Needs GSPro's green grid showing."),
     ("League", "League file", ("league_file",), "file", "Players, handicaps and the schedule (optional)."),
     ("League", "Tonight's format", ("commentary", "round_format"), "choice:|scramble|best_ball|aggregate|alternate",

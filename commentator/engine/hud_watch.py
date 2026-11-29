@@ -177,7 +177,7 @@ class HudWatchMixin:
         hazard read stays on the preshot vision model."""
         if self.cfg.minimap.provider != "jev" or self.screen is None:
             return None
-        if why := JevMinimap.available():
+        if why := JevMinimap.available(self.cfg.minimap.via):
             log.warning("minimap.provider is jev but %s; using the preshot vision model for hazards", why)
             return None
         return JevMinimap(self.cfg.minimap, usage=self.usage)

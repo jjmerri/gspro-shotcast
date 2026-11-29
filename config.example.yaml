@@ -280,6 +280,7 @@ trivia:
 # Needs `pip install -e ".[jev]"` and TYPESAFE_API_KEY; falls back to `preshot` if Jev fails.
 minimap:
   provider: llm
+  # via: typesafe        # Jev through TypeSafe (TYPESAFE_API_KEY) or openrouter (OPENROUTER_API_KEY)
   # threshold: 0.7       # how sure Jev must be before a hazard becomes a fact
   # sand_threshold: 0.85 # how sure Jev must be that a sand-coloured patch is a bunker
   # tree_threshold: 0.85 # ... that a leafy patch near the line is a tree

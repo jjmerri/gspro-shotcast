@@ -790,12 +790,17 @@ class MinimapConfig(BaseModel):
     """Where the pre-shot hazard read comes from. "llm" is the preshot vision model reading the whole
     screenshot (needs llm.preshot.vision and screen.send_images); "jev" is TypeSafe's Jev reading just
     the minimap region: about a third of a second instead of several, and it also reads the carry over
-    water and the front and back of the green. Needs the jev extra and TYPESAFE_API_KEY; if Jev fails
+    water and the front and back of the green. Needs the jev extra and TYPESAFE_API_KEY (or, with via
+    openrouter, OPENROUTER_API_KEY); if Jev fails
     or is late, the llm read is used when it's available."""
 
     provider: Literal["llm", "jev"] = "llm"
+    # Who Jev is reached through: TypeSafe itself (TYPESAFE_API_KEY), or OpenRouter's System One API
+    # (OPENROUTER_API_KEY, billed to the OpenRouter account).
+    via: Literal["typesafe", "openrouter"] = "typesafe"
     model: str = "jev-latest"
     # Finding the ball and pin dots needs Jev's Box questions, which only the preview model answers.
+    # OpenRouter has no jev-preview; its jev-latest answers them, so via openrouter asks that instead.
     box_model: str = "jev-preview"
     # A yes needs at least this probability to become a fact; a doubtful read says nothing.
     threshold: float = 0.7

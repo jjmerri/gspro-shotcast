@@ -140,10 +140,11 @@ class UsageLog:
         row["est_cost_usd"] = round(call_cost(llm.model, row), 6)
         self.write(row)
 
-    def record_jev(self, kind: str, model: str, input_tokens: int | None, output_tokens: int | None,
+    def record_jev(self, kind: str, model: str, via: str, input_tokens: int | None, output_tokens: int | None,
                    latency_seconds: float) -> None:
-        """One TypeSafe Jev request (the minimap read asks several per shot)."""
-        row = {"kind": kind, "provider": "typesafe", "model": model, "input_tokens": input_tokens,
+        """One TypeSafe Jev request (the minimap read asks several per shot), through `via` (typesafe or
+        openrouter)."""
+        row = {"kind": kind, "provider": via, "model": model, "input_tokens": input_tokens,
                "output_tokens": output_tokens, "latency_s": round(latency_seconds, 2)}
         row["est_cost_usd"] = round(estimate_cost(model, row), 6)
         self.write(row)

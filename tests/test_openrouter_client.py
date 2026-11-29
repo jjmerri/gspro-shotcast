@@ -2,6 +2,7 @@ import asyncio
 import json
 
 import httpx
+import pytest
 
 from commentator.config import LLMConfig
 from commentator.llm import build_llm
@@ -73,6 +74,22 @@ def test_cut_off_reply_is_silence(monkeypatch):
     c, _ = _client(monkeypatch, model="openai/gpt-6-luna", reply={
         "choices": [{"finish_reason": "length", "message": {"content": '{"lines": ['}}], "usage": {}})
     assert asyncio.run(c.complete_json("sys", "user", {"type": "object"})).text == ""
+
+
+def test_text_after_the_json_reply_is_dropped(monkeypatch):
+    # Seen live: openai/gpt-6-luna via OpenRouter ran on past its strict-schema reply.
+    junk = '{"lines": [{"speaker": "pbp", "text": "ready"}]} રાજકોટ\n\n{"lines": [{"spe'
+    c, _ = _client(monkeypatch, model="openai/gpt-6-luna", reply={
+        "choices": [{"finish_reason": "stop", "message": {"content": junk}}], "usage": {}})
+    assert asyncio.run(c.complete_json("sys", "user", {"type": "object"})).text == \
+        '{"lines": [{"speaker": "pbp", "text": "ready"}]}'
+
+
+def test_own_provider_key_bills_the_providers_cost_too(monkeypatch):
+    c, _ = _client(monkeypatch, model="openai/gpt-6-luna", reply={
+        "choices": [{"finish_reason": "stop", "message": {"content": "{}"}}],
+        "usage": {"cost": 0.0001, "is_byok": True, "cost_details": {"upstream_inference_cost": 0.002}}})
+    assert asyncio.run(c.complete_json("sys", "user", {"type": "object"})).cost_usd == pytest.approx(0.0021)
 
 
 def test_usage_logs_what_openrouter_billed(monkeypatch, tmp_path):

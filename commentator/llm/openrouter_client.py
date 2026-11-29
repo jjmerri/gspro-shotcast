@@ -1,4 +1,5 @@
 import base64
+import json
 import os
 import time
 from typing import Any
@@ -10,6 +11,19 @@ from .base import LLMClient, LLMResult
 from .schema import MAX_UNION_PARAMS, _fit_unions, _union_count
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
+
+
+def _first_json(text: str) -> str:
+    """OpenAI models behind OpenRouter often run on past a valid strict-schema reply (stray tokens, a
+    second "corrected" copy); keep just the first JSON value so callers' json.loads still parses it."""
+    stripped = text.strip()
+    if not stripped.startswith(("{", "[")):
+        return text
+    try:
+        _, end = json.JSONDecoder().raw_decode(stripped)
+    except json.JSONDecodeError:
+        return text
+    return stripped[:end]
 
 
 class OpenRouterClient(LLMClient):
@@ -88,11 +102,15 @@ class OpenRouterClient(LLMClient):
         # As with OpenAI: a refusal, a filter block or a reply cut off at the token cap is silence.
         text = ""
         if finish not in ("content_filter", "length") and not message.get("refusal"):
-            text = message.get("content") or ""
+            text = _first_json(message.get("content") or "")
 
         usage = data.get("usage") or {}
         details = usage.get("prompt_tokens_details") or {}
         cost = usage.get("cost")
+        upstream = (usage.get("cost_details") or {}).get("upstream_inference_cost")
+        if usage.get("is_byok") and isinstance(upstream, (int, float)):
+            # With the user's own provider key, OpenRouter's `cost` is only its fee; the provider bills the rest.
+            cost = (cost if isinstance(cost, (int, float)) else 0) + upstream
         return LLMResult(
             text=text,
             input_tokens=usage.get("prompt_tokens"),
