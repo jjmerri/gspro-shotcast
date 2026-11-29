@@ -44,19 +44,24 @@ And the PC stops keeping what the cloud gives back (`forget`, as the booth start
 and side rows of each round the cloud has from an earlier day, with no rows added since it was sent,
 that the history file already holds for every one of its players (so the booth reads nothing
 different without them); and of each practice stretch (which the cloud never has) once it's
-PRACTICE_DAYS old. The lines (the phrase memory), the sessions, the booth's memory tables, the course
-caches (logged pins included: a session's, not a round's) and the round records with their upload
-marks stay. Only in a paired profile's own season file, bound to its pairing, while the API accepts
-it and the cloud answers for its players; a self-hosted file, a replay, or a refused pairing loses
-nothing. Each answer's handicap index is kept with it (`indexes`), the booth's from its start. The
+PRACTICE_DAYS old. At a venue (the cloud's last word on this bay, cloud_rounds.note_tenant) each
+round the cloud has goes once its day is over, whether the history file holds it or not: a walk-in
+typing a name never hears another walk-in's past from this PC, as the cloud's own rule has it. And a
+sent round's claim codes go CODE_DAYS after its day. The lines (the phrase memory), the sessions, the
+booth's memory tables, the course caches (logged pins included: a session's, not a round's) and the
+round records with their upload marks stay. Only in a paired profile's own season file, bound to its
+pairing, while the API accepts it and (but for a venue's rounds and the claim codes) the cloud answers
+for its players; a self-hosted file, a replay, or a refused pairing loses nothing. Each answer's handicap index is kept with it (`indexes`), the booth's from its start. The
 profile's local backups keep what they had, ageing out on their own schedule.
 
 Accepted, as it stands:
 - a round the cloud withholds (deleted, hidden, its player erased) is still read from this PC's own
   season file while it's there; once the history file held it and it went, it's gone with the next
   answer that leaves it out, as the cloud means;
-- a round the cloud doesn't give back (a venue's walk-ins, a name it resolves to nobody, past its
-  bounds) is never dropped: the season file keeps it for good;
+- a round the cloud doesn't give back at a home tenant (a name it resolves to nobody, past its
+  bounds) is never dropped: the season file keeps it for good (at a venue it goes after its day);
+- a venue's rounds are heard from this PC through the day they're played (the rounds of a bay that
+  became a venue before the booth was told, at the first round's end, go at a later start);
 - what changed in a sent round's rows without adding one (a stroke's values GSPro's round file
   corrected after the uploader's ceiling, a startup repair of a card's stats) goes with it: the
   cloud's copy is the round. Shot tracks go with their shots (the body sent them). A late closer is
@@ -100,6 +105,7 @@ AGE_DAYS = 30              # a name not asked for this long: its answer is dropp
 DEBOUNCE_S = 1.0           # the setup screen's names stand this long before they're asked for
 AT_ONCE = 2
 PRACTICE_DAYS = 30         # a practice stretch (never sent: the cloud never has it) is kept on this PC this long
+CODE_DAYS = 3              # a sent round's claim codes are kept on this PC this many days after its day
 DAYS = 365                 # the answer's rows are of this many days before `before` at most (the cloud's history.DAYS)
 PLAYER = "Player"          # a venue's word for a teammate the answer doesn't name (the cloud's erasure.PLAYER)
 TABLES = ("sessions", "shots", "player_rounds", "rounds")
@@ -636,6 +642,21 @@ _GONE = f"""SELECT r.uuid, r.kind, u.sent_rows FROM main.round_records AS r
                  OR EXISTS (SELECT 1 FROM main.rounds WHERE round_uuid = r.uuid)
                  OR EXISTS (SELECT 1 FROM main.player_rounds WHERE round_uuid = r.uuid))
             ORDER BY r.started_at, r.uuid"""
+# At a venue (cloud_rounds.note_tenant): every round the cloud has whose days are over, whether or not
+# the history file holds it, so a walk-in typing a name never hears another walk-in's past from this PC
+# (the cloud's own rule at a venue). Still only one as sent (`forget` compares its rows), with rows here.
+_VENUE = f"""SELECT r.uuid, u.sent_rows FROM main.round_records AS r
+             JOIN main.cloud_uploads AS u ON u.uuid = r.uuid
+             WHERE r.kind = 'round' AND r.state != 'in_progress' AND u.revision = 1 AND {_DAYS} < :today
+             AND (EXISTS (SELECT 1 FROM main.shots WHERE record_uuid = r.uuid)
+                  OR EXISTS (SELECT 1 FROM main.rounds WHERE round_uuid = r.uuid)
+                  OR EXISTS (SELECT 1 FROM main.player_rounds WHERE round_uuid = r.uuid))
+             ORDER BY r.started_at, r.uuid"""
+# The claim codes of rounds the cloud has whose days are CODE_DAYS over: a code is only claimed with
+# within a day of its round arriving (claims.md), and the cloud keeps its hash.
+_CODES = f"""DELETE FROM main.cloud_claim_codes WHERE uuid IN (
+             SELECT r.uuid FROM main.round_records AS r JOIN main.cloud_uploads AS u ON u.uuid = r.uuid
+             WHERE r.state != 'in_progress' AND u.revision = 1 AND {_DAYS} < :codes)"""
 # A record's rows that go, in order. A kept line on a shot that goes is on none (shot ids are used again:
 # it would be on a new one); a week's result on a side that goes goes with it (as would its id, else).
 _DROP = ("UPDATE main.lines SET shot_id = NULL WHERE shot_id IN (SELECT id FROM main.shots WHERE record_uuid = ?)",
@@ -653,22 +674,30 @@ def forget(db: sqlite3.Connection, prof: Any, today: str) -> tuple[int, int]:
     round the cloud has whose day is over (before `today`, the booth's session date), whose rows are as
     they were sent, and that the history file holds for each of its players (_GONE), and of each practice
     stretch older than PRACTICE_DAYS, deleted: their shots and shot tracks, cards and side rows, and the
-    round's GSPro course folder. Kept: the record itself, its slots and its cloud_uploads row (so a round gone from here is never
+    round's GSPro course folder. At a venue (the cloud's last word, cloud_rounds.note_tenant), each round
+    the cloud has whose day is over and whose rows are as sent goes too, whether or not the history file
+    holds it (_VENUE). And the claim codes of rounds the cloud has, CODE_DAYS after their day (_CODES).
+    Kept: the record itself, its slots and its cloud_uploads row (so a round gone from here is never
     thought unsent, and the lines still have their record), the lines (the phrase memory), every session,
     the booth's memory tables, the course caches and every other record's rows. Nothing at all unless the
-    file is this pairing's profile's own season file, bound to it, and the cloud has answered for a
-    player in AGE_DAYS (the account has the booth's history: else the season file is the booth's only
-    past). One transaction. Returns (rounds, practice stretches) dropped."""
+    file is this pairing's profile's own season file, bound to it; and nothing but a venue's rounds and the
+    claim codes unless the cloud has answered for a player in AGE_DAYS (the account has the booth's
+    history: else the season file is the booth's only past). One transaction. Returns (rounds, practice
+    stretches) dropped."""
     from . import cloud_rounds
 
     main = next(r[2] for r in db.execute("PRAGMA database_list") if r[1] == "main")
     tables = {r[0] for r in db.execute("SELECT name FROM main.sqlite_master WHERE type = 'table'")}
     if (not main or Path(main).resolve() != Path(prof.db).resolve() or "cloud_uploads" not in tables
             or "cloud_pairing" not in tables or cloud_rounds.bound(db) != tuple(prof.bound)
-            or "sent_rows" not in {r[1] for r in db.execute("PRAGMA main.table_info(cloud_uploads)")}
-            or not db.execute(f"SELECT 1 FROM {SCHEMA}.asked LIMIT 1").fetchone()):
+            or "sent_rows" not in {r[1] for r in db.execute("PRAGMA main.table_info(cloud_uploads)")}):
         return 0, 0
-    practice = (date.fromisoformat(today) - timedelta(days=PRACTICE_DAYS)).isoformat()
+    answered = db.execute(f"SELECT 1 FROM {SCHEMA}.asked LIMIT 1").fetchone() is not None
+    venue = "cloud_tenant" in tables and db.execute(
+        "SELECT 1 FROM main.cloud_tenant WHERE one = 1 AND venue = 1").fetchone() is not None
+    day = date.fromisoformat(today)
+    practice = (day - timedelta(days=PRACTICE_DAYS)).isoformat()
+    codes = (day - timedelta(days=CODE_DAYS)).isoformat()
     db.commit()
     db.execute("BEGIN IMMEDIATE")
     try:
@@ -676,15 +705,19 @@ def forget(db: sqlite3.Connection, prof: Any, today: str) -> tuple[int, int]:
         # cloud never got: kept; so is one whose rows as the cloud has them can't be told: sent before
         # they were noted, or a round_final, the cloud keeping an earlier build)
         gone = [(uuid, kind) for uuid, kind, sent in db.execute(_GONE, {"today": today, "practice": practice})
-                if kind == "practice" or sent == cloud_rounds.rows_of(db, uuid)]
+                if kind == "practice" or sent == cloud_rounds.rows_of(db, uuid)] if answered else []
+        held = {uuid for uuid, _ in gone}
+        walk_ins = [(uuid, "round") for uuid, sent in db.execute(_VENUE, {"today": today})
+                    if uuid not in held and sent == cloud_rounds.rows_of(db, uuid)] if venue else []
         # (a deleted shot notes its session for the finishes to be worked out again, and its round for
         # its stats: neither is, as no kept row changed; a kept shot's next stroke would now be another's)
         noted = [s for (s,) in db.execute("SELECT session_id FROM main.finish_recheck")]
-        for uuid, _ in gone:
+        for uuid, _ in gone + walk_ins:
             for sql in _DROP:
                 db.execute(sql, (uuid,))
         db.execute("DELETE FROM main.finish_recheck WHERE session_id NOT IN (SELECT value FROM json_each(?))",
                    (json.dumps(noted),))
+        dropped_codes = db.execute(_CODES, {"codes": codes}).rowcount if "cloud_claim_codes" in tables else 0
         db.commit()
     except BaseException:
         db.rollback()
@@ -693,7 +726,13 @@ def forget(db: sqlite3.Connection, prof: Any, today: str) -> tuple[int, int]:
     if gone:
         log.info("Shotcast Cloud: %d of this PC's earlier rounds no longer kept here (the cloud has them), "
                  "and %d practice stretches over %d days old", rounds, len(gone) - rounds, PRACTICE_DAYS)
-    return rounds, len(gone) - rounds
+    if walk_ins:
+        log.info("Shotcast Cloud: %d of this venue bay's earlier rounds no longer kept here (the cloud has them)",
+                 len(walk_ins))
+    if dropped_codes > 0:
+        log.info("Shotcast Cloud: the claim codes of %d player(s) in rounds over %d days ago no longer kept here",
+                 dropped_codes, CODE_DAYS)
+    return rounds + len(walk_ins), len(gone) - rounds
 
 
 # ---- the calls -------------------------------------------------------------------------------------

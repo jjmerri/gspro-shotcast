@@ -2,7 +2,8 @@
 a corner of the screen. A customer scans it with their phone, picks which player they
 are, and the round is added to their Shotcast account. Only where the cloud says the bay shows it
 (`claim_cards` in its answer about this PC: a venue's bays), and only while the booth runs paired
-(cloud_booth starts it).
+(cloud_booth starts it). What the cloud said is kept in the season file (cloud_rounds.note_tenant):
+at a venue, cloud_history.forget drops a sent round from this PC once its day is over.
 
 Each player has a code of their own, made on this PC and kept with the round
 (cloud_rounds.claim_codes); the round's upload carries each code's hash, never the code. The one QR
@@ -213,7 +214,13 @@ class Cards:
             log.debug("Shotcast Cloud: couldn't ask whether this bay shows claim cards", exc_info=True)
             got = None
         self.asked_at = None if isinstance(got, bool) else now
-        return got if isinstance(got, bool) else None
+        if not isinstance(got, bool):
+            return None
+        try:   # (kept for the season file's own tidying: a venue's sent rounds go after their day)
+            cloud_rounds.note_tenant(self.db_path, self.key, got)
+        except Exception:   # noqa: BLE001 - a busy file: noted with the next round's answer
+            log.debug("Shotcast Cloud: couldn't note whether this bay is a venue's", exc_info=True)
+        return got
 
     def look(self, now: float) -> None:
         """One look at the season file: what has ended, what has started, whether the cards up now

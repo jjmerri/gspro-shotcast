@@ -83,6 +83,11 @@ CREATE TABLE IF NOT EXISTS cloud_claim_codes (   -- a player's code to claim a r
     code TEXT NOT NULL,                    -- made once and kept: the round's body carries its hash
     PRIMARY KEY (uuid, slot_id)
 );
+CREATE TABLE IF NOT EXISTS cloud_tenant (  -- what the cloud last said of the pairing's tenant (note_tenant)
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    venue INTEGER NOT NULL,                -- 1: a venue (its bays show claim cards), 0: a home tenant
+    at REAL NOT NULL
+);
 """
 PAIRING = """
 CREATE TABLE IF NOT EXISTS cloud_pairing (   -- the pairing this season file's rounds are for (bind)
@@ -253,6 +258,21 @@ def claim_codes(db: sqlite3.Connection, uuid: str) -> dict[str, str]:
                        (uuid, slot, secrets.token_urlsafe(16)))
         return {r["slot_id"]: r["code"] for r in
                 db.execute("SELECT slot_id, code FROM cloud_claim_codes WHERE uuid = ?", (uuid,))}
+
+
+def note_tenant(db_path: str, key: tuple | None, venue: bool) -> None:
+    """Keep what the cloud last said of the pairing's tenant (`claim_cards` in its answer about this PC:
+    a venue's bays show them), for cloud_history.forget: a venue's sent rounds go from this PC once their
+    day is over. Only in a season file bound to `key` (None: not checked)."""
+    db = connect(db_path)
+    try:
+        with _txn(db, "IMMEDIATE"):
+            if key is not None and bound(db) != tuple(key):
+                raise NotThisPairing(f"{db_path} isn't bound to this pairing")
+            db.execute("INSERT INTO cloud_tenant (one, venue, at) VALUES (1, ?, ?) ON CONFLICT (one) DO UPDATE"
+                       " SET venue = excluded.venue, at = excluded.at", (int(venue), time.time()))
+    finally:
+        db.close()
 
 
 def claim_hash(code: str) -> str:

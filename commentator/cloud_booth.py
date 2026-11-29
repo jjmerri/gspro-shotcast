@@ -12,6 +12,12 @@ tray red. It's rewritten after every try, so it clears once that's resolved.
 
 Every wait here is counted in elapsed seconds while the booth runs (cloud_rounds.Pace), never by the
 time of day: a booth that starts counts afresh.
+
+And as a paired booth starts (`tidy`), the profile's logs older than LOG_DAYS go (names, lines and
+histories as told: the cloud has the rounds): the day files (booth-, tray- and transcript-DATE), the
+rows of the files that are appended to (closer-prompts, usage, health-history), and the tray's crash
+file (emptied) once nothing has been written to it for that long. The prompt and perf logs go after a week on
+their own (prompt_log, perf_log). Self-hosted, or replaying, nothing is deleted.
 """
 from __future__ import annotations
 
@@ -19,7 +25,10 @@ import asyncio
 import json
 import logging
 import os
+import re
+import time
 from collections.abc import Callable
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +41,9 @@ DRAIN_S = 15.0         # how often the upload loop looks for done rounds to send
 BLOCKED_S = 900.0      # how long it waits when the cloud refuses every upload from this PC
 BEHIND_S = 900.0       # finished rounds not all on Shotcast Cloud for this long: the tray goes red, whatever the cause
 HEALTH = "cloud-health.json"
+LOG_DAYS = 30          # paired: how long the profile's logs are kept (tidy)
+DAY_FILES = re.compile(r"(?:booth|tray|transcript)-(\d{4}-\d{2}-\d{2})\.(?:log|txt)")
+CRASH_FILE = "booth-errors.log"   # the tray's: the booth's stderr, appended to
 
 # The live stream's word for the tray (cloud_stream.CloudStream: the month's streaming used up), shown
 # with how uploads stand each time they're written. Set from the stream's thread; read here.
@@ -54,6 +66,96 @@ def set_health(log_dir: str | Path, issues: list[tuple[str, str]]) -> None:
         os.replace(tmp, path)
     except OSError:
         log.debug("Couldn't write %s", path, exc_info=True)
+
+
+def tidy(cfg: Any, now: float | None = None) -> None:
+    """As a paired booth starts (not a replay): the profile's logs older than LOG_DAYS deleted (above).
+    Self-hosted, nothing. Never raises: what can't be deleted now is tried at the next start."""
+    if cloud.startup is None or cfg.source.type == "replay":
+        return
+    try:
+        age_logs(Path(cfg.log_dir), time.time() if now is None else now)
+    except Exception:   # noqa: BLE001 - a log is never worth a booth that doesn't start
+        log.warning("Shotcast Cloud: old logs not tidied", exc_info=True)
+
+
+def _row_time(row: dict) -> float | None:
+    """When an appended row was written: usage's `ts` (seconds), the closer's `ts` and health's `ended`
+    (local time, as text). None when it can't be told (the row is kept)."""
+    for key in ("ts", "ended"):
+        v = row.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return float(v)
+        if isinstance(v, str):
+            try:
+                return datetime.fromisoformat(v.replace(" ", "T")).timestamp()
+            except ValueError:
+                continue
+    return None
+
+
+def _trim(path: Path, cutoff: float) -> int:
+    """Rewrite an appended JSON-lines file without its rows from before `cutoff`; rows that can't be
+    read are kept. Returns how many went."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    except FileNotFoundError:
+        return 0
+    kept = []
+    for line in lines:
+        try:
+            when = _row_time(json.loads(line))
+        except ValueError:
+            when = None
+        if when is None or when >= cutoff or not line.endswith("\n"):   # (an unfinished last row: kept)
+            kept.append(line)
+    if len(kept) == len(lines):
+        return 0
+    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+    try:
+        tmp.write_text("".join(kept), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
+    return len(lines) - len(kept)
+
+
+def age_logs(logs: Path, now: float) -> None:
+    """The profile's logs from before LOG_DAYS ago deleted: the day files by the day in their name, the
+    appended files' rows by when each was written, the crash file's by when it was last written. The usage
+    log's rows of the voice's billing month stay however old (tts.tiered.VoiceBudget counts this month's
+    characters from them: a month can be longer than LOG_DAYS, and Google's starts at 8 am UTC)."""
+    from .engine.common import CLOSER_PROMPTS
+
+    cutoff = now - LOG_DAYS * 86400
+    oldest = (date.fromtimestamp(now) - timedelta(days=LOG_DAYS)).isoformat()
+    month = datetime.fromtimestamp(now, timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    files = 0
+    for p in logs.glob("*-*"):
+        if (m := DAY_FILES.fullmatch(p.name)) and m.group(1) < oldest:
+            try:
+                p.unlink()
+                files += 1
+            except OSError as e:   # (today's held open, say: it isn't old)
+                log.debug("Couldn't delete %s: %s", p.name, e)
+    try:   # (emptied, not deleted: the tray that started this booth has it open for the booth's errors)
+        crash = logs / CRASH_FILE
+        if crash.stat().st_mtime < cutoff and crash.stat().st_size:
+            os.truncate(crash, 0)
+            files += 1
+    except OSError:
+        pass
+    rows = 0
+    for name, before in ((CLOSER_PROMPTS, cutoff), ("health-history.jsonl", cutoff),
+                         ("usage.jsonl", min(cutoff, (month - timedelta(hours=8)).timestamp()))):
+        try:
+            rows += _trim(logs / name, before)
+        except OSError as e:
+            log.debug("Couldn't trim %s: %s", name, e)
+    if files or rows:
+        log.info("Shotcast Cloud: %d log file(s) and %d logged row(s) over %d days old deleted", files, rows,
+                 LOG_DAYS)
 
 
 def start(cfg: Any, prof: cloud.Profile | None = None,

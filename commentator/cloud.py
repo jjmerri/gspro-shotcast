@@ -14,7 +14,9 @@ them up (cloud_rounds), with no league file of its own: the tenant's leagues' se
 kept in the profile (cloud_leagues, deleted when the PC is unpaired), each round picks its league
 from them (cloud_league, engine/leagues.py) and goes up with that pick as a hint; the cloud decides.
 As players set up, the booth asks the cloud for their histories (cloud_history), kept in a
-file of their own beside the season file and read with it. It runs as a separate Shotcast, a cloud
+file of their own beside the season file and read with it (deleted, with the leagues, when the PC
+is unpaired; an unpair without --force also deletes each earlier pairing's profile whose every round
+is on Shotcast Cloud: `_forget_earlier`). It runs as a separate Shotcast, a cloud
 profile: the pairing marker (`marker`, with the tokens) is the machine's, at a fixed place that no
 config points to (`root`), and pairing makes the profile's own Shotcast home beside it (`home_for`):
 its config.yaml, .env, season file and logs.
@@ -98,6 +100,7 @@ REPAIR = ("Shotcast Cloud no longer accepts this PC: remove it from the sims on 
 REPAIR_CODES = frozenset({"refresh_token_invalid", "device_not_paired", "device_signed_out"})
 SIGNED_OUT = "device_signed_out"     # this PC's own unpair went through (its answer was lost)
 NAME_MAX = 64                        # a PC's name on the API (its devices.NAME_MAX)
+BACKUP_DAYS = 7                      # paired: the local backups kept (the newest of each of the last 7 days with one)
 LIFECYCLE = ("run", "tray")          # <home>/<who>.lock: held by a paired booth (`run`) and tray (`running`)
 # Inherited from the environment Shotcast was started in, and removed from it when paired (clean_env),
 # so a paired booth only uses its profile's .env: the AI and voice services' keys and endpoint
@@ -860,7 +863,8 @@ def booth_config(cfg: Any, prof: Profile | None) -> Any:
     scratch: the profile config's CARRIED settings, every other one its default, working in the
     profile's home with no league (every round practice), and the self-hosted booth's jobs off: the
     stats page, publishing, the league page and recaps, S3 backups, the live stream's bucket and the
-    recordings kept on the PC, the site table's chat and alerts, Squabbit, bookings and phone pushes.
+    recordings kept on the PC, the site table's chat and alerts, Squabbit, bookings and phone pushes;
+    and the local backups shortened to BACKUP_DAYS daily copies, none weekly.
     The live stream itself (OBS, its folder and when it's on air) is the profile config's own `live`
     settings: on there, it goes to Shotcast Cloud (cloud_stream), never to a bucket; off by default.
     With it on, the booth reads and answers the cloud's chat (cloud_chat), at the chat's defaults."""
@@ -876,6 +880,8 @@ def booth_config(cfg: Any, prof: Profile | None) -> Any:
     out.league_file = None
     out.publish.enabled, out.publish.bucket, out.publish.recaps = False, None, False
     out.backup.s3, out.backup.dir = False, None                       # (local copies, in the profile)
+    # Their job paired is tonight's file and the rounds not yet sent, not history the cloud has: a week.
+    out.backup.daily, out.backup.weekly = BACKUP_DAYS, 0
     if src.live.enabled:   # (streamed to Shotcast Cloud: nothing kept on the PC, no bucket)
         out.live = src.live
         out.live.keep_days, out.live.local_keep_days = 0, 0
@@ -1588,7 +1594,8 @@ def main(argv: list[str] | None = None) -> None:
         elif a.cmd == "unpair":
             _unpair(prof, st, a.force)
             print("Unpaired: this PC is a self-hosted booth again, with its own data"
-                  + (f" (the profile is kept in {prof.home})" if prof.home else "") + ". " + restart)
+                  + (f" (the rest of the profile, its season file, backups, settings and logs, is kept in "
+                     f"{prof.home})" if prof.home else "") + ". " + restart)
     except CloudError as e:
         sys.exit(str(e))
 
@@ -1667,7 +1674,7 @@ def _unpair(prof: Profile, st: TokenStore, force: bool) -> None:
         print("The pairing couldn't be used, so Shotcast Cloud wasn't asked to remove this PC: remove it "
               "from the sims on the site.")
         forget(st, None, prof.seen)
-        _forget_leagues(prof)
+        _forget_cloud_copies(prof)
         return
     with ExitStack() as held:
         if not force:
@@ -1708,22 +1715,87 @@ def _unpair(prof: Profile, st: TokenStore, force: bool) -> None:
         if left:
             print(f"Left on this PC only, never sent ({prof.home}):\n{_describe(left)}")
         forget(st, prof.bound)
-        _forget_leagues(prof)
+        _forget_cloud_copies(prof)
+        if not force:
+            _forget_earlier(st, prof.home)
 
 
-def _forget_leagues(prof: Profile) -> None:
-    """The leagues kept in the profile (cloud_leagues) go with the pairing: the cloud's, never this
-    PC's, and another pairing's are its own. Said, not raised, if they can't be (a booth's sync holding
-    them past the wait, say)."""
+def _forget_cloud_copies(prof: Profile) -> None:
+    """The cloud's copies kept in the profile go with the pairing: the history answers (cloud_history,
+    with SQLite's files beside it) and the leagues (cloud_leagues); another pairing's are its own. The
+    profile's own season file, its backups, settings and logs stay. Says what was deleted; what can't be
+    (a booth still holding it, unpaired with --force, say) is said, not raised."""
     if prof.home is None:
         return
-    from . import cloud_leagues
+    from . import cloud_history, cloud_leagues
 
+    gone: list[str] = []
+    history = prof.logs / cloud_history.FILE
+    for path in [history.with_name(history.name + end) for end in ("", "-wal", "-shm", "-journal")]:
+        try:
+            path.unlink()
+            gone.append(path.name)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            print(f"{path} couldn't be deleted ({e}): delete it by hand.")
+    folder = prof.logs / cloud_leagues.FOLDER
+    there = folder.exists()
     try:
         cloud_leagues.forget(prof.logs)
+        if there:
+            gone.append(f"{cloud_leagues.FOLDER}{os.sep}")
     except (OSError, TimeoutError) as e:
-        print(f"The leagues kept in {prof.logs / cloud_leagues.FOLDER} couldn't be deleted ({e}): delete that "
-              "folder by hand.")
+        print(f"The leagues kept in {folder} couldn't be deleted ({e}): delete that folder by hand.")
+    if gone:
+        print(f"Deleted Shotcast Cloud's copies from {prof.logs}: {', '.join(gone)} (the history answers and "
+              "leagues it gave this PC). Kept: the season file and its backups.")
+
+
+def _forget_earlier(st: TokenStore, home: Path) -> None:
+    """As the PC is unpaired (not --force): each earlier pairing's profile (root()'s other homes) whose
+    every round is on Shotcast Cloud, as `_left_behind` judges it, is deleted whole; one with rounds
+    that aren't, whose season file can't be read, or that Shotcast is running in, is kept. Under the
+    store's lock, so a pairing made meanwhile (its profile made before its marker) is never taken for
+    an earlier one. Says what was deleted and what was kept."""
+    import shutil
+
+    from . import cloud_rounds
+
+    with st.lock():
+        current = folder_key(pairing()) if st.path.exists() else None
+        try:
+            others = sorted(h for h in root().iterdir() if h.is_dir() and not h.is_symlink()
+                            and h.resolve() != home.resolve() and folder_identity(h) is not None
+                            and folder_identity(h) != current and (h / "logs" / "season.db").is_file())
+        except OSError:
+            return
+        for other in others:
+            try:
+                with ExitStack() as held:
+                    for who in LIFECYCLE:
+                        held.enter_context(_lifecycle(other, who, 0))
+                    left = cloud_rounds.outstanding(str(other / "logs" / "season.db"))
+            except TimeoutError:
+                print(f"Kept {other}, an earlier pairing's profile: Shotcast is running in it.")
+                continue
+            except Exception as e:   # noqa: BLE001 - a damaged or busy season file
+                print(f"Kept {other}, an earlier pairing's profile: its season file can't be read ({e}).")
+                continue
+            if left:
+                print(f"Kept {other}, an earlier pairing's profile: {len(left)} round(s) in it aren't on "
+                      "Shotcast Cloud.")
+                continue
+            shutil.rmtree(other, ignore_errors=True)
+            if other.exists():
+                print(f"{other}, an earlier pairing's profile with every round on Shotcast Cloud, couldn't all "
+                      "be deleted (a file in it held open?): delete that folder by hand.")
+                continue
+            try:
+                (root() / f"{other.name}.lock").unlink(missing_ok=True)
+            except OSError:
+                pass
+            print(f"Deleted {other}, an earlier pairing's profile: every round in it is on Shotcast Cloud.")
 
 
 if __name__ == "__main__":

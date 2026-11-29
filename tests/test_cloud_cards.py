@@ -234,6 +234,38 @@ def test_a_bay_that_isnt_a_venues_shows_no_cards_and_is_asked_only_as_a_round_en
     assert [w.uuid for w in windows] == [u2]
 
 
+def _tenant(cfg):
+    db = cloud_rounds.connect(cfg.db_path)
+    try:
+        return [tuple(r) for r in db.execute("SELECT venue FROM cloud_tenant")]
+    finally:
+        db.close()
+
+
+def test_the_clouds_word_on_whether_the_bay_is_a_venues_is_kept_in_its_own_season_file(tmp_path, api):
+    """(For cloud_history.forget: a venue's sent rounds go from this PC after their day.)"""
+    api.claim_cards = False
+    cfg = paired_cfg(tmp_path, api)
+    s = Store(cfg.db_path)
+    cards, _ = _cards(cfg, api)
+    _step(cards, 0)
+    assert _tenant(cfg) == []                   # (nothing said yet: not taken for either)
+    _end(s, _play(s, "r1"))
+    _step(cards, 2)
+    assert _tenant(cfg) == [(0,)]
+    api.claim_cards = "yes"                     # (an answer that doesn't say: what was kept stands)
+    _end(s, _play(s, "r2", start=50))
+    _step(cards, 4)
+    assert _tenant(cfg) == [(0,)]
+    api.claim_cards = True                      # the tenant becomes a venue (r2's card, asked again)
+    _step(cards, 4 + cloud_cards.ASK_S)
+    assert _tenant(cfg) == [(1,)]
+    # Never into a season file bound to another pairing.
+    with pytest.raises(cloud_rounds.NotThisPairing):
+        cloud_rounds.note_tenant(cfg.db_path, ("https://elsewhere.test", "t9", "d9"), False)
+    assert _tenant(cfg) == [(1,)]
+
+
 def test_a_round_that_ends_while_the_cloud_cant_be_asked_gets_its_cards_once_it_can(tmp_path, api):
     cfg = paired_cfg(tmp_path, api)
     s = Store(cfg.db_path)

@@ -1096,6 +1096,8 @@ def test_nothing_is_dropped_but_from_a_paired_profiles_own_bound_file_the_cloud_
         shutil.copy(cfg.db_path, tmp_path / "own" / "season.db")
         shutil.copy(cloud_history.path_for(cfg.db_path), tmp_path / "own" / "history.db")
         cfg.db_path = str(tmp_path / "own" / "season.db")
+    if how not in ("never answered", "answered long ago"):   # (at a venue too: its rounds go answered or not)
+        cloud_rounds.note_tenant(cfg.db_path, None, True)
     if how in ("self-hosted", "unpaired"):
         monkeypatch.setattr(cloud, "startup", None)
     if how == "replay":
@@ -1115,6 +1117,81 @@ def test_nothing_is_dropped_but_from_a_paired_profiles_own_bound_file_the_cloud_
     cloud_history.start(cfg, s, lambda n, i: None)
     s.close()
     assert _untouched(cfg) == before and before["shots"] > 0
+
+
+# At a venue: a sent round goes once its day is over, whether the history file holds it or not.
+VENUE_GONE = ("sent", "unheld", "walkin", "team")
+
+
+@pytest.mark.parametrize("answered", [True, False])
+def test_at_a_venue_a_sent_rounds_rows_go_once_its_day_is_over_held_or_not(tmp_path, monkeypatch, answered):
+    cfg, prof, _ = _paired(tmp_path, monkeypatch)
+    _season_to_forget(cfg)
+    if answered:
+        _answered(cfg, {"Ann": {"unheld"}, "Wally": answer()})
+    cloud_rounds.note_tenant(cfg.db_path, prof.bound, True)
+    s = Store(cfg.db_path)
+    before = {t: _count(s.db, t) for t in _KEPT_TABLES}
+    assert cloud_history.start(cfg, s, lambda n, i: None) is not None
+    for u in VENUE_GONE:
+        assert set(_has(s.db, u).values()) == {0}, u
+    # Kept as at home: not sent, sent before its rows were noted or as a round_final, in progress, played
+    # on since it was sent, touched today, played today; and practice (never sent) as at home.
+    for u in set(KEPT) - set(VENUE_GONE):
+        assert all(_has(s.db, u).values()), u
+    assert _has(s.db, "young")["shots"] == 3
+    assert bool(_has(s.db, "old")["shots"]) is not answered   # (practice: only with an answer, after 30 days)
+    assert {t: _count(s.db, t) for t in _KEPT_TABLES} == before   # the records, slots, lines and memory stay
+    assert s.db.execute("SELECT shot_id FROM lines WHERE record_uuid = 'walkin'").fetchone()[0] is None
+    assert cloud_history.forget(s.db, prof, TODAY.isoformat()) == (0, 0)
+
+
+def test_a_bay_the_cloud_last_called_a_home_tenants_keeps_the_rounds_it_doesnt_hold(tmp_path, monkeypatch):
+    cfg, prof, _ = _paired(tmp_path, monkeypatch)
+    _season_to_forget(cfg)
+    _answered(cfg, {"Ann": {"unheld"}, "Wally": answer()})
+    cloud_rounds.note_tenant(cfg.db_path, prof.bound, True)
+    cloud_rounds.note_tenant(cfg.db_path, prof.bound, False)   # (a venue no longer)
+    s = Store(cfg.db_path)
+    assert cloud_history.start(cfg, s, lambda n, i: None) is not None
+    assert set(_has(s.db, "sent").values()) == {0}
+    for u in KEPT:
+        assert all(_has(s.db, u).values()), u
+
+
+def _codes(db):
+    return {r[0] for r in db.execute("SELECT DISTINCT uuid FROM main.cloud_claim_codes")}
+
+
+@pytest.mark.parametrize("how", ["home", "venue", "never answered"])
+def test_a_sent_rounds_claim_codes_go_a_few_days_after_its_day(tmp_path, monkeypatch, how):
+    cfg, prof, _ = _paired(tmp_path, monkeypatch)
+    rnd = random.Random(7)
+    s = Store(cfg.db_path, new_session=False)
+    old = cloud_history.CODE_DAYS + 1
+    for uuid, ago, record in (("old sent", old, {"revision": 1}), ("young sent", cloud_history.CODE_DAYS - 1,
+                                                                    {"revision": 1}),
+                              ("old unsent", old, {}), ("old refused", old, {"revision": 0, "error": "HTTP 413"}),
+                              ("old open", old, {"revision": 1, "state": "in_progress"})):
+        _round_on(s.db, rnd, ago, uuid, **record)
+    # (taken up again since it was sent, last played an hour ago: a booth's to go on with)
+    s.db.execute("UPDATE shots SET ts = ? WHERE record_uuid = 'old open'", (time.time() - 3600,))
+    s.db.commit()
+    s.close()
+    db = cloud_rounds.connect(cfg.db_path)
+    for uuid in ("old sent", "young sent", "old unsent", "old refused", "old open"):
+        assert cloud_rounds.claim_codes(db, uuid)
+    db.close()
+    if how != "never answered":
+        _answered(cfg, {"Ann": set()})
+    if how == "venue":
+        cloud_rounds.note_tenant(cfg.db_path, prof.bound, True)
+    s = Store(cfg.db_path)
+    cloud_history.start(cfg, s, lambda n, i: None)
+    assert _codes(s.db) == {"young sent", "old unsent", "old refused", "old open"}
+    # (its upload mark and slots stay: the round is never thought unsent, or sent again)
+    assert _count(s.db, "cloud_uploads", "uuid = 'old sent' AND revision = 1") == 1
+    assert _count(s.db, "round_slots", "round_uuid = 'old sent'") == 1
 
 
 def test_a_round_held_without_its_card_or_its_side_here_is_kept(tmp_path, monkeypatch):
