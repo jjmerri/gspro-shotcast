@@ -494,6 +494,37 @@ def test_every_player_is_on_a_side_and_a_card_nobody_is_on_isnt_sent(tmp_path, a
     assert [(c["side"], c["side_id"]) for c in b["scorecards"]] == [("Ann & Bo", side["Ann"])]
 
 
+def test_an_old_one_ball_teams_players_go_on_its_cards_side(tmp_path, api):
+    """Before the booth recorded a side's players, a scramble team's card was filed under the team's
+    name and the migration left its players with no side: the card then went nowhere. One such card in
+    the round takes the round's unsided legacy players; a player with their own card keeps theirs."""
+    cfg, s, cl = _booth(tmp_path, api)
+
+    def old_round(n, teams):
+        u = s.begin_round(f"r{n}", course="Pebble", players={"Josh": None, "Dylan": None, "Kathy": None})
+        for i, name in enumerate(("Josh", "Dylan", "Kathy")):
+            _hit(s, name, n * 10 + i)
+        s.end_round(u, complete=True)
+        s.db.execute("UPDATE round_slots SET matched_by = 'legacy', side = NULL WHERE round_uuid = ?", (u,))
+        s.db.execute("UPDATE round_slots SET side = 'Josh' WHERE round_uuid = ? AND name = 'Josh'", (u,))
+        for side, fmt in [("Josh", None), *((t, "scramble") for t in teams)]:
+            s.db.execute("INSERT INTO rounds (session_id, ended_at, date, side, format, holes, round_uuid)"
+                         " VALUES (?, 9, '2026-10-17', ?, ?, 9, ?)", (s.session_id, side, fmt, u))
+        s.db.commit()
+        return u
+    one = old_round(1, ["Dylan & Mom"])
+    two = old_round(2, ["Dylan & Mom", "Mom & Dylan"])   # (two such cards: whose is whose isn't known)
+    assert _drain(cl, cfg).sent == [one, two]
+    b = api.puts[0][2]
+    side = {sl["name"]: sl["side_id"] for sl in b["slots"]}
+    assert side["Dylan"] == side["Kathy"] != side["Josh"]
+    assert sorted((c["side"], c["side_id"]) for c in b["scorecards"]) == sorted(
+        [("Josh", side["Josh"]), ("Dylan & Mom", side["Dylan"])])
+    b2 = api.puts[1][2]
+    assert [c["side"] for c in b2["scorecards"]] == ["Josh"]
+    assert len({sl["side_id"] for sl in b2["slots"]}) == 3
+
+
 def test_a_round_goes_once_what_it_would_send_has_stood_still_or_at_the_ceiling(tmp_path, api, monkeypatch):
     """Done means the booth has stopped adding to it: no shot or line added and no shot's data changed
     for QUIET_S, or CEILING_S have passed since the uploader first saw it over. A line being spoken

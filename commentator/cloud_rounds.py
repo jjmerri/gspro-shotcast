@@ -355,6 +355,27 @@ def _list(text: Any, most: int = MAX_POINTS) -> list | None:
     return data if isinstance(data, list) and len(data) <= most else None
 
 
+# One ball between partners (handicap_index.SHARED_BALL): a team that played it has one card.
+_SHARED_BALL = ("scramble", "alternate")
+
+
+def _legacy_team(slots: list[dict[str, Any]], cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`slots`, with an old team's players put on its card's side. Before the booth recorded who was on
+    a side (`rounds.players`), a one-ball team's card was filed under the team's name ("Dylan & Mom"),
+    which no player is called, so the migration (round_record.reconcile) left its players with no side
+    and the card went nowhere. When exactly one such card is in the round (shared-ball format, no
+    players listed, a side no slot has), the round's unsided legacy slots are its players: a player who
+    played alone has a card under their own name, so already has their side."""
+    labelled = {s["side"] for s in slots if s["side"] is not None}
+    orphans = {c["side"] for c in cards
+               if c["side"] not in labelled and c.get("players") is None and c.get("format") in _SHARED_BALL}
+    unsided = [s["slot_id"] for s in slots if s["side"] is None and s.get("matched_by") == "legacy"]
+    if len(orphans) != 1 or not unsided:
+        return slots
+    (team,) = orphans
+    return [s | {"side": team} if s["slot_id"] in unsided else s for s in slots]
+
+
 def _sides(slots: list[dict[str, Any]]) -> tuple[list[str], dict[str, str]]:
     """(each slot's side key, in order; side label -> its key). The players under one label are one
     side; a player with no label is a side of one. A side's key is made from its players' slot ids,
@@ -441,6 +462,7 @@ def body(db: sqlite3.Connection, uuid: str, unanswered: bool = False) -> tuple[d
         until = db.execute("SELECT MIN(ts) FROM shots WHERE session_id IN (SELECT session_id FROM shots WHERE"
                            " record_uuid = ?) AND ts > (SELECT MAX(ts) FROM shots WHERE record_uuid = ?)"
                            " AND record_uuid IS NOT ?", (uuid, uuid, uuid)).fetchone()[0]
+    slots = _legacy_team(slots, cards)
     keys, side_of = _sides(slots)
     card_side = {c["id"]: c["side"] for c in cards}
     # One card a side: its last (a booth that stopped between writing a round's cards and marking it
