@@ -820,7 +820,11 @@ def _send(cl: Any, db: sqlite3.Connection, uuid: str, built: bytes, pace: Pace, 
     # rounds after it. Anything else stops this drain, since the next round would likely get the
     # same: an answer the API didn't write (a proxy's page, a server error), or one it says to try
     # again (`action: retry`: it is behind this app, or busy).
-    refused = isinstance(error, str) and r.status_code in (409, 413, 422) and answer.get("action") != "retry"
+    # A 413 is this round's alone however it's worded: past the API's own cap it says so, past Lambda's
+    # 6 MB request limit Lambda answers itself ({"Message": ...}, no error code), and holding up every
+    # round after it, hourly, for a body that will never fit would strand them all.
+    refused = r.status_code == 413 or (
+        isinstance(error, str) and r.status_code in (409, 422) and answer.get("action") != "retry")
     what = _message(r) if refused else "an answer this PC doesn't understand" if r.status_code in (200, 201) else ""
     _backoff(db, uuid, pace, f"Shotcast Cloud: HTTP {r.status_code}" + (f": {what}" if what else ""), refused)
     if refused:
