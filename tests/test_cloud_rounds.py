@@ -517,7 +517,9 @@ def test_an_old_one_ball_teams_players_go_on_its_cards_side(tmp_path, api):
     assert _drain(cl, cfg).sent == [one, two]
     b = api.puts[0][2]
     side = {sl["name"]: sl["side_id"] for sl in b["slots"]}
-    assert side["Dylan"] == side["Kathy"] != side["Josh"]
+    # Dylan is named by the label, so is on its side; Kathy isn't named, so stays a side of one (she
+    # may not have been on the team); Josh keeps his own card's side
+    assert len({side["Dylan"], side["Kathy"], side["Josh"]}) == 3
     assert sorted((c["side"], c["side_id"]) for c in b["scorecards"]) == sorted(
         [("Josh", side["Josh"]), ("Dylan & Mom", side["Dylan"])])
     b2 = api.puts[1][2]

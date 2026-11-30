@@ -47,6 +47,7 @@ import gzip
 import hashlib
 import io
 import json
+import re
 import logging
 import secrets
 import sqlite3
@@ -364,16 +365,25 @@ def _legacy_team(slots: list[dict[str, Any]], cards: list[dict[str, Any]]) -> li
     a side (`rounds.players`), a one-ball team's card was filed under the team's name ("Dylan & Mom"),
     which no player is called, so the migration (round_record.reconcile) left its players with no side
     and the card went nowhere. When exactly one such card is in the round (shared-ball format, no
-    players listed, a side no slot has), the round's unsided legacy slots are its players: a player who
-    played alone has a card under their own name, so already has their side."""
+    players listed, a side no slot has), the unsided legacy players its label names (their name, or its
+    first word: "Dan" in "Dan and Derek") are its players. One it doesn't name stays a side of one: they
+    may not have been on the team (one who left before scoring a hole has no card of their own, nor
+    does a misread name), and the cloud keeps a round as first sent."""
     labelled = {s["side"] for s in slots if s["side"] is not None}
     orphans = {c["side"] for c in cards
                if c["side"] not in labelled and c.get("players") is None and c.get("format") in _SHARED_BALL}
-    unsided = [s["slot_id"] for s in slots if s["side"] is None and s.get("matched_by") == "legacy"]
-    if len(orphans) != 1 or not unsided:
+    if len(orphans) != 1:
         return slots
     (team,) = orphans
-    return [s | {"side": team} if s["slot_id"] in unsided else s for s in slots]
+    words = set(re.split(r"[^\w']+", str(team).lower())) - {"", "and"}
+
+    def named(name: Any) -> bool:
+        n = str(name or "").strip().lower()
+        return bool(n) and (n in words or n.split()[0] in words)
+
+    members = {s["slot_id"] for s in slots
+               if s["side"] is None and s.get("matched_by") == "legacy" and named(s.get("name"))}
+    return [s | {"side": team} if s["slot_id"] in members else s for s in slots]
 
 
 def _sides(slots: list[dict[str, Any]]) -> tuple[list[str], dict[str, str]]:
