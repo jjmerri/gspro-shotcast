@@ -47,6 +47,7 @@ import gzip
 import hashlib
 import io
 import json
+import re
 import logging
 import secrets
 import sqlite3
@@ -355,6 +356,36 @@ def _list(text: Any, most: int = MAX_POINTS) -> list | None:
     return data if isinstance(data, list) and len(data) <= most else None
 
 
+# One ball between partners (handicap_index.SHARED_BALL): a team that played it has one card.
+_SHARED_BALL = ("scramble", "alternate")
+
+
+def _legacy_team(slots: list[dict[str, Any]], cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`slots`, with an old team's players put on its card's side. Before the booth recorded who was on
+    a side (`rounds.players`), a one-ball team's card was filed under the team's name ("Dylan & Mom"),
+    which no player is called, so the migration (round_record.reconcile) left its players with no side
+    and the card went nowhere. When exactly one such card is in the round (shared-ball format, no
+    players listed, a side no slot has), the unsided legacy players its label names (their name, or its
+    first word: "Dan" in "Dan and Derek") are its players. One it doesn't name stays a side of one: they
+    may not have been on the team (one who left before scoring a hole has no card of their own, nor
+    does a misread name), and the cloud keeps a round as first sent."""
+    labelled = {s["side"] for s in slots if s["side"] is not None}
+    orphans = {c["side"] for c in cards
+               if c["side"] not in labelled and c.get("players") is None and c.get("format") in _SHARED_BALL}
+    if len(orphans) != 1:
+        return slots
+    (team,) = orphans
+    words = set(re.split(r"[^\w']+", str(team).lower())) - {"", "and"}
+
+    def named(name: Any) -> bool:
+        n = str(name or "").strip().lower()
+        return bool(n) and (n in words or n.split()[0] in words)
+
+    members = {s["slot_id"] for s in slots
+               if s["side"] is None and s.get("matched_by") == "legacy" and named(s.get("name"))}
+    return [s | {"side": team} if s["slot_id"] in members else s for s in slots]
+
+
 def _sides(slots: list[dict[str, Any]]) -> tuple[list[str], dict[str, str]]:
     """(each slot's side key, in order; side label -> its key). The players under one label are one
     side; a player with no label is a side of one. A side's key is made from its players' slot ids,
@@ -441,6 +472,7 @@ def body(db: sqlite3.Connection, uuid: str, unanswered: bool = False) -> tuple[d
         until = db.execute("SELECT MIN(ts) FROM shots WHERE session_id IN (SELECT session_id FROM shots WHERE"
                            " record_uuid = ?) AND ts > (SELECT MAX(ts) FROM shots WHERE record_uuid = ?)"
                            " AND record_uuid IS NOT ?", (uuid, uuid, uuid)).fetchone()[0]
+    slots = _legacy_team(slots, cards)
     keys, side_of = _sides(slots)
     card_side = {c["id"]: c["side"] for c in cards}
     # One card a side: its last (a booth that stopped between writing a round's cards and marking it
