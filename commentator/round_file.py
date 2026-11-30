@@ -63,6 +63,7 @@ HOLED = 7                  # HoleResult once the ball is in (or conceded)
 # EndingPOS at the cup, so the two agree within a few centimetres; a hole auto-conceded at the maximum
 # score marks the last stroke holed where the ball lay (0.6 m to 44 m off, Dinosaur Mountain 11-19).
 AT_CUP_M = 0.15
+GIMME_MAX_M = 3.0   # wider than any gimme circle: a ball dropped inside one was never this far out
 PATH_STEP_M = 0.5          # points closer than this to the last one kept are dropped
 # activeShot.sd.TDmaterial: the surface of the first touchdown, as SURFACES' codes. GSPro gives rocks
 # the same concrete material as its cart paths, so the bounce itself tells them apart (rock_kick).
@@ -112,7 +113,8 @@ class Track:
     in_cup: bool = False         # GSPro has the ball in the hole (activeShot.sd.isHoled)
     dropped: bool = False        # the hole ended on it: in the cup, or inside the gimme circle (HoleResult 7)
     picked_up: bool = False      # the hole ended on it short of the cup: GSPro auto-conceded it at the
-                                 # maximum score (written as dropped, isHoled and the putter all the same)
+                                 # maximum score (written as dropped, isHoled and the putter all the same,
+                                 # or followed by a copy left where the ball lay: a gimme's is in the cup)
     ending_code: int | None = None   # EndingSurface as GSPro wrote it (SURFACES names it)
     club: str | None = None      # ClubIndex as the booth's code (CLUBS)
     landed_code: int | None = None   # TDmaterial: the first touchdown's surface (SURFACES' codes)
@@ -195,7 +197,9 @@ def tracks(entries: list[dict]) -> list[Track]:
     """A Track for each stroke the players hit (not a penalty's entry, a mulligan's taken-back stroke or
     the copy GSPro adds when a ball drops), in the file's order."""
     out = []
-    copied = {id(entries[i]) for i in holed_copies(entries).values()}
+    copy_ends: dict[int, list[Point | None]] = {}   # id(stroke) -> where each copy of it ended
+    for c, i in holed_copies(entries).items():
+        copy_ends.setdefault(id(entries[i]), []).append(_xyz(entries[c].get("EndingPOS")))
     for _, e in swings(entries):
         launch = launch_of(e) or {}
         shot = e.get("activeShot") or {}
@@ -210,12 +214,19 @@ def tracks(entries: list[dict]) -> list[Track]:
                     and o.get("Hole") == hole and o.get("HoleShot") == number + 1), None)
         penalty = pen is not None
         # GSPro adds a copy of it when the ball drops (holed, or a gimme): gspro_files.holed_copies.
-        dropped = bool(sd.get("isHoled")) or e.get("HoleResult") == HOLED or id(e) in copied
+        copies = copy_ends.get(id(e))
+        dropped = bool(sd.get("isHoled")) or e.get("HoleResult") == HOLED or copies is not None
         dist = e.get("DistanceToPin")
         end = _xyz(e.get("EndingPOS"))
         # Put in the cup by its own drop (no copy follows it) but not ended there: a pick-up, not a hole-out.
-        picked = e.get("HoleResult") == HOLED and sd.get("isHoled") and id(e) not in copied and end is not None \
+        picked = e.get("HoleResult") == HOLED and sd.get("isHoled") and copies is None and end is not None \
             and isinstance(dist, (int, float)) and abs(math.dist(start, end) - dist) > AT_CUP_M
+        # A gimme's copy is moved to the cup; a pick-up's (the hole conceded at the maximum, even with the
+        # ball in the water) stays where the ball lay, its DistanceToPin from where it was struck (past
+        # any gimme circle).
+        picked = picked or (copies is not None and not sd.get("isHoled") and end is not None
+                            and isinstance(dist, (int, float)) and dist > GIMME_MAX_M
+                            and all(c is not None and math.dist(end, c) <= AT_CUP_M for c in copies))
         flight = [p for p in (_xyz(q) for q in sd.get("pos") or []) if p]
         land, secs = _xyz(sd.get("tdpoint")) if flight else None, shot.get("tdTime") if flight else None
         if flight and isinstance(secs, (int, float)):

@@ -4,6 +4,11 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.179
+
+### Stats page
+- A hole GSPro picked up at the maximum score with the ball in the water (or anywhere short of the cup) no longer counts as a tap-in, so that shot can't show up as the round's best shot.
+
 ## 0.1.178
 
 ### Booth

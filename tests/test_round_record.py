@@ -697,6 +697,40 @@ def test_a_picked_up_holes_last_stroke_stored_as_holed_is_left_where_it_stopped(
     assert s.db.execute("PRAGMA user_version").fetchone()[0] == FORMAT
 
 
+def test_a_picked_up_holes_conceded_putt_from_far_outside_the_circle_is_taken_out(tmp_path):
+    path = str(tmp_path / "s.db")
+    s = Store(path)
+    db, sid = s.db, s.session_id
+
+    def shot(player, n, putt, outcome, to_pin, gimme=None, derived=None, finish=None):
+        return db.execute("INSERT INTO shots (session_id, ts, player, course, hole, shot_number, is_putt, outcome,"
+                          " to_pin_yards, gimme_yards, derived_from, finish_yards, raw) VALUES (?, ?, ?, 'Bethpage',"
+                          " 'Hole 8, par 3', ?, ?, ?, ?, ?, ?, ?, '{}')",
+                          (sid, T0 + n, player, n, putt, outcome, to_pin, gimme, derived, finish)).lastrowid
+
+    # Cody's wedge into the water, given a conceded putt from where it was struck (57.8 yards), which
+    # also became its finish; a lag picked up, its putt from 9 yards; Ann's real gimme, 0.9 yards out
+    # in a 1.3-yard circle; and an older release's gimme row, kept as its putt's start, not a pick-up's.
+    wet = shot("Cody", 6, 0, None, 57.8, finish=57.8)
+    uid = db.execute("SELECT uid FROM shots WHERE id = ?", (wet,)).fetchone()[0]
+    shot("Cody", 7, 1, "gimme", 57.8, 1.3, uid)
+    shot("Bo", 3, 1, "conceded", 9.0)
+    shot("Bo", 4, 1, "gimme", 9.0, 1.3)
+    shot("Ann", 3, 1, "conceded", 6.0)
+    shot("Ann", 4, 1, "gimme", 0.9, 1.3)
+    shot("Sam", 3, 1, "conceded", 12.0)
+    shot("Sam", 4, 1, "gimme", 7.7)
+    db.execute("PRAGMA user_version = 9")
+    db.commit()
+    s.close()
+    s = Store(path, new_session=False)
+    got = [tuple(r) for r in s.db.execute("SELECT player, shot_number, outcome FROM shots ORDER BY id")]
+    assert got == [("Cody", 6, None), ("Bo", 3, "missed"), ("Ann", 3, "conceded"), ("Ann", 4, "gimme"),
+                   ("Sam", 3, "conceded"), ("Sam", 4, "gimme")]
+    assert s.db.execute("SELECT finish_yards FROM shots WHERE id = ?", (wet,)).fetchone()[0] is None
+    assert s.db.execute("PRAGMA user_version").fetchone()[0] == FORMAT
+
+
 def test_a_chip_in_finishes_at_0_whatever_the_log_still_has_at_the_next_tee(tmp_path):
     s = Store(str(tmp_path / "s.db"))
     db, sid = s.db, s.session_id

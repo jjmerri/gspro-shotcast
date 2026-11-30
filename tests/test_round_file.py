@@ -573,7 +573,7 @@ def test_a_stroke_says_what_its_penalty_was_and_whether_the_ball_dropped():
     wet = _entry(1, (0, 0), (40, 150), sp=150.0, name="Al", flight=[(0, 0), (40, 150)], land=(40, 150))
     water = _entry(2, (35, 140), (35, 140), sp=0.0, name="Al", result=2)
     chip = _entry(3, (35, 140), (36, 141), sp=30.0, name="Al", to_pin=0.3, surfaces=(1, 5))
-    gimme = {**chip, "ShotID": "copy", "HoleShot": 4, "HoleResult": 7}
+    gimme = {**chip, "ShotID": "copy", "HoleShot": 4, "HoleResult": 7, "EndingPOS": _p(36, 141.3)}   # (in the cup)
     al_wet, al_chip = round_file.tracks([wet, water, chip, gimme])
     assert (al_wet.penalty_kind, al_wet.dropped) == ("water", False)
     assert (al_chip.penalty_kind, al_chip.dropped, al_chip.in_cup, al_chip.lie_after) == (None, True, False, "green")
@@ -598,6 +598,23 @@ def test_a_hole_picked_up_at_the_maximum_is_not_holed_where_the_ball_lay():
     assert t.end is not None and t.total_yards == round(math.hypot(5, 113) * M_TO_YD, 1)
     holed = round_file.tracks([PUTT])[0]      # start to cup 5.39 m, DistanceToPin 5.4: in
     assert (holed.picked_up, holed.in_cup, holed.finish_yards) == (False, True, 0.0)
+
+
+def test_a_hole_picked_up_with_the_ball_in_the_water_is_not_a_gimme():
+    # GSPro auto-conceded Cody's hole at the maximum with his wedge in the water: the stroke isn't holed,
+    # but GSPro adds its holed copy, left where the ball lay (a gimme's is moved to the cup), and the
+    # stroke's DistanceToPin is from where it was struck (52.85 m).
+    wet = _entry(6, (0, 0), (4, 10), sp=77.6, name="Cody", hole=7, to_pin=52.85, surfaces=(3, 15))
+    copy = {**wet, "ShotID": "copy", "HoleShot": 7, "HoleResult": 7}
+    copy["activeShot"] = {**wet["activeShot"], "sd": {**wet["activeShot"]["sd"], "isHoled": True}}
+    t = round_file.tracks([wet, copy])[0]
+    assert (t.picked_up, t.dropped, t.in_cup, t.holed, t.finish_yards, t.lie_after) == \
+        (True, False, False, False, None, "water")
+    # A ball that stopped in the gimme circle: its copy is in the cup, its DistanceToPin how far it was left.
+    chip = _entry(3, (35, 140), (36, 141), sp=30.0, to_pin=0.3, surfaces=(1, 5))
+    given = round_file.tracks([chip, {**chip, "ShotID": "copy", "HoleShot": 4, "HoleResult": 7,
+                                      "EndingPOS": _p(36, 141.3)}])[0]
+    assert (given.picked_up, given.dropped, given.in_cup) == (False, True, False)
 
 
 def test_a_stroke_rewritten_as_picked_up_keeps_how_far_it_was_left(tmp_path):

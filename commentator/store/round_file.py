@@ -356,9 +356,12 @@ class RoundFileMixin:
                                  else before.get("is_putt", int(bool(t.putt) or screen in PUTTER_CODES))
                                  if unfill_putt else int(t.putt) if call else row["is_putt"])
         finish = t.finish_yards if not (putt or shared) else None
-        if finish is None and t.picked_up and old is not None and not (putt or shared) and old["finish_yards"]:
+        stale = round(t.to_pin_m * round_file.M_TO_YD, 1) if t.to_pin_m is not None else None
+        if finish is None and t.picked_up and old is not None and not (putt or shared) and old["finish_yards"] \
+                and old["finish_yards"] != stale:
             finish = old["finish_yards"]   # (a pick-up's own DistanceToPin is stale: an earlier read's stands,
-                                           # not the 0 an older version took it as holed with)
+                                           # not the 0 an older version took it as holed with, nor the stale
+                                           # distance read before GSPro's copy showed it picked up)
         lie_after = lie(row["lie_after"], t.lie_after)
         # What an earlier read of the file set and this one takes back (a penalty since followed the
         # stroke): where it stopped isn't where play went on.

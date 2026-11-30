@@ -283,6 +283,9 @@ class Store(ShotsMixin,
         if self.db.execute("PRAGMA user_version").fetchone()[0] == 8:
             self._repair_round_stats()
             self.db.execute("PRAGMA user_version = 9")
+        if self.db.execute("PRAGMA user_version").fetchone()[0] == 9:
+            self._repair_picked_up_gimmes()
+            self.db.execute("PRAGMA user_version = 10")
         # (with the repair, in its transaction: a correction committed after it is noted)
         self._note_round_stats_due()
         if planner_counts_stale(self.db):   # (last: after the rows the migrations add)

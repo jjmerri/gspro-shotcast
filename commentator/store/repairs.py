@@ -176,6 +176,44 @@ class RepairsMixin:
             self.db.execute("UPDATE shot_tracks SET finish_yards = ? WHERE shot_id = ?", (left, r["id"]))
             log.info("Shot %s: a picked-up hole's last stroke, not holed: %.1f yd from the pin", r["id"], left)
 
+    PICKED_UP_GIMME_YD = 1.0   # a conceded putt left this far beyond its gimme circle was never in it
+    GIMME_RADIUS_YD = 3.0      # the circle's radius when it wasn't logged (none of the season's was wider)
+    STALE_TO_PIN_YD = 0.5      # a pick-up's putt is "left" where the stroke before it was struck from
+
+    def _repair_picked_up_gimmes(self) -> None:
+        """A hole GSPro auto-conceded at the maximum, its ball short of the cup (Cody's wedge in the
+        water at Bethpage), can be followed in its round file by the copy a ball that drops gets, so its
+        last stroke was taken as stopping in the gimme circle and given a conceded putt from GSPro's
+        stale distance, where that stroke was struck (57.8 yards). That putt goes; a putt that left it is
+        missed, and a full shot's finish taken from it is unknown. Its round's stats are worked out again."""
+        self.db.execute("CREATE TABLE IF NOT EXISTS round_stats_due (uuid TEXT PRIMARY KEY)")
+        rows = self.db.execute(
+            "SELECT g.id, g.session_id, g.player, g.hole, g.shot_number, g.derived_from, g.to_pin_yards,"
+            " g.record_uuid FROM shots g WHERE g.outcome = 'gimme' AND g.to_pin_yards > COALESCE(g.gimme_yards, ?) + ?",
+            (self.GIMME_RADIUS_YD, self.PICKED_UP_GIMME_YD)).fetchall()
+        cols = "id, is_putt, outcome, to_pin_yards, finish_yards, record_uuid"
+        for g in rows:
+            left = self.db.execute(f"SELECT {cols} FROM shots WHERE uid = ?", (g["derived_from"],)).fetchone() \
+                if g["derived_from"] is not None else None
+            left = left or self.db.execute(   # (the same round's stroke numbered one before it)
+                f"SELECT {cols} FROM shots WHERE id < ? AND session_id IS ? AND record_uuid IS ? AND player IS ?"
+                " AND hole IS ? AND shot_number + 1 = ? ORDER BY id DESC LIMIT 1",
+                (g["id"], g["session_id"], g["record_uuid"], g["player"], g["hole"], g["shot_number"])).fetchone()
+            if left is None or left["to_pin_yards"] is None \
+                    or abs(left["to_pin_yards"] - g["to_pin_yards"]) > self.STALE_TO_PIN_YD:
+                continue
+            self.db.execute("DELETE FROM shots WHERE id = ?", (g["id"],))
+            if left["is_putt"]:
+                if left["outcome"] == "conceded":
+                    self.db.execute("UPDATE shots SET outcome = 'missed' WHERE id = ?", (left["id"],))
+            elif left["finish_yards"] is not None and abs(left["finish_yards"] - g["to_pin_yards"]) <= 0.05:
+                self.db.execute("UPDATE shots SET finish_yards = NULL WHERE id = ?", (left["id"],))
+                self.db.execute("UPDATE shot_tracks SET finish_yards = NULL WHERE shot_id = ?"
+                                " AND abs(finish_yards - ?) <= 0.05", (left["id"], g["to_pin_yards"]))
+            for uuid in {g["record_uuid"], left["record_uuid"]} - {None}:
+                self.db.execute("INSERT OR IGNORE INTO round_stats_due VALUES (?)", (uuid,))
+            log.info("Shot %s: a picked-up hole's conceded putt from %.1f yd, taken out", g["id"], g["to_pin_yards"])
+
     def _repair_tee_finishes(self) -> None:
         """A full shot saved as finishing on the tee kept the lie it was hit from (Corey's opening drive at
         Bethpage, 275 yards). Its real lie is where the next stroke on the hole was played from: the same
