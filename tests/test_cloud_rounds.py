@@ -336,7 +336,7 @@ def test_a_413_lambda_wrote_itself_is_the_rounds_alone_and_doesnt_hold_up_the_ne
     api.answers = [httpx.Response(413, json={"Message": "8392551 byte payload is too large for the Invoke API"})]
     out = _drain(cl, cfg)
     assert out.sent == [good] and out.waiting == 1 and _upload(cfg, big)["tries"] == 1
-
+    assert _upload(cfg, big)["error"] == "Shotcast Cloud: HTTP 413: the round is too big to send"
 
 
 @pytest.mark.parametrize("answer", [httpx.Response(404, json={"detail": "Not Found"}),
