@@ -642,8 +642,9 @@ def _build(db: sqlite3.Connection, uuid: str, pace: Pace, settle: float) -> byte
 
 def _backoff(db: sqlite3.Connection, uuid: str, pace: Pace, error: str, refused: bool = False) -> None:
     """Not sent: when it's tried again. A failure to reach the cloud waits longer each time, an hour
-    at most. `refused` (the API's own no to this round) waits REFUSED_S: every try is charged to
-    this PC's daily allowance, so rounds it keeps refusing mustn't spend what the others need."""
+    at most. `refused` (a no to this round alone: the API's own, or a 413 on its size from whatever
+    answered) waits REFUSED_S: a try that reaches the API is charged to this PC's daily allowance, so
+    rounds it keeps refusing mustn't spend what the others need, and one too big won't fit later."""
     tries = db.execute("SELECT tries FROM cloud_uploads WHERE uuid = ?", (uuid,)).fetchone()[0]
     # (the exponent capped, not only the wait: a round that waits for weeks mustn't overflow)
     wait = REFUSED_S if refused else min(RETRY_MAX_S, RETRY_BASE_S * 2 ** min(tries, 30))
@@ -820,8 +821,15 @@ def _send(cl: Any, db: sqlite3.Connection, uuid: str, built: bytes, pace: Pace, 
     # rounds after it. Anything else stops this drain, since the next round would likely get the
     # same: an answer the API didn't write (a proxy's page, a server error), or one it says to try
     # again (`action: retry`: it is behind this app, or busy).
-    refused = isinstance(error, str) and r.status_code in (409, 413, 422) and answer.get("action") != "retry"
-    what = _message(r) if refused else "an answer this PC doesn't understand" if r.status_code in (200, 201) else ""
+    # A 413 is this round's alone however it's worded: past the API's own cap it says so, past Lambda's
+    # 6 MB request limit Lambda answers itself ({"Message": ...}, no error code), and holding up every
+    # round after it, hourly, for a body that will never fit would strand them all.
+    refused = r.status_code == 413 or (
+        isinstance(error, str) and r.status_code in (409, 422) and answer.get("action") != "retry")
+    if r.status_code == 413 and not isinstance(error, str):   # (Lambda's or a proxy's, not the API's words)
+        what = "the round is too big to send"
+    else:
+        what = _message(r) if refused else "an answer this PC doesn't understand" if r.status_code in (200, 201) else ""
     _backoff(db, uuid, pace, f"Shotcast Cloud: HTTP {r.status_code}" + (f": {what}" if what else ""), refused)
     if refused:
         log.warning("Shotcast Cloud won't take round %s (tried again later): HTTP %s: %s", uuid, r.status_code, what)

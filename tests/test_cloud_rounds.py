@@ -328,6 +328,17 @@ def test_a_round_taken_up_again_while_others_were_being_sent_isnt_sent_in_progre
 
 # ---- review round 6 ---------------------------------------------------------------------------
 
+def test_a_413_lambda_wrote_itself_is_the_rounds_alone_and_doesnt_hold_up_the_next(tmp_path, api):
+    """Past Lambda's 6 MB request limit the answer is Lambda's, not the API's (no error code): still
+    this round's refusal, so the rounds after it go."""
+    cfg, s, cl = _booth(tmp_path, api)
+    big, good = _round(s, 1), _round(s, 100)
+    api.answers = [httpx.Response(413, json={"Message": "8392551 byte payload is too large for the Invoke API"})]
+    out = _drain(cl, cfg)
+    assert out.sent == [good] and out.waiting == 1 and _upload(cfg, big)["tries"] == 1
+    assert _upload(cfg, big)["error"] == "Shotcast Cloud: HTTP 413: the round is too big to send"
+
+
 @pytest.mark.parametrize("answer", [httpx.Response(404, json={"detail": "Not Found"}),
                                     httpx.Response(422, json={"error": 7}),                    # (no code: not the API's own)
                                     httpx.Response(422, json={"detail": "not a round"}),
