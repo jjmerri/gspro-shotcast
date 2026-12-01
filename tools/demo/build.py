@@ -8,6 +8,7 @@ database, made safe to show:
     commentary on them, as "Josh Mercer". Everyone else gets a made-up name everywhere it appears (stats,
     teams, the shots' raw data, anything the booth said), and the booth's words about anyone else's shots
     are dropped. Where the recordings' booth says his real surname, it's muted (MUTES, --mute).
+    A database that names a player outside SHOWN_PLAYERS (the made-up names) isn't built or uploaded.
   * A made-up league: six teams of those players, whose week 1 is Josh's 71 at Premonition (the only
     league round with a recording) and five other real rounds at made-up handicaps, so the Home tab has
     results and standings and the week has a recap video.
@@ -80,6 +81,12 @@ NAMES = {
     "Drew": "Sam", "Jay": "Jake", "Brian": "Chris", "Bob": "Al", "Matt": "Nate", "Garrett": "Luke",
     "Frankie": "Vinnie", "David": "Marcus", "Travis": "Dean",
 }
+# More of them, kept out of this public repo: a JSON object of the same kind, on the maintainer's machine
+# (DEMO_NAMES, or ~/.shotcast-demo-names.json). A build from the real season needs it; one from the stored,
+# already-redacted copy doesn't.
+LOCAL_NAMES = Path(os.environ.get("DEMO_NAMES", Path.home() / ".shotcast-demo-names.json"))
+if LOCAL_NAMES.exists():
+    NAMES.update({k: v for k, v in json.loads(LOCAL_NAMES.read_text()).items() if not k.startswith("_")})
 _NAME_RE = re.compile(r"\b(" + "|".join(sorted(map(re.escape, NAMES), key=len, reverse=True)) + r")\b")
 
 # The made-up league's week 1: team -> (its rounds, handicap strokes). Team names are the renamed
@@ -90,6 +97,18 @@ TEAMS = {"Josh and Corey": [SHOWN, "Corey Lane"], "Mike and Tony": ["Mike Russo"
          "Ben C and Al": ["Ben Carter", "Al Fisher"], "Jake and Chris": ["Jake Morrow", "Chris Lyons"],
          "Sam and Nate": ["Sam Russo", "Nate Brooks"], "Greg and Dean": ["Greg Lane", "Dean Price"]}
 WEEK1_END = "2026-11-04"
+
+# Every player the demo may show: the made-up names (and Josh's). A name outside it, anywhere a player is
+# named, stops the build and the upload, so a real player the table above misses can't be published.
+SHOWN_PLAYERS = frozenset({
+    SHOWN, "Linda Hayes", "Corey Lane", "Ethan Lane", "Greg Lane", "Ben Lane", "Mike Russo", "Tony Russo",
+    "Sam Russo", "Ben Carter", "Jake Morrow", "Chris Lyons", "Al Fisher", "Nate Brooks", "Luke Barrett",
+    "Vinnie", "Marcus", "Dean Price", "Owen Pierce", "Ryan Walsh", "Kevin Doyle", "Pete Shaw",
+})
+# Where a database names its players: table -> columns (rounds.players is a JSON list). The season's and
+# the published site's (pub_shot).
+PLAYER_COLUMNS = {"shots": ["player"], "player_rounds": ["player"], "rounds": ["players"],
+                  "form_mentions": ["player"], "news_heard": ["player"], "pub_shot": ["player"]}
 POINTS = [70, 60, 50, 45, 40, 35]
 
 # The "live" loop: hole 8 of that round, segments FIRST..LAST of its stream (tee to the birdie putt and
@@ -152,16 +171,20 @@ def mine_at(db: sqlite3.Connection) -> "callable":
 
 def redact(src: Path, out: Path) -> None:
     """The demo's copy of the season: everyone renamed, and the booth's words kept only about Josh. A copy
-    that's already the demo's (the stored one) is only checked."""
+    that's already the demo's (the stored one) is renamed again (for names added to NAMES since) and checked."""
     out.unlink(missing_ok=True)
     db = sqlite3.connect(out)
     with closing(sqlite3.connect(src)) as season:   # through SQLite: the newest writes may be in its WAL log
         season.backup(db)
     if not db.execute("SELECT 1 FROM shots WHERE player = ? LIMIT 1", (ME,)).fetchone():
         demo = db.execute("SELECT 1 FROM shots WHERE player = ? LIMIT 1", (SHOWN,)).fetchone()
-        db.close()
         if not demo:
+            db.close()
             raise SystemExit(f"{src} isn't a season database with {ME}'s rounds, or the demo's copy of one")
+        _rename_all(db)
+        db.commit()
+        db.execute("VACUUM")
+        db.close()
         return _check(out)
     player_of = dict(db.execute("SELECT id, player FROM shots"))
     is_mine = mine_at(db)
@@ -173,15 +196,7 @@ def redact(src: Path, out: Path) -> None:
         db.executemany(f"DELETE FROM {table} WHERE id = ?", gone)
     for table in ("news_heard", "form_mentions"):
         db.execute(f"DELETE FROM {table} WHERE player IS NOT ?", (ME,))
-    for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
-        cols = [c[1] for c in db.execute(f"PRAGMA table_info({table})") if c[2].upper() in ("TEXT", "")]
-        keys = [c[1] for c in db.execute(f"PRAGMA table_info({table})") if c[5]] or ["rowid"]
-        for row in db.execute(f"SELECT {', '.join(keys + cols)} FROM {table}").fetchall():
-            key, vals = row[:len(keys)], row[len(keys):]
-            new = [rename(v) for v in vals]
-            if new != list(vals):
-                db.execute(f"UPDATE {table} SET {', '.join(f'{c} = ?' for c in cols)} WHERE "
-                           + " AND ".join(f"{k} = ?" for k in keys), (*new, *key))
+    _rename_all(db)
     ids = [i for ids, _ in WEEK1.values() for i in ids]
     marks = ",".join("?" * len(ids))
     db.execute(f"UPDATE rounds SET is_league = 1 WHERE id IN ({marks})", ids)
@@ -193,10 +208,46 @@ def redact(src: Path, out: Path) -> None:
     _check(out)
 
 
+def _rename_all(db: sqlite3.Connection) -> None:
+    for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
+        cols = [c[1] for c in db.execute(f"PRAGMA table_info({table})") if c[2].upper() in ("TEXT", "")]
+        keys = [c[1] for c in db.execute(f"PRAGMA table_info({table})") if c[5]] or ["rowid"]
+        for row in db.execute(f"SELECT {', '.join(keys + cols)} FROM {table}").fetchall():
+            key, vals = row[:len(keys)], row[len(keys):]
+            new = [rename(v) for v in vals]
+            if new != list(vals):
+                db.execute(f"UPDATE {table} SET {', '.join(f'{c} = ?' for c in cols)} WHERE "
+                           + " AND ".join(f"{k} = ?" for k in keys), (*new, *key))
+
+
 def _check(out: Path) -> None:
     leaks = sorted({w for w in NAMES if " " not in w and _leaks(out, w)})
     if leaks:
         raise SystemExit(f"Real names still in the demo database: {leaks}")
+    _check_players(out)
+
+
+def _check_players(path: Path) -> None:
+    """Refuse a database that names a player outside SHOWN_PLAYERS."""
+    unknown = sorted(unknown_players(path))
+    if unknown:
+        raise SystemExit(f"{path} names {len(unknown)} player(s) outside SHOWN_PLAYERS, so it isn't published. "
+                         "Give each a made-up name in NAMES (or the local names file, for a real name the public "
+                         "repo shouldn't hold), add that name to SHOWN_PLAYERS, and rebuild.")
+
+
+def unknown_players(path: Path) -> set:
+    with closing(sqlite3.connect(path)) as db:
+        tables = {t for (t,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        names: set = set()
+        for table, cols in PLAYER_COLUMNS.items():
+            if table not in tables:
+                continue
+            have = {c[1] for c in db.execute(f"PRAGMA table_info({table})")}
+            for col in (c for c in cols if c in have):
+                for (v,) in db.execute(f"SELECT DISTINCT {col} FROM {table} WHERE {col} IS NOT NULL AND {col} != ''"):
+                    names.update(json.loads(v) if col == "players" else [v])
+    return {n for n in names if n not in SHOWN_PLAYERS}
 
 
 def _leaks(path: Path, word: str) -> bool:
@@ -340,8 +391,7 @@ def build(db_src: Path, recap: bool) -> None:
     (SITE / "live").mkdir(parents=True)
     db_path = WORK / "season.db"
     redact(db_src, db_path)
-    if db_src.resolve() != SOURCE.resolve():
-        shutil.copy(db_path, SOURCE)
+    shutil.copy(db_path, SOURCE)    # the stored copy, renamed again if NAMES grew
 
     client = Overlay()
     recs = json.loads(client.s3.get_object(Bucket=STATS_BUCKET, Key=DEMO_KEEP + "recordings.json")["Body"].read())
@@ -468,6 +518,9 @@ def upload() -> None:
     from commentator import stats_site
     from commentator.live_stream import TYPES
 
+    for db in [*SITE.glob("data/*.db"), SOURCE]:
+        if db.exists():
+            _check_players(db)
     out = stack_outputs()
     bucket = out["BucketName"]
     s3 = boto3.Session().client("s3", region_name=REGION)
