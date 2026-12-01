@@ -8,7 +8,8 @@ database, made safe to show:
     commentary on them, as "Josh Mercer". Everyone else gets a made-up name everywhere it appears (stats,
     teams, the shots' raw data, anything the booth said), and the booth's words about anyone else's shots
     are dropped. Where the recordings' booth says his real surname, it's muted (MUTES, --mute).
-    A database that names a player outside SHOWN_PLAYERS (the made-up names) isn't built or uploaded.
+    A database that names a player or team outside SHOWN_PLAYERS / SHOWN_TEAMS (the made-up names) isn't
+    built or uploaded.
   * A made-up league: six teams of those players, whose week 1 is Josh's 71 at Premonition (the only
     league round with a recording) and five other real rounds at made-up handicaps, so the Home tab has
     results and standings and the week has a recap video.
@@ -80,6 +81,7 @@ NAMES = {
     "Kathy": "Linda", "Dylan": "Ethan", "Paul": "Greg", "Kyle": "Ben", "Dan": "Mike", "Derek": "Tony",
     "Drew": "Sam", "Jay": "Jake", "Brian": "Chris", "Bob": "Al", "Matt": "Nate", "Garrett": "Luke",
     "Frankie": "Vinnie", "David": "Marcus", "Travis": "Dean",
+    "Ben M and Mike O": "Ben L and Pete S",   # a team named by its players' real initials
 }
 # More of them, kept out of this public repo: a JSON object of the same kind, on the maintainer's machine
 # (DEMO_NAMES, or ~/.shotcast-demo-names.json). A build from the real season needs it; one from the stored,
@@ -105,10 +107,17 @@ SHOWN_PLAYERS = frozenset({
     "Sam Russo", "Ben Carter", "Jake Morrow", "Chris Lyons", "Al Fisher", "Nate Brooks", "Luke Barrett",
     "Vinnie", "Marcus", "Dean Price", "Owen Pierce", "Ryan Walsh", "Kevin Doyle", "Pete Shaw",
 })
-# Where a database names its players: table -> columns (rounds.players is a JSON list). The season's and
-# the published site's (pub_shot).
+# The made-up teams' names: the league's (TEAMS), and the season's own team rounds, renamed.
+SHOWN_TEAMS = frozenset(TEAMS) | {
+    "Josh", "Josh & Corey", "Josh & Greg", "Corey & Vinnie", "Ethan & Mom", "Linda and Ethan", "Mike & Tony",
+    "Tony & Mike", "Owen and Ryan", "Kevin and Luke", "Ben L and Pete S",
+}
+# Where a database names its players: table -> columns (rounds.players is a JSON list), the season's and
+# the published site's (pub_shot). And where it names a player or a team (a team round's side is the team).
 PLAYER_COLUMNS = {"shots": ["player"], "player_rounds": ["player"], "rounds": ["players"],
-                  "form_mentions": ["player"], "news_heard": ["player"], "pub_shot": ["player"]}
+                  "form_mentions": ["player"], "news_heard": ["player"], "pub_shot": ["player"],
+                  "round_slots": ["name", "player"]}
+SIDE_COLUMNS = {"rounds": ["side", "team"], "round_slots": ["side"], "week_results": ["team"]}
 POINTS = [70, 60, 50, 45, 40, 35]
 
 # The "live" loop: hole 8 of that round, segments FIRST..LAST of its stream (tee to the birdie putt and
@@ -223,31 +232,37 @@ def _rename_all(db: sqlite3.Connection) -> None:
 def _check(out: Path) -> None:
     leaks = sorted({w for w in NAMES if " " not in w and _leaks(out, w)})
     if leaks:
-        raise SystemExit(f"Real names still in the demo database: {leaks}")
+        raise SystemExit(f"{len(leaks)} real name(s) still in the demo database (NAMES' keys); it isn't published.")
     _check_players(out)
 
 
 def _check_players(path: Path) -> None:
-    """Refuse a database that names a player outside SHOWN_PLAYERS."""
-    unknown = sorted(unknown_players(path))
+    """Refuse a database that names a player or team outside SHOWN_PLAYERS / SHOWN_TEAMS."""
+    unknown = unknown_players(path)
     if unknown:
-        raise SystemExit(f"{path} names {len(unknown)} player(s) outside SHOWN_PLAYERS, so it isn't published. "
-                         "Give each a made-up name in NAMES (or the local names file, for a real name the public "
-                         "repo shouldn't hold), add that name to SHOWN_PLAYERS, and rebuild.")
+        raise SystemExit(f"{path} names {len(unknown)} player(s) or team(s) outside SHOWN_PLAYERS / SHOWN_TEAMS, "
+                         "so it isn't published. Give each a made-up name in NAMES (or the local names file, for a "
+                         "real name the public repo shouldn't hold), add that name to SHOWN_PLAYERS or SHOWN_TEAMS, "
+                         "and rebuild.")
 
 
 def unknown_players(path: Path) -> set:
+    """The players and teams a database names that the demo doesn't know (exact match: case counts)."""
     with closing(sqlite3.connect(path)) as db:
         tables = {t for (t,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        names: set = set()
-        for table, cols in PLAYER_COLUMNS.items():
-            if table not in tables:
-                continue
-            have = {c[1] for c in db.execute(f"PRAGMA table_info({table})")}
-            for col in (c for c in cols if c in have):
-                for (v,) in db.execute(f"SELECT DISTINCT {col} FROM {table} WHERE {col} IS NOT NULL AND {col} != ''"):
-                    names.update(json.loads(v) if col == "players" else [v])
-    return {n for n in names if n not in SHOWN_PLAYERS}
+
+        def values(columns: dict) -> set:
+            names: set = set()
+            for table, cols in columns.items():
+                if table not in tables:
+                    continue
+                have = {c[1] for c in db.execute(f"PRAGMA table_info({table})")}
+                for col in (c for c in cols if c in have):
+                    for (v,) in db.execute(f"SELECT DISTINCT {col} FROM {table} WHERE {col} IS NOT NULL AND {col} != ''"):
+                        names.update(json.loads(v) if col == "players" else [v])
+            return names
+        return ({n for n in values(PLAYER_COLUMNS) if n not in SHOWN_PLAYERS}
+                | {n for n in values(SIDE_COLUMNS) if n not in SHOWN_PLAYERS | SHOWN_TEAMS})
 
 
 def _leaks(path: Path, word: str) -> bool:
@@ -518,7 +533,7 @@ def upload() -> None:
     from commentator import stats_site
     from commentator.live_stream import TYPES
 
-    for db in [*SITE.glob("data/*.db"), SOURCE]:
+    for db in [*SITE.rglob("*.db"), SOURCE]:   # data/*.db, v/<version>/stats.db, anything else it uploads
         if db.exists():
             _check_players(db)
     out = stack_outputs()

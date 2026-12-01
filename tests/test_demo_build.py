@@ -54,3 +54,46 @@ def test_a_player_outside_the_made_up_set_stops_it(build, tmp_path):
     with pytest.raises(SystemExit, match="1 player"):
         build.redact(src, tmp_path / "out.db")
     assert build.unknown_players(season(tmp_path / "ok.db", build.SHOWN, "Corey Lane")) == set()
+
+
+def one_table(path, table, col, value):
+    db = sqlite3.connect(path)
+    db.execute(f"CREATE TABLE {table} ({col} TEXT)")
+    db.execute(f"INSERT INTO {table} VALUES (?)", (value,))
+    db.commit()
+    db.close()
+    return path
+
+
+@pytest.mark.parametrize("table,col", [("rounds", "side"), ("rounds", "team"), ("round_slots", "name"),
+                                       ("round_slots", "player"), ("round_slots", "side"), ("week_results", "team")])
+def test_each_name_column_is_guarded(build, tmp_path, table, col):
+    assert build.unknown_players(one_table(tmp_path / "bad.db", table, col, "Yara Unlisted")) == {"Yara Unlisted"}
+    assert build.unknown_players(one_table(tmp_path / "ok.db", table, col, "Corey Lane")) == set()
+
+
+def test_team_names_pass_only_where_a_team_goes(build, tmp_path):
+    assert build.unknown_players(one_table(tmp_path / "side.db", "rounds", "side", "Mike and Tony")) == set()
+    assert build.unknown_players(one_table(tmp_path / "team.db", "week_results", "team", "Mike and Tony")) == set()
+    assert build.unknown_players(one_table(tmp_path / "slot.db", "round_slots", "player", "Mike and Tony")) \
+        == {"Mike and Tony"}
+
+
+def test_a_case_variant_is_not_a_shown_name(build, tmp_path):
+    assert build.unknown_players(one_table(tmp_path / "a.db", "shots", "player", "corey lane")) == {"corey lane"}
+    assert build.unknown_players(one_table(tmp_path / "b.db", "rounds", "team", "MIKE AND TONY")) == {"MIKE AND TONY"}
+
+
+@pytest.mark.parametrize("where", ["data/0123456789abcdef0123.db", "v/20261201-000000.000000-abcdef/stats.db"])
+def test_upload_refuses_a_site_database_with_an_unknown_player(build, tmp_path, monkeypatch, where):
+    site = tmp_path / "site"
+    (site / where).parent.mkdir(parents=True)
+    season(site / where, build.SHOWN, "Yara Unlisted")
+    monkeypatch.setattr(build, "SITE", site)
+    monkeypatch.setattr(build, "SOURCE", tmp_path / "none.db")
+
+    def reached():
+        raise AssertionError("upload went on to the bucket")
+    monkeypatch.setattr(build, "stack_outputs", reached)
+    with pytest.raises(SystemExit, match="outside SHOWN_PLAYERS"):
+        build.upload()

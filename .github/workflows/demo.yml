@@ -36,5 +36,5 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::344268766757:role/shotcast-demo-deploy
           aws-region: us-east-1
-      - run: python -m pytest -q tests/test_demo_lambda.py
+      - run: python -m pytest -q tests/test_demo_lambda.py tests/test_demo_build.py
       - run: python tools/demo/build.py --stored-db --no-recap --upload
