@@ -56,6 +56,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
+from threading import Lock
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
@@ -187,6 +188,14 @@ def store() -> TokenStore:
     return TokenStore(marker())
 
 
+def _machine_guid() -> str:
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0,
+                        winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as k:
+        return str(winreg.QueryValueEx(k, "MachineGuid")[0])
+
+
 @cache
 def _platform_id() -> str:
     """The operating system's own id for this machine: Windows' MachineGuid, a Mac's hardware UUID,
@@ -194,11 +203,7 @@ def _platform_id() -> str:
     got = ""
     try:
         if sys.platform == "win32":
-            import winreg
-
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0,
-                                winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as k:
-                got = str(winreg.QueryValueEx(k, "MachineGuid")[0])
+            got = _machine_guid()
         elif sys.platform == "darwin":
             import subprocess
 
@@ -417,6 +422,35 @@ def fingerprint() -> str:
                 parts.append("")
     salt = _kept_hex(FINGERPRINT_SALT, 32, renew_bad=True)
     return hashlib.sha256("\0".join(["shotcast-fingerprint", salt, *parts]).encode()).hexdigest()
+
+
+_hardware_digests: dict[str, str] = {}
+_hardware_lock = Lock()
+_HARDWARE_PLACEHOLDERS = {
+    # The same placeholder UUID in display and SMBIOS byte order.
+    "03000200040005000006000700080009", "00020003000400050006000700080009",
+    "to be filled by o.e.m.", "default string", "system serial number", "unknown", "none", "n/a",
+}
+
+
+def hardware_ids() -> list[str]:
+    """Reinstall-stable digests for a paired Windows booth. Retry missing pieces; retain only hashes."""
+    if not _ON_WINDOWS:
+        return []
+    readers = (("board", _smbios_uuid), ("disk", _system_disk_hardware_serial), ("machine", _machine_guid))
+    with _hardware_lock:
+        for kind, read in readers:
+            if kind in _hardware_digests:
+                continue
+            try:
+                value = read().strip()
+                key = value.lower().strip("{}").replace("-", "")
+                if not key or key in _HARDWARE_PLACEHOLDERS or re.fullmatch(r"0+|f+", key):
+                    continue
+                _hardware_digests[kind] = hashlib.sha256(f"shotcast-hw\0{kind}\0{value}".encode()).hexdigest()
+            except Exception:   # noqa: BLE001 - a failed read must not break a pass or hole admission
+                continue
+        return [_hardware_digests[kind] for kind, _ in readers if kind in _hardware_digests]
 
 
 def machine_id() -> str:

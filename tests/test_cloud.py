@@ -1,10 +1,12 @@
 import base64
+import ctypes
 import gzip
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -1483,6 +1485,58 @@ def test_the_salt_is_kept_whatever_the_machine_and_the_machines_ids_tell_clones_
     ids["serial"] = "S1"
     assert cloud.fingerprint() == first   # (the same PC again: the same fingerprint)
     assert not (cloud.root() / "fingerprint-machine").exists()   # (nothing kept about the machine)
+
+
+@pytest.fixture
+def windows_hardware(monkeypatch):
+    board, disk, machine = Mock(return_value=""), Mock(return_value=""), Mock(return_value="")
+    monkeypatch.setattr(cloud, "_ON_WINDOWS", True)
+    monkeypatch.setattr(cloud, "_hardware_digests", {})
+    monkeypatch.setattr(cloud, "_smbios_uuid", board)
+    monkeypatch.setattr(cloud, "_system_disk_hardware_serial", disk)
+    monkeypatch.setattr(cloud, "_machine_guid", machine)
+    monkeypatch.setattr(cloud, "_system_disk_serial", lambda: pytest.fail("volume serial must not be used"))
+    return board, disk, machine
+
+
+def test_hardware_ids_hash_each_piece_independently(windows_hardware):
+    board, disk, machine = windows_hardware
+    board.return_value = disk.return_value = machine.return_value = "same"
+    pieces = (b"shotcast-hw\0board\0same", b"shotcast-hw\0disk\0same", b"shotcast-hw\0machine\0same")
+    assert cloud.hardware_ids() == [hashlib.sha256(raw).hexdigest() for raw in pieces]
+    assert not (cloud.root() / cloud.FINGERPRINT_SALT).exists()
+
+
+def test_hardware_ids_retry_missing_pieces_without_losing_known_ids(windows_hardware):
+    board, disk, machine = windows_hardware
+    board.side_effect = ["", ctypes.ArgumentError(), "board"]
+    disk.side_effect = ["", "disk"]
+    machine.side_effect = ["", ValueError(), "guid"]
+    pieces = (b"shotcast-hw\0board\0board", b"shotcast-hw\0disk\0disk", b"shotcast-hw\0machine\0guid")
+    expected = [hashlib.sha256(raw).hexdigest() for raw in pieces]
+    assert cloud.hardware_ids() == []
+    assert cloud.hardware_ids() == [expected[1]]
+    assert cloud.hardware_ids() == expected
+    assert cloud.hardware_ids() == expected
+    assert [reader.call_count for reader in windows_hardware] == [3, 2, 3]
+
+
+@pytest.mark.parametrize("board_value,disk_value,guid", [
+    ("0" * 32, "00000000", "{FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF}"),
+    ("03000200-0400-0500-0006-000700080009", "To Be Filled By O.E.M.", "0" * 32),
+    ("00020003000400050006000700080009", "  ", ""),
+])
+def test_hardware_ids_skip_placeholders(windows_hardware, board_value, disk_value, guid):
+    board, disk, machine = windows_hardware
+    board.return_value, disk.return_value, machine.return_value = board_value, disk_value, guid
+    assert cloud.hardware_ids() == []
+
+
+def test_hardware_ids_are_windows_only(windows_hardware, monkeypatch):
+    monkeypatch.setattr(cloud, "_ON_WINDOWS", False)
+    assert cloud.hardware_ids() == []
+    for reader in windows_hardware:
+        reader.assert_not_called()
 
 
 def _smbios(*structures: bytes) -> bytes:

@@ -29,7 +29,7 @@ def refuse(status, code, action):
 class Proxy:
     def __init__(self):
         self.booth = {"state": "paid", "preset": "full", "stopped": None}
-        self.passes = 0
+        self.pass_requests = []
         self.finish_only = False
         self.tickets = []
         self.admissions = []
@@ -40,6 +40,10 @@ class Proxy:
         self.issued = {}
         self.hole_presets = {}
         self.line_text = None
+
+    @property
+    def passes(self):
+        return len(self.pass_requests)
 
     def device(self, req):
         if req.url.path not in ("/api/sync", "/api/devices/ai/pass", "/api/devices/ai/holes"):
@@ -52,8 +56,7 @@ class Proxy:
                 return self.sync_responses.pop(0)
             return httpx.Response(200, json={"booth": self.booth})
         if req.url.path.endswith("/pass"):
-            assert req.content == b""
-            self.passes += 1
+            self.pass_requests.append(req)
             return httpx.Response(200, json={"pass": f"p{self.passes}", "expires_in": 600,
                                              "preset": self.booth["preset"], "finish_only": self.finish_only,
                                              **({"roles": self.pass_roles} if self.pass_roles is not None else {})})
@@ -95,6 +98,7 @@ def proxy(tmp_path, monkeypatch):
     mock_http(monkeypatch, backend)
     prof = paired(backend)
     monkeypatch.setattr(cloud, "startup", prof)
+    monkeypatch.setattr(cloud, "hardware_ids", lambda: [])
     monkeypatch.setattr(cloud_booth, "ai_issues", [])
     backend.hook = proxy.device
     proxy.backend = backend
@@ -116,6 +120,37 @@ async def ai(proxy):
 
 def profile_config(**settings):
     return cloud.booth_config(Config.model_validate(settings), cloud.startup)
+
+
+@pytest.mark.parametrize("hardware", [["ab" * 32, "cd" * 32], []])
+async def test_first_ticket_and_pass_send_available_hardware(proxy, ai, monkeypatch, hardware):
+    monkeypatch.setattr(cloud, "hardware_ids", lambda: hardware)
+    ai.select("round", 1, 2)
+    await ai.admit()  # a fresh pairing can buy a ticket before its first pass
+    fields = {"hardware": hardware} if hardware else {}
+    assert not proxy.passes and proxy.tickets == [{"round_id": "round", "seq": 1, "players": 2, **fields}]
+    await ai.post("line", {})
+    req, = proxy.pass_requests
+    assert req.method == "POST"
+    if hardware:
+        assert req.headers["content-type"] == "application/json" and json.loads(req.content) == fields
+    else:
+        assert req.content == b""
+    assert req.headers["x-amz-content-sha256"] == hashlib.sha256(req.content).hexdigest()
+
+
+async def test_free_taste_update_refusal_reaches_the_tray(proxy, ai):
+    from commentator.tray import health_issues
+
+    message = "Update Shotcast to use the free taste"
+    proxy.admissions.append(httpx.Response(403, json={"error": "not_in_plan", "action": "fix", "message": message}))
+    ai.select("round", 1, 1)
+    with pytest.raises(Quiet, match="not_in_plan"):
+        await ai.post("line", {})
+    assert ai.quiet and not proxy.requests and proxy.pass_requests[0].content == b""
+    cfg = profile_config()
+    cloud_booth.Uploads(cfg, cloud.startup)._health()
+    assert ("warn", f"Shotcast booth quiet: {message} (not_in_plan)") in health_issues(cfg.log_dir, cloud_booth.HEALTH)
 
 
 async def test_chat_renews_a_pass_before_expiry_and_finish_only_requires_a_ticket(proxy, ai):

@@ -20,6 +20,8 @@ ROLES = ("live", "flight", "preshot", "segment", "news", "opener", "closer", "ch
 FULL = frozenset((*ROLES, "minimap", "speak"))
 PRESETS = {"full": FULL, "lite": FULL - {"minimap", "news", "preshot"}}
 AUTH_PAUSED = "Booth authorization paused for 60 seconds (auth_paused)"
+# The cloud sends this exact message with not_in_plan when a free taste needs hardware IDs.
+_TASTE_UPDATE = "Update Shotcast to use the free taste"
 
 
 # Runtime-only config: "shotcast" is not a self-hosted YAML or Settings choice.
@@ -127,7 +129,10 @@ class Refusal(Quiet):
             self.action = "wait" if delay > 60 else "drop"
         if self.status == 401:
             self.action = "renew"
-        super().__init__(f"{_REASONS.get(self.code, 'Booth request refused')} ({self.code})")
+        reason = _REASONS.get(self.code, "Booth request refused")
+        if self.code == "not_in_plan" and body.get("message") == _TASTE_UPDATE:
+            reason = _TASTE_UPDATE  # Don't echo arbitrary response text into the tray or logs.
+        super().__init__(f"{reason} ({self.code})")
 
 
 def _credential(data: dict, key: str) -> tuple[str, int]:
@@ -203,7 +208,10 @@ class CloudAI:
         def send():
             device = self._paired_device()
             if path:
-                return device.request("GET" if path == "/api/sync" else "POST", path, body, before_send=before_send)
+                payload = body
+                if path in ("/api/devices/ai/pass", "/api/devices/ai/holes") and (hardware := cloud.hardware_ids()):
+                    payload = {**(body or {}), "hardware": hardware}
+                return device.request("GET" if path == "/api/sync" else "POST", path, payload, before_send=before_send)
 
         if self.closed or self.stopped:
             raise Quiet("Booth pairing unavailable (not_paired)")
