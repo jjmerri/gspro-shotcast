@@ -1,5 +1,6 @@
 import json
 import random
+import time
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,7 @@ from commentator.grounding import check_line
 from commentator.hud import Hud, OcrItem, OtherPlayer, Scorecard, parse_others
 from commentator.league import League
 from commentator.models import Shot
-from commentator.round import Round, normalize_format
+from commentator.round import Round, misread_of, normalize_format
 from commentator.state import ShotRecord
 from tests.engine_patch import patch_engine
 
@@ -2712,6 +2713,65 @@ async def test_a_setup_that_never_shows_the_players_tab_uses_the_last_roster_hel
               others=[OtherPlayer("Guesty", "400 yards", "E")])
     await e2.handle_round_start(RoundStartEvent(hud=tee))
     assert len(e2.live_llm.prompts) == prompts and e2._pending_opening is None
+
+
+_JAY = League({
+    "league_name": "Tuesday", "teams": [{"name": "Jay and Brian", "players": [{"name": "Jay"}, {"name": "Brian"}]}],
+    "schedule": [{"week": 1, "course": "Pebble Beach", "format": "Scramble", "hole_count": 9, "start_hole": 1,
+                  "end_date": "2099-01-01"}],
+})
+
+
+def _brian_up_with_ray():
+    # The tee's list of who's still to play reads Jay as "ray".
+    return Hud(player_text="Brian E Shot 1 400 YDS", shot_number=1, score_to_par="E", to_pin="400 yards",
+               others=[OtherPlayer("ray", "400 yards", "E")])
+
+
+async def test_a_tee_name_a_letter_off_a_setup_player_is_that_player(tmp_path):
+    from commentator.models import RoundStartEvent
+
+    # The setup screen read Brian and Jay: its roster still stands, so it's the league round.
+    e = _engine_with(tmp_path, _JAY)
+    e.current_par, e.current_course = 4, "Pebble Beach"
+    e._played_setup = ("Pebble Beach", ["Brian", "Jay"], ["Brian", "Jay"], time.monotonic())
+    await e.handle_round_start(RoundStartEvent(hud=_brian_up_with_ray()))
+    assert e.round.is_league and set(e.round.roster) == {"Brian", "Jay"}
+    # A league player's own name is never taken for another.
+    assert e._tee_misreads(["Brian", "Jay"], ["Brian", "Kay"]) == ["Brian", "Jay"]
+
+
+async def test_a_misread_guest_is_the_league_player_who_sets_up_and_the_round_is_league_again(tmp_path, monkeypatch):
+    from commentator.models import RoundStartEvent
+
+    # No setup screen read: Brian and a guest "ray" is practice. Jay's own first tee shot reads his
+    # name: the guest who never hit was him (as "J0hn" would be John's), and once everyone's off the
+    # tee it's the league round after all.
+    e = _engine_with(tmp_path, _JAY)
+    e.current_par, e.current_course = 4, "Pebble Beach"
+    await e.handle_round_start(RoundStartEvent(hud=_brian_up_with_ray()))
+    r = e.round
+    assert not r.is_league and set(r.roster) == {"Brian", "ray"}
+    kicks = []
+    monkeypatch.setattr(e, "_squabbit_kick", lambda: kicks.append(r.is_league))
+    e._note_player(_tee("Jay"))
+    assert set(r.roster) == {"Brian", "Jay"} and not r.is_league   # (a third may be still to tee off)
+    e._league_now(r)   # everyone's off the first tee
+    assert misread_of("J0hn", "John") and not misread_of("John", "john")
+    assert r.is_league and r.schedule["week"] == 1 and kicks == [True]
+
+    # A round the players said was practice stays practice; so does one past its first hole.
+    for case in ("kept", "hole 2"):
+        e2 = _engine_with(tmp_path / case, _JAY)
+        e2.current_par, e2.current_course = 4, "Pebble Beach"
+        await e2.handle_round_start(RoundStartEvent(hud=_brian_up_with_ray()))
+        if case == "kept":
+            e2.round.make_practice()
+        else:
+            e2.round.seq = 2
+        e2._note_player(_tee("Jay"))
+        e2._league_now(e2.round)
+        assert not e2.round.is_league
 
 
 async def test_setup_watcher_skips_the_slots_when_the_players_tab_is_off(tmp_path):

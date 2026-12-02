@@ -159,6 +159,7 @@ class InFlightMixin:
             self._squabbit_kick()   # a round set up for more than the week's holes is asked on its first
             if first_done and r.seq == 2:
                 self._drop_no_shows(r)
+                self._league_now(r, hole_done=True)   # (a first hole with no second stroke, or a no-show gone)
             self._score_hole_started(r)
             self._maybe_prep_asides(r)
             if r.seq > r.holes:

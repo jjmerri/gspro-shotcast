@@ -4,6 +4,11 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.180
+
+### Booth
+- When GSPro's first tee misreads a league player's name (Jay as "ray"), the booth now matches it to the player from the setup screen and still makes it a league round, with the Squabbit question going up before the first hole ends.
+
 ## 0.1.179
 
 ### Stats page

@@ -13,7 +13,7 @@ from ..hud import Hud, Scorecard
 from ..league import course_match_score
 from ..models import RoundStartEvent
 from ..prompts import opener_prompt
-from ..round import FORMAT_NAMES, Round, TEAM_BALL, name_key as _name_key, name_ratio as _name_ratio
+from ..round import FORMAT_NAMES, Round, TEAM_BALL, misread_of as _misread_of, name_key as _name_key, name_ratio as _name_ratio
 
 
 class RoundStartMixin:
@@ -131,6 +131,8 @@ class RoundStartMixin:
                 loop = None     # a round started outside the booth's loop (tests): nothing to check
             if loop:
                 loop.create_task(asyncio.to_thread(self._health_checks, "round start"), name="health")
+        r.setup_seen = (self._setup_holes, self._setup_holes_read, self._setup_format, self._setup_mode_read)
+        r.booked_practice = bool(self.bookings and (b := self.bookings.at()) and b.practice)
         self._setup_holes = self._opener_prepared_holes = None   # the next round reads its own setup
         self._setup_holes_read, self._holes_snap = False, None
         self._setup_format = self._opener_prepared_format = None
@@ -273,6 +275,9 @@ class RoundStartMixin:
                 or self._other_course(s_course, course)):
             return names, None
         tee = self._roster_key(names)
+        if not tee <= self._roster_key(roster) and self._roster_key(fixed := self._tee_misreads(names, roster)) \
+                <= self._roster_key(roster):
+            names, tee = fixed, self._roster_key(fixed)
         if not tee <= self._roster_key(roster):
             log.info("Setup roster %s doesn't cover the tee's %s: not used", roster, names)
             return names, None
@@ -280,6 +285,23 @@ class RoundStartMixin:
         if extra:
             log.info("From the setup screen, not on the tee: %s", extra)
         return names + extra, list(slots)
+
+    def _tee_misreads(self, names: list[str], roster: list[str]) -> list[str]:
+        """The tee's names with any still to play (not the player up first, whose own name box is read
+        again as they set up) that's nobody in the league but a misread of one setup-screen player the
+        tee doesn't otherwise show ("ray" for Jay: the list of who's still to play is a small read)
+        taken as that player."""
+        out = list(names)
+        for i, n in enumerate(names):
+            if (i == 0 or self._roster_key([n]) <= self._roster_key(roster)
+                    or any(lg.match_player(n) or lg.match_team(n) for lg in self._leagues() or [self.league])):
+                continue
+            shown = self._roster_key(out)
+            like = [s for s in roster if not self._roster_key([s]) <= shown and _misread_of(n, s)]
+            if len(like) == 1:
+                log.info("The tee's %r is the setup screen's %r, misread", n, like[0])
+                out[i] = like[0]
+        return out
 
     def _guest_name(self, raw: str) -> str | None:
         """The round's GSPro name a player-box read is: the same name, then the same but for OCR's
@@ -326,6 +348,8 @@ class RoundStartMixin:
                 del r.held[raw.casefold()]
                 self._add_to_round(r, held[0], match, teed=held[1])
             return
+        if first_tee and match and match not in r.roster.values():
+            self._take_misread_guest(r, raw, [o.name for o in hud.others])
         g = next((g for g, p in r.roster.items() if match and p == match), None) or self._guest_name(raw)
         # A name a letter or two off someone who's teed off already (Mikey after Mike), or off more
         # than one player: maybe a misread, maybe another player.
@@ -444,12 +468,14 @@ class RoundStartMixin:
             for cache in (self._pending_finish, self._finish_seq, self._last_row):
                 for k in [k for k in cache if (old[k] if k < len(old) else None) != (new[k] if k < len(new) else None)]:
                     del cache[k]
+            r.players_put_right = True
             log.info("Round %s: %r didn't play the first hole: not a player (players now %s)", r.id, g, list(r.roster))
 
     def _add_to_round(self, r: Round, name: str, match: str | None, **where) -> None:
         old = list(r.slot_names or [])
         if not r.add_player(name, **where):
             return
+        r.players_put_right = True
         new = r.slot_names or []
         self.store.round_players(r.uuid, dict(r.roster), r.slot_names)
         self._players_changed(r)   # (paired: the newcomer's team in the round's hint)
@@ -462,6 +488,111 @@ class RoundStartMixin:
             self._sync_log_scores(r)   # the log's scores by slot: everyone after them moved down one
         if match:
             self._bg(self._apply_live_handicaps(self._round_players([name])))
+
+    def _take_misread_guest(self, r: Round, raw: str, others: list[str]) -> None:
+        """A league player setting up on the first tee whom the round has as a guest under a misread
+        (from the tee's list of who's still to play, "ray" for Jay) who hasn't hit yet: it's them. Not
+        a guest the same HUD shows among `others`: that's someone else."""
+        shown = {_name_key(o) for o in others}
+        hit = {x.player for x in self.state.shots if x.round_id == r.id}
+        if self.store is not None and r.uuid is not None:   # (a round continued: its shots before the stop)
+            hit |= {p for (p,) in self.store.db.execute("SELECT DISTINCT player FROM shots WHERE record_uuid = ?",
+                                                        (r.uuid,))}
+        played = {g for g, _ in r.picked_up} | {g for g in r.roster if r.card_scores.get(g) or r.log_scores.get(g)}
+        # (case-blind, as a continued round matches its players: "RAY" now is "Ray" who hit before)
+        busy = {str(n).casefold() for n in (*r.teed, *hit, *r.file_slots, *played) if n}
+        like = [g for g, p in r.roster.items() if p is None and g.casefold() not in busy and _name_key(g) not in shown
+                and _misread_of(g, raw)
+                and not any(lg.match_player(g) or lg.match_team(g) for lg in self._leagues() or [self.league])]
+        if len(like) != 1:
+            return
+        if (slots := r.slot_names if r.slot_names and not r.slot_guess else None) is not None:
+            # Known slots: the guest's must be the one up now; not known who's up, none unread for them.
+            up = self.gspro.active_player if self._log_rounds else None
+            if (up is None and None in slots) or (up is not None and not (0 <= up < len(slots) and slots[up] == like[0])):
+                return
+        if not r.take_as_player(like[0], raw):
+            return
+        r.players_put_right = True
+        self.store.round_players(r.uuid, dict(r.roster), r.slot_names)
+        self._players_changed(r)
+        log.info("Round %s: %r was %r misread (players now %s)", r.id, like[0], raw, list(r.roster))
+        self._bg(self._apply_live_handicaps(self._round_players([raw])))
+
+    def _league_now(self, r: Round, hole_done: bool = False) -> bool:
+        """A practice round whose players were put right on its first hole (a misread name, a player
+        added, a no-show gone), once everyone's off the tee or the hole's `hole_done`: if they're the
+        league week's team after all, judged by what the setup screen showed, it's a league round from
+        here, and Squabbit's question goes up. True if it became one."""
+        if (r is not self.round or r.ended or r.is_league or not r.players_put_right or r.kept_practice
+                or r.seq != (2 if hole_done else 1)):
+            return False
+        if r.booked_practice and not ((wk := self.cfg.commentary.round_week) and r.league.week_entry(wk)):
+            return False   # (booked for practice: only a week forced in config, one in the round's league, overrides it)
+        seen = len(self._round_seen()) if self._log_rounds else None
+        if seen is not None and seen > len(r.roster):
+            return False   # GSPro has had more players up than the round has: someone's still missing
+        if r.held and not (hole_done and seen == len(r.roster)):
+            return False   # someone's name still unsettled, unless the hole's done and GSPro's log had just these up
+        names = {str(n).casefold() for g, p in r.roster.items() for n in (g, p) if n}
+        hit = {x.player for x in self.state.shots if x.round_id == r.id}
+        if self.store is not None and r.uuid is not None:
+            hit |= {p for (p,) in self.store.db.execute("SELECT DISTINCT player FROM shots WHERE record_uuid = ?", (r.uuid,))}
+        if any(str(p).casefold() not in names for p in hit if p):
+            return False   # someone who hit in this round (this shot, or before a restart) isn't in it now
+        self._note_tournament(r)
+        if r.is_tournament:
+            return False
+        if self._cloud_from is not None and self.store is not None and r.uuid is not None:
+            from .. import cloud_league
+
+            kept = cloud_league.decision(self.store.db, r.uuid)
+            if kept is not None and kept["how"] == "asked":
+                return False   # the players' answer stands
+        r.players_put_right = False
+        keep = (self._setup_holes, self._setup_holes_read, self._setup_format, self._setup_mode_read)
+        if r.setup_seen is not None:
+            self._setup_holes, self._setup_holes_read, self._setup_format, self._setup_mode_read = r.setup_seen
+        if (self._setup_format not in (*TEAM_BALL, "shamble") and r.format in TEAM_BALL
+                and (r.teams_known or self._scramble_pairs)):
+            # (GSPro has had the players on one ball since, whatever the setup read: not every-ball play)
+            self._setup_format, self._setup_mode_read = r.format, True
+        try:
+            # (no setup read: GSPro's log can still say the round didn't start on hole 1)
+            holes = None if self._setup_holes else (self._unread_holes() or ())
+            entry, why = self._decided_again(r, list(r.roster), r.course, holes)
+            if (why is None and entry and not r.start_hole_assumed and entry.get("start_hole")
+                    and entry["start_hole"] != r.start_hole):
+                why = f"started on hole {r.start_hole}, week {entry.get('week')} starts on {entry['start_hole']}"
+            if why is not None:
+                self._note_holes_only(r, list(r.roster), r.course, why)
+        finally:
+            self._setup_holes, self._setup_holes_read, self._setup_format, self._setup_mode_read = keep
+        if why is not None or not entry:
+            log.info("Round %s: players now %s, still practice (%s)", r.id, list(r.roster), why)
+            return False
+        if week := getattr(r.league, "week_of", lambda e: None)(entry):   # (paired: its week's handicaps)
+            r.league.week_id = week
+        r.league_if_holes = None
+        if r.held:
+            log.info("Round %s: %s, held from the first tee, weren't players: GSPro's log had just %s up",
+                     r.id, sorted(h[0] for h in r.held.values()), list(r.roster))
+            r.held.clear()
+        if r.start_hole_assumed and entry.get("start_hole"):
+            # (the week's, as a league tee's would be; make_league re-applies the card)
+            r.start_hole, r.start_hole_assumed = entry["start_hole"], False
+        r.make_league(entry, entry.get("hole_count") or r.holes, self.cfg.commentary.round_format)
+        if week:
+            from ..cloud_league import LEAGUE
+
+            self._keep_decision(r, LEAGUE, r.league.cloud_id, week)
+        self._restamp_league(r)
+        if r.format == "alternate":
+            self._alternate_tee_finishes(r)
+        log.info("Round %s: players now %s: week %s's league round after all (%s)", r.id, list(r.roster),
+                 entry.get("week"), ", ".join(f"{s.label} strokes {s.strokes}" for s in r.sides))
+        self._squabbit_kick()
+        return True
 
     def _spelled(self, r: Round, g: str, raw: str) -> None:
         """Count a guest's name as read; one spelled another way (a misread when they were added) takes

@@ -290,12 +290,14 @@ class LeaguesMixin:
             if entry is not None and (aliased or not r.is_league or r.schedule is not entry):
                 lg.week_id = kept["week_id"]
                 r.make_league(entry, entry.get("hole_count") or r.holes, self.cfg.commentary.round_format)
-        elif kept["outcome"] != cloud_league.LEAGUE and r.is_league:
-            r.make_practice()
+        elif kept["outcome"] != cloud_league.LEAGUE:
+            if r.is_league:
+                r.make_practice()
+            r.kept_practice = True   # (what it was judged by before the stop is gone: not judged again)
         log.info("Round %s continued: its league decision stands (%s)", r.id, kept["outcome"])
 
     def _decided_again(self, r, names: list[str], course: str | None,
-                       holes: tuple[int, int] | tuple[()]) -> tuple[dict, str | None]:
+                       holes: tuple[int, int] | tuple[()] | None) -> tuple[dict, str | None]:
         """Whether a round's players on `course` are its league's week with these holes: the round's
         own league's entry, or a reason. Self-hosted, _classify_round, as ever; paired, only when the
         account's leagues decide it for the round's league (a round never changes league)."""

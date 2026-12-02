@@ -485,8 +485,10 @@ class ShotMixin:
         # A team format where GSPro copies balls between teammates: the next stroke may be a partner's
         # ball, unless GSPro dropped none of this player's balls in between (their own was picked).
         # (never for a lone player in a scramble: nobody else's ball can be theirs)
-        shared = not (shot_round and shot_round.solo(shot_round.side_for(player))) and bool(
-            shot_round and (shot_round.format == "scramble" or shot_round.no_scramble) or self.gspro.team_scores)
+        def shares() -> bool:
+            return not (shot_round and shot_round.solo(shot_round.side_for(player))) and bool(
+                shot_round and (shot_round.format == "scramble" or shot_round.no_scramble) or self.gspro.team_scores)
+        shared, league_at = shares(), bool(shot_round and shot_round.is_league)
         unnamed = not player or player == "unknown" or self._anonymous(player)
         if not player or player == "unknown":
             self._keep_report_frame("no-player", shot=before.shot_number, hud_text=hud.player_text)
@@ -710,6 +712,8 @@ class ShotMixin:
             # Where this stroke was struck from (GSPro's distance at impact, in metres, to the inch).
             rec.gimme_edge = gimme_edge(start_m * M_TO_YD, self.gspro.gimme_of(idx))
         self.state.record_shot(rec)
+        if r and round_hole == 1 and (before.shot_number or 0) >= 2:
+            self._league_now(r)   # everyone's off the first tee
         if r and r.seq >= r.holes and before.lie == "green":
             self._putted_on_last_hole = True
         # Per-player stats from GSPro's log, attached to the player via their GSPro index (None on an
@@ -755,6 +759,8 @@ class ShotMixin:
         elif screen_club is not None:
             late = screen_club[1] is None and shot.putter is not None
             stored = replace(measured, club=screen_club[0], putter=shot.putter if late else screen_club[2])
+        if shot_round and shot_round.is_league != league_at:
+            shared = shares()   # (made the league round since: its format's)
         shot_id = self.store.record_shot(
             player=player, hole=shot_hole, shot=stored,
             before=replace(before, lie=screen_played) if file_lie else before, after=hud, tags=tags,

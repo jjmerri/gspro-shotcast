@@ -67,6 +67,20 @@ def name_ratio(a: str, b: str) -> float:
     return difflib.SequenceMatcher(None, name_key(a), name_key(b)).ratio()
 
 
+def misread_of(a: str, b: str) -> bool:
+    """Whether two different names could be one misread as the other: the same but for OCR's look-alike
+    characters, alike by name_ratio, or the same length with one letter different ("ray" for Jay, too
+    short a name for the ratio to tell)."""
+    ka, kb = name_key(a), name_key(b)
+    if not ka or not kb:
+        return False
+    if ka == kb:   # (OCR's look-alikes: "J0hn" for John)
+        return a.casefold() != b.casefold()
+    if len(ka) == len(kb) >= 3 and sum(x != y for x, y in zip(ka, kb)) == 1:
+        return True
+    return name_ratio(a, b) >= 0.8
+
+
 def to_par(n: int) -> str:
     return "even par" if n == 0 else (f"{n} over par" if n > 0 else f"{-n} under par")
 
@@ -206,6 +220,14 @@ class Round:
         # A practice round only for its holes (set up for 18 on a front-nine week): the week it would be.
         # Quit after exactly the week's holes, it's that league round after all (Round.make_league).
         self.league_if_holes: dict | None = None
+        # Made practice (the players said so, or a kept decision): never promoted to league by the booth.
+        self.kept_practice = False
+        # What the setup screen showed as it started (holes, holes read, game mode, mode read): what
+        # its players are judged by again if they change on the first hole (Engine._league_now).
+        self.setup_seen: tuple | None = None
+        # Its players changed on the first tee since it was judged (a misread put right, one added).
+        self.players_put_right = False
+        self.booked_practice = False   # started in a practice booking (Engine._start_round)
         # Played on the Simulator Golf Tour (GSPro syncs it there, from just after its first stroke): a
         # tournament round, which counts in neither the league's stats nor practice's.
         self.is_tournament = False
@@ -413,6 +435,22 @@ class Round:
             self._allocate_hole_strokes()
         return True
 
+    def take_as_player(self, old: str, new: str) -> bool:
+        """A guest the round took from a misread of a league player's GSPro name (`new`): it's them, with
+        their league name, still in the group GSPro has them in. True if taken."""
+        if old not in self.roster or self.roster[old] is not None or new in self.roster:
+            return False
+        player = self.league.match_player(new)
+        if not player or player in self.roster.values() or not self.rename_player(old, new):
+            return False
+        self.roster[new] = player
+        self.sides = self._build_sides()
+        if self.course_card:
+            self.apply_course_card(self.course_card)
+        elif self.week_card:
+            self._allocate_hole_strokes()
+        return True
+
     def make_league(self, entry: dict, holes: int, scheduled_format: str | None = None) -> None:
         """A round started as practice found to be this league week after all (set up for 18, quit
         after the week's nine): the league's teams, format (`scheduled_format` overriding the
@@ -431,6 +469,7 @@ class Round:
         format is GSPro's own again once the engine re-reads it (Engine._league_answer). Squabbit's par
         stays where GSPro's course card doesn't say: it's the same course's."""
         self.is_league, self.schedule, self.week_card = False, {}, None
+        self.kept_practice = True
         self.index_candidates = None
         self.league_if_holes, self.ctp_holes = None, []
         self.format, self.format_warning, self.no_scramble, self.teams_known = None, None, False, False
@@ -473,9 +512,16 @@ class Round:
         self.renamed = {k: (new if v == old else v) for k, v in self.renamed.items() if k != new}
         self.renamed[old] = new
         self.roster = {(new if g == old else g): p for g, p in self.roster.items()}
-        self.teams = {(new if t == old else t): [new if g == old else g for g in gs] for t, gs in self.teams.items()}
+        def team_key(t: str, gs: list[str]) -> str:
+            if t == old:
+                return new
+            # (a practice team named for its players, "Brian & ray": named for them again)
+            return " & ".join(new if g == old else g for g in gs) if len(gs) > 1 and t == " & ".join(gs) else t
+        self.teams = {team_key(t, gs): [new if g == old else g for g in gs] for t, gs in self.teams.items()}
         if self.colour_teams:
             self.colour_teams = [[new if g == old else g for g in gs] for gs in self.colour_teams]
+        if self.setup_groups:
+            self.setup_groups = [[new if g == old else g for g in gs] for gs in self.setup_groups]
         if self.slot_names is not None:
             self.slot_names = [new if n == old else n for n in self.slot_names]
         for d in (self.card_scores, self.log_scores, self.spellings, self.slot_reads,
