@@ -529,13 +529,14 @@ def mute() -> None:
 # ---- the upload -----------------------------------------------------------------------------------
 
 def upload() -> None:
+    for db in [*SITE.rglob("*.db"), SOURCE]:   # data/*.db, v/<version>/stats.db, anything else it uploads
+        if db.exists():
+            _check_players(db)
+
     import boto3
     from commentator import stats_site
     from commentator.live_stream import TYPES
 
-    for db in [*SITE.rglob("*.db"), SOURCE]:   # data/*.db, v/<version>/stats.db, anything else it uploads
-        if db.exists():
-            _check_players(db)
     out = stack_outputs()
     bucket = out["BucketName"]
     s3 = boto3.Session().client("s3", region_name=REGION)
