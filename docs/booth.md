@@ -119,11 +119,12 @@ or model name, to the AI proxy on the pairing's own host. The account's preset c
 Minimap images travel together for each side read, and speech streams back as it is generated,
 using the booth's `tts.google_voices`. No local provider keys or voice fallbacks are used.
 
-The booth admits hole 1 when the round starts, so the opener can air before the drive. A setup
-abandoned before round start costs nothing. Between holes, the wrap, the next tee's setup and
-minimap, and the final sign-off use the last admitted hole's ticket. A changed banner doesn't
-buy a hole: the next ticket is requested when a recorded stroke is confirmed on that hole by
-GSPro's round file or shot log. If the previous ticket expires or is refused between holes, the
+No hole is charged until GSPro's round file or shot log confirms a recorded stroke on that hole.
+Starting a round and quitting without an accepted stroke costs nothing. On the first tee the
+booth skips pre-shot commentary and minimap reads. The opener airs once, after the first drive
+has earned the opening hole's ticket. Between holes, the wrap, the next tee's setup and minimap,
+and the final sign-off use the last admitted hole's ticket; a changed banner doesn't buy a hole.
+If the previous ticket expires or is refused between holes, the
 booth waits for confirmed play rather than buying another hour for the old hole.
 The ticket counts people playing from the round roster. A shared
 alternate-shot profile counts as one. If a newcomer can't be admitted, the tray says so and

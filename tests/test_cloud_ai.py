@@ -11,7 +11,10 @@ from commentator import cloud, cloud_booth
 from commentator.__main__ import _open_paired_engine
 from commentator.cloud_ai import CloudAI, Quiet
 from commentator.config import Config
+from commentator.hud import Hud
 from commentator.llm import build_llm
+from commentator.models import PreShotEvent, RoundEndEvent, RoundStartEvent, Shot, ShotEvent
+from commentator.sources.gspro_log import LogEvent
 from tests.test_cloud import API, FakeAPI, mock_http, paired
 
 
@@ -244,11 +247,13 @@ async def test_minute_bucket_consumes_the_check_in_slot(proxy):
     from unittest.mock import AsyncMock
     from commentator.scores import ScoreItem
 
-    booth = await _open_paired_engine(profile_config(source={"type": "gspro_log"}, health={"enabled": False}))
+    booth = await _open_paired_engine(profile_config(source={"type": "gspro_log"}, health={"enabled": False},
+                                                     commentary={"opener": False}))
     try:
         await booth._connect_booth()
         r = booth._build_round(["Ann"], None, {}, False)
         booth._start_round(r)
+        booth._confirm(r)  # the check-in on the next tee uses the played hole's ticket
         await asyncio.gather(*booth._bg_tasks)
         booth.scores = AsyncMock()
         booth.scores.fetch.return_value = [ScoreItem("game", "team", "in", "Boston leads 2-1.")]
@@ -853,13 +858,54 @@ async def test_minimap_sends_whole_side_in_one_request_and_parses_answers(proxy,
     assert (usage["provider"], usage["model"], usage["input_tokens"], usage["output_tokens"]) == ("shotcast", "jev-preset", 32, 5)
 
 
+def shot(player="Ann"):
+    return ShotEvent(Shot(club="7I", carry=140), hud_hint=Hud(), player_hint=player, landed=True)
+
+
+def credited(engine, seq, player="Ann", strokes=1):
+    engine.gspro.apply(LogEvent("shot_fired"))
+    engine.gspro.apply(LogEvent("state", player=0, hole=seq - 1, strokes=strokes, score=strokes))
+    return shot(player)
+
+
+async def finish_background(engine):
+    while pending := [t for t in engine._bg_tasks if not t.done()]:
+        await asyncio.gather(*pending)
+
+
+@pytest.mark.parametrize("setup_screen", [False, True])
+@pytest.mark.parametrize("first_tee_setup", [False, True])
+async def test_abandoned_round_without_a_stroke_is_free(proxy, caplog, setup_screen, first_tee_setup):
+    cfg = profile_config(source={"type": "gspro_log", "gspro_log_truth": False}, health={"enabled": False})
+    engine = await _open_paired_engine(cfg)
+    try:
+        await engine._connect_booth()
+        hud = Hud(player_text="Ann", shot_number=1, lie="Tee", to_pin="300 yards")
+        if setup_screen:
+            engine._maybe_front_load("Wynn", ["Ann"])
+            await asyncio.gather(*engine._bg_tasks)
+        if first_tee_setup:
+            caplog.set_level("DEBUG", logger="commentator")
+            mapping = asyncio.create_task(engine._read_minimap(300, True))
+            await engine.handle_preshot(PreShotEvent(hud=hud))
+            assert await engine._await_minimap(mapping, False) is None
+            assert "Skipping paired setup" in caplog.text and "Skipping paired minimap" in caplog.text
+            assert not [rec for rec in caplog.records if rec.levelno >= 30]
+        await engine.handle_round_start(RoundStartEvent(hud=hud))
+        await finish_background(engine)
+        await engine.handle_round_end(RoundEndEvent("quit", abandoned=True))
+        await finish_background(engine)
+        assert engine.round.ended and not proxy.tickets and not proxy.passes and not proxy.requests
+    finally:
+        await engine.ai.close()
+        engine.store.db.close()
+
+
 async def test_paired_booth_uses_only_the_proxy_and_admits_actual_play(proxy, monkeypatch, caplog):
     from commentator.llm.shotcast_client import ShotcastClient
     from commentator.cloud_vision import ProxyVision
-    from commentator.hud import Hud
     from commentator.minimap import MinimapRead
-    from commentator.models import HoleChangeEvent, Line, PreShotEvent, RoundStartEvent, Shot, ShotEvent
-    from commentator.sources.gspro_log import LogEvent
+    from commentator.models import HoleChangeEvent, Line
     from commentator.tts.shotcast_tts import ShotcastTTS
 
     for key in cloud.ENV_KEYS:
@@ -877,12 +923,6 @@ async def test_paired_booth_uses_only_the_proxy_and_admits_actual_play(proxy, mo
     voice = asyncio.create_task(engine.speech.run())
     async def drained():
         await asyncio.wait_for(engine._drain_speech(), 3)
-    def shot():
-        return ShotEvent(Shot(club="7I", carry=140), hud_hint=Hud(), player_hint="Ann", landed=True)
-    def credited(seq):
-        engine.gspro.apply(LogEvent("shot_fired"))
-        engine.gspro.apply(LogEvent("state", player=0, hole=seq - 1, strokes=1, score=1))
-        return shot()
     async def change(n):
         await engine.handle_hole_change(HoleChangeEvent(previous=f"Hole {n}", current=f"Hole {n+1}"))
     monkeypatch.setattr("commentator.engine.course.LAYOUT_WAIT_SECONDS", 0)
@@ -907,15 +947,28 @@ async def test_paired_booth_uses_only_the_proxy_and_admits_actual_play(proxy, mo
             await engine.ai.post("vision", {})
             return MinimapRead(threshold=.5, seen={"river": .9})
         monkeypatch.setattr(engine.minimap, "read", read_map)
-        opening_map = asyncio.create_task(engine._read_minimap(300, True))
-        await asyncio.sleep(0)
-        assert not opening_map.done() and not proxy.tickets
         engine.state.current_hole = "Hole 1"
         await engine.handle_round_start(RoundStartEvent(hud=hud))
         r = engine.round
+        await engine.handle_preshot(PreShotEvent(hud=hud))
+        assert await engine._await_minimap(asyncio.create_task(engine._read_minimap(300, True)), False) is None
+        # The early play check can succeed while the later authoritative GSPro check rejects it.
+        async def rejected(*args):
+            return False
+        with monkeypatch.context() as m:
+            m.setattr(engine, "_fire_log_followed", lambda: True)
+            engine.gspro.mode = "course"
+            m.setattr(engine, "_gspro_fired", rejected)
+            await engine.handle_shot(shot())
+        await finish_background(engine)
+        assert not engine.state.shots and not proxy.tickets and not proxy.passes and not proxy.requests
+        assert not reads and not aired
+        engine.gspro.first_hole = 0
+        await engine.handle_shot(credited(engine, 1))
+        await finish_background(engine)
         await drained()
-        assert (await opening_map).seen and aired == ["Welcome to the course."]
-        assert len(proxy.tickets) == 1 and not engine.state.shots
+        assert aired.count("Welcome to the course.") == 1
+        assert proxy.tickets == [{"round_id": r.uuid, "seq": 1, "players": 1}]
 
         # Release the last shot's reaction only after the banner has advanced the round.
         started, banner = asyncio.Event(), asyncio.Event()
@@ -926,7 +979,7 @@ async def test_paired_booth_uses_only_the_proxy_and_admits_actual_play(proxy, mo
                 await banner.wait()
             return await compose(kind, *args, **kw)
         monkeypatch.setattr(engine, "_compose", late_reaction)
-        reaction = asyncio.create_task(engine.handle_shot(shot()))
+        reaction = asyncio.create_task(engine.handle_shot(credited(engine, 1, strokes=2)))
         engine._shot_tasks.add(reaction)
         await asyncio.wait_for(started.wait(), 3)
         transition = asyncio.create_task(change(1))
@@ -938,13 +991,12 @@ async def test_paired_booth_uses_only_the_proxy_and_admits_actual_play(proxy, mo
         assert aired[-2:] == ["A fine strike.", "That wraps it up."]
 
         proxy.line_text["live"] = "Here's the next tee."
-        engine._skip_opening_preshot = False  # no first-hole PreShotEvent in this fixture
         mapping = asyncio.create_task(engine._read_minimap(290, True))
         model = asyncio.create_task(engine._preshot_model(hud, "Ann", [], mapping))
         await engine.handle_preshot(PreShotEvent(hud=hud, model_task=model))
         await drained()
-        assert aired[-1] == "Here's the next tee." and len(engine.state.shots) == 1
-        assert reads == [((r.uuid, 1), b"map")] * 2
+        assert aired[-1] == "Here's the next tee." and len(engine.state.shots) == 2
+        assert reads == [((r.uuid, 1), b"map")]
         assert len(proxy.tickets) == 1
         assert all(req.headers["X-Shotcast-Hole"] == proxy.issued[1] for req in proxy.requests)
 
@@ -959,28 +1011,18 @@ async def test_paired_booth_uses_only_the_proxy_and_admits_actual_play(proxy, mo
         assert "carried_ticket" in engine.ai.quiet and len(proxy.requests) == calls
         assert len(proxy.tickets) == 1
 
-        # The early play check can succeed while the later authoritative GSPro check rejects it.
-        async def rejected(*args):
-            return False
-        with monkeypatch.context() as m:
-            m.setattr(engine, "_fire_log_followed", lambda: True)
-            engine.gspro.mode = "course"
-            m.setattr(engine, "_gspro_fired", rejected)
-            await engine.handle_shot(shot())
-        assert len(proxy.tickets) == len(engine.state.shots) == 1
         # Without a primed log the LM swing can still get a local row; it can't buy a ticket.
         await engine.handle_shot(shot())
-        assert engine.state.shots[-1].shot_id and len(engine.state.shots) == 2 and len(proxy.tickets) == 1
-        engine.gspro.first_hole = 0
-        await engine.handle_shot(credited(1))  # GSPro filed this on the old hole, not the HUD's hole 2
+        assert engine.state.shots[-1].shot_id and len(engine.state.shots) == 3 and len(proxy.tickets) == 1
+        await engine.handle_shot(credited(engine, 1))  # GSPro filed this on the old hole, not the HUD's hole 2
         assert engine.state.shots[-1].shot_id and len(proxy.tickets) == 1
         # If both exist, the stored round-file match wins over the fire's own score line.
         with monkeypatch.context() as m:
             m.setattr(engine, "_file_holes", lambda: {engine.state.shots[-1].shot_id: 1})
-            await engine.handle_shot(credited(2))
+            await engine.handle_shot(credited(engine, 2))
             assert len(proxy.tickets) == 1
             m.setattr(engine, "_file_holes", lambda: {engine.state.shots[-1].shot_id: 2})
-            await engine.handle_shot(credited(1))
+            await engine.handle_shot(credited(engine, 1))
         await drained()
         assert [t["seq"] for t in proxy.tickets] == [1, 2] and not engine.ai.quiet
         engine._wrapped_hole = "Hole 2"  # the scorecard aired the wrap; the banner airs the intro
@@ -989,7 +1031,7 @@ async def test_paired_booth_uses_only_the_proxy_and_admits_actual_play(proxy, mo
         await drained()
         assert aired[-1] == "Now to the last tee." and len(proxy.tickets) == 2
         assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[2]
-        await engine.handle_shot(credited(3))
+        await engine.handle_shot(credited(engine, 3))
         await drained()
         assert len(proxy.tickets) == 3
         await change(3)
@@ -998,6 +1040,7 @@ async def test_paired_booth_uses_only_the_proxy_and_admits_actual_play(proxy, mo
         assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[3]
         await asyncio.gather(*engine._bg_tasks)
         assert engine.ai.hole is None and len(proxy.tickets) == 3
+        assert aired.count("Welcome to the course.") == 1
     finally:
         voice.cancel()
         await asyncio.gather(voice, return_exceptions=True)
@@ -1032,12 +1075,60 @@ async def test_count_people_known_to_the_round_but_only_one_for_alternate_shared
     booth = await _open_paired_engine(profile_config(source={"type": "gspro_log"}, health={"enabled": False}))
     try:
         await booth._connect_booth()
+        # The first player's drive lands before the engine has finished starting this round.
+        booth.gspro.mode = "range"
+        await booth.handle_shot(credited(booth, 1, "Team profile"))
+        assert not proxy.tickets and booth.state.shots[-1].round_id is None
         r = booth._build_round(["Team profile"], None, {}, False)
         r.format = game
         r.sides[0].players = ["Ann", "Bob"]
         booth._start_round(r)
-        await asyncio.gather(*booth._bg_tasks)
+        await finish_background(booth)
+        assert booth.state.shots[-1].round_id == r.id
         assert proxy.tickets == [{"round_id": r.uuid, "seq": 1, "players": expected}]
+    finally:
+        await booth.ai.close()
+        booth.store.db.close()
+
+
+@pytest.mark.parametrize("resume_seq", [1, 7])
+async def test_late_opening_admission_and_resuming_the_same_round(proxy, resume_seq):
+    cfg = profile_config(source={"type": "gspro_log", "gspro_log_truth": False}, health={"enabled": False},
+                         screen={"ocr": False, "send_images": False})
+    proxy.line_text = {"opener": "Welcome to the course.", "live": "A fine strike."}
+    booth = await _open_paired_engine(cfg)
+    hud = Hud(player_text="Ann", shot_number=1, course="Wynn", lie="Tee")
+    try:
+        await booth._connect_booth()
+        booth.set_commentary(False)
+        await booth.handle_round_start(RoundStartEvent(hud=hud))
+        uuid = booth.round.uuid
+        for stroke in (1, 2):
+            await booth.handle_shot(credited(booth, 1, strokes=stroke))
+        assert len(booth.state.shots) == 2 and not proxy.tickets and not proxy.requests
+        booth.set_commentary(True)
+        await finish_background(booth)
+        assert proxy.tickets == [{"round_id": uuid, "seq": 1, "players": 1}]
+        assert booth.store.db.execute("SELECT text FROM lines WHERE record_uuid = ? AND kind = 'opener'",
+                                      (uuid,)).fetchone()[0] == "Welcome to the course."
+    finally:
+        await booth.ai.close()
+        booth.store.db.close()
+
+    booth = await _open_paired_engine(cfg)
+    try:
+        await booth._connect_booth()
+        booth.gspro.first_hole, booth.gspro.current_hole = 0, resume_seq - 1
+        await booth.handle_round_start(RoundStartEvent(hud=Hud(player_text="Ann", course="Wynn", shot_number=2),
+                                                      joined=True))
+        await finish_background(booth)
+        assert (booth.round.uuid, booth.round.seq) == (uuid, resume_seq)
+        assert len(proxy.tickets) == 1 and booth.ai.hole is None
+        await booth.handle_shot(credited(booth, resume_seq, strokes=3))
+        await finish_background(booth)
+        assert [t["seq"] for t in proxy.tickets] == [1, resume_seq]
+        openers = [req for req in proxy.requests if json.loads(req.content).get("role") == "opener"]
+        assert len(openers) == 1 and openers[0].headers["X-Shotcast-Hole"] == proxy.issued[1]
     finally:
         await booth.ai.close()
         booth.store.db.close()

@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from .common import log
 from .core import Engine
 from .. import cloud_booth
-from ..cloud_ai import AdmissionRefused, CloudAI, NoBooth, Quiet, QuietHole, enforce_stream, refusal_reason
+from ..cloud_ai import AdmissionRefused, CloudAI, Hole, NoBooth, Quiet, QuietHole, enforce_stream, refusal_reason
 from ..minimap import JevMinimap
 from ..prompt_log import PromptLog
 from ..round import Round
@@ -34,10 +34,12 @@ class PairedPromptLog(PromptLog):
 
 
 class PairedEngine(Engine):
+    _opener_at_tee = False
+
     def __init__(self, *, ai: CloudAI, cfg, **kwargs):
         self.ai = ai
         self._confirmed = None
-        self._round_started = asyncio.Event()
+        self._opened_round: str | None = None
         self._writing_aside = ContextVar("writing_paired_aside", default=False)
         self._want_air = cfg.commentary.enabled
         # Initialize off-air, not failed. Once sync answers, use the live (web-updatable) config.
@@ -47,6 +49,7 @@ class PairedEngine(Engine):
         self.prompt_log = PairedPromptLog(cfg.log_dir)
         ai.issue = self._ai_issue
         ai.on_preset = self._preset_changed
+        ai.on_admitted = self._hole_admitted
 
     def _ai_issue(self, reason: str | None) -> None:
         cloud_booth.set_ai_issue(reason or self.commentary_unavailable)
@@ -147,16 +150,39 @@ class PairedEngine(Engine):
             self._confirm(r)
         return super()._replay_facts(player, rec)
 
-    async def _opening_tee(self):
-        if self.round is None or self.round.ended:
-            try:
-                await asyncio.wait_for(self._round_started.wait(), self.flight_llm.cfg.timeout_seconds)
-            except TimeoutError:
-                raise Quiet("Opening tee was not confirmed (no_round)") from None
+    def _hole_admitted(self, hole: Hole) -> None:
+        r = self.round
+        if (not r or r.ended or r.closing or hole != (r.uuid, 1) or self._opened_round == r.uuid
+                or not self.cfg.commentary.opener or not self.commentary_on or self.ai.suppressed("opener")):
+            return
+        self._opened_round = r.uuid
+        self._bg(self._open_after_drive(r))
+
+    async def _open_after_drive(self, r: Round) -> None:
+        # A restarted booth can resume the same UUID on the opening hole.
+        if self.store.db.execute("SELECT 1 FROM lines WHERE record_uuid = ? AND kind = 'opener' LIMIT 1",
+                                 (r.uuid,)).fetchone():
+            return
+
+        def current() -> bool:
+            return self.commentary_on and self.round is r and not r.ended and not r.closing and self.ai.hole == (r.uuid, 1)
+
+        await self._history_ready(list(r.roster))
+        if not current():
+            return
+        user, facts = self._opener_io(r)
+        lines = await self._compose("opener", self.opener_llm, user, facts, [], mode="round",
+                                    max_words=self.cfg.commentary.opener_max_words)
+        if current():
+            self._air_lines("opener", lines)
+
+    def _check_setup_hole(self) -> None:
+        if self.round is None or self.round.ended or self.ai.hole is None:
+            raise Quiet("Waiting for the first accepted stroke")
 
     async def _read_minimap(self, *args):
         try:
-            await self._opening_tee()
+            self._check_setup_hole()
             if not self.minimap or self.ai.suppressed("minimap"):
                 raise Quiet("Minimap unavailable (quiet)")
             return await super()._read_minimap(*args)
@@ -167,7 +193,7 @@ class PairedEngine(Engine):
 
     async def _preshot_model(self, *args, **kwargs):
         try:
-            await self._opening_tee()
+            self._check_setup_hole()
             return await super()._preshot_model(*args, **kwargs)
         except Quiet as exc:
             log.debug("Skipping paired setup: %s", exc)
@@ -179,10 +205,8 @@ class PairedEngine(Engine):
         super()._start_round(r)  # begin_round has now resolved the UUID, including a resumed round
         self.ai.in_play = lambda hole: not r.ended and not r.closing and hole == self._confirmed == (r.uuid, r.seq)
         adopted = self._opening_fire and any(self._played_here(r, rec) for _, rec, _, _ in self._fire_rows.values())
-        if (r.seq == 1 or adopted) and not self._practice and not self._on_range():
+        if adopted and not self._practice and not self._on_range():
             self._confirm(r)
-        self._round_started.set()
-        self._round_started = asyncio.Event()
 
     def _players_changed(self, r):
         super()._players_changed(r)
@@ -217,7 +241,7 @@ class PairedEngine(Engine):
             self.ai.leave()
 
     async def _prepare_speculative_round(self, *args, **kwargs) -> None:
-        # The tee-time opener uses the confirmed round's ticket. A setup can still be abandoned.
+        # The opener needs a ticket; a setup can still be abandoned.
         return
 
     async def _connect_booth(self, sleep=asyncio.sleep):

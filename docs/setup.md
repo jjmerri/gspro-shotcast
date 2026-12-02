@@ -36,7 +36,8 @@ code, run it from a clone:
 
    **Paired with Shotcast Cloud:** skip the provider keys. The booth uses the account's models
    and Google voices; install the `jev` extra for Full-preset minimap reads when running from source
-   (the Windows app includes it). If a hole can't start, check the tray for the reason; shots still
+   (the Windows app includes it). Each hole is charged only after GSPro accepts a stroke on it;
+   the opener airs after the first drive. If a hole can't be admitted, check the tray for the reason; shots still
    record. If the account gains a booth, commentary can start without restarting the PC app.
    Pairing does not change the self-hosted configuration.
 

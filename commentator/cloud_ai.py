@@ -164,6 +164,7 @@ class CloudAI:
         self.ticket_roles: frozenset[str] | None = None
         self.preset_roles = PRESETS.copy()
         self.on_preset: Callable[[], None] | None = None
+        self.on_admitted: Callable[[Hole], None] | None = None
         self.issue: Callable[[str | None], None] = cloud_booth.set_ai_issue
         self._tasks: set[asyncio.Task] = set()
         self._admission: asyncio.Task | None = None
@@ -431,6 +432,8 @@ class CloudAI:
             if players >= self.refused_players:
                 self.refused_players = 0
                 self.issue(None)
+            if self.on_admitted:
+                self.on_admitted(hole)
         except _AdmissionChanged:
             return
         except Refusal as exc:

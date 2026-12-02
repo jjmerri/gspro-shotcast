@@ -119,7 +119,8 @@ About $0.40-0.60 per 18-hole round with the default cloud models,
 or $0 fully local.
 
 On a PC paired with **Shotcast Cloud**, Shotcast supplies the models and streams the Google
-voices selected in the booth settings; no provider keys are needed. If there's no allowance for the
+voices selected in the booth settings; no provider keys are needed. No hole is charged until GSPro
+accepts a stroke on it, so the opener airs after the first drive. If there's no allowance for the
 next hole, the tray explains why commentary is quiet and shots keep recording. An already admitted
 hole can finish. Unpaired, the self-hosted
 providers, fallbacks and settings are unchanged. See [Models and voices](docs/booth.md#models-and-voices).
