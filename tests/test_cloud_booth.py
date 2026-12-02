@@ -433,7 +433,7 @@ def test_paired_every_command_runs_in_the_profile_and_never_opens_the_self_hoste
     assert Path(cfg.db_path) == prof.db and not cfg.backup.s3
     assert all(not p.is_relative_to(home.resolve()) for p in opened), opened
     assert [p for p in opened if p.name == ".env"] == [prof.env.resolve()]   # (nor the one beside the code)
-    assert os.environ.get("OPENAI_API_KEY") == "profile-key" and "AWS_ACCESS_KEY_ID" not in os.environ
+    assert "OPENAI_API_KEY" not in os.environ and "AWS_ACCESS_KEY_ID" not in os.environ
 
 
 def test_unpaired_every_command_runs_as_before(tmp_path, monkeypatch):
@@ -608,15 +608,15 @@ def test_paired_settings_offer_and_save_only_what_a_cloud_profile_keeps():
     assert tray_ui.fields_for(False) == (tray_ui.TABS, tray_ui.CONFIG_FIELDS, tray_ui.ENV_FIELDS)
     tabs, config, env = tray_ui.fields_for(True)
     assert {"Sharing", "Video", "Chat"}.isdisjoint(tabs)
-    assert all(f[2][0] in cloud.CARRIED for f in config) and {f[2] for f in env} <= set(cloud.ENV_KEYS)
-    tray_ui.check_paired_changes({("llm", "live", "model"): "x"}, {"OPENAI_API_KEY": "k"})
+    assert all(f[2][0] in cloud.CARRIED for f in config) and env == []
     for config_change, env_change in (({("publish", "bucket"): "b"}, {}), ({}, {"AWS_ACCESS_KEY_ID": "a"}),
-                                      ({("live", "enabled"): True}, {}), ({}, {"NTFY_TOPIC": "t"})):
+                                      ({("live", "enabled"): True}, {}), ({}, {"NTFY_TOPIC": "t"}),
+                                      ({("llm", "live", "model"): "x"}, {}), ({}, {"OPENAI_API_KEY": "k"})):
         with pytest.raises(ValueError, match="paired with Shotcast Cloud"):
             tray_ui.check_paired_changes(config_change, env_change)
 
 
-@pytest.mark.parametrize("key", ["AWS_ACCESS_KEY_ID", "NTFY_TOPIC", "OBS_WEBSOCKET_PASSWORD"])
+@pytest.mark.parametrize("key", ["OPENAI_API_KEY", "GOOGLE_TTS_API_KEY", "AWS_ACCESS_KEY_ID", "NTFY_TOPIC", "OBS_WEBSOCKET_PASSWORD"])
 def test_paired_the_self_hosted_services_checks_are_refused(key, monkeypatch):
     import httpx
 
@@ -670,7 +670,7 @@ def test_paired_startup_drops_the_credentials_it_inherited(tmp_path, api, monkey
     monkeypatch.setattr(tray, "Tray", lambda *a, **kw: types.SimpleNamespace(run=look))
     _run(monkeypatch, "tray")
     want = {"OPENAI_API_KEY": None, "TYPESAFE_API_KEY": None, "OPENAI_BASE_URL": None,
-            "AZURE_SPEECH_KEY": "profile-key"}
+            "AZURE_SPEECH_KEY": None}
     assert seen == [want, want]
 
 
@@ -893,8 +893,7 @@ def test_paired_commentary_uses_only_the_profiles_anthropic_key(api, monkeypatch
         sys.modules.pop("commentator.llm.anthropic_client", None)
 
 
-def test_a_self_hosted_env_put_in_the_profile_gives_the_paired_booth_only_its_ai_keys_and_obss(tmp_path, api,
-                                                                                                monkeypatch):
+def test_a_self_hosted_env_put_in_the_profile_gives_the_paired_booth_only_obss_password(tmp_path, api, monkeypatch):
     _self_hosted_home(tmp_path, monkeypatch)
     prof = paired(api)
     prof.env.write_text("OPENAI_API_KEY=profile-key\nAWS_ACCESS_KEY_ID=AKIA\nSQUABBIT_PASSWORD=p\n"
@@ -906,7 +905,7 @@ def test_a_self_hosted_env_put_in_the_profile_gives_the_paired_booth_only_its_ai
     monkeypatch.setattr(cli, "_setup_logging", lambda *a, **kw: None)
     _run(monkeypatch, "run")
     # (OBS's password: the PC's own OBS, for the live stream to Shotcast Cloud)
-    assert seen == [{"OPENAI_API_KEY": "profile-key", "AWS_ACCESS_KEY_ID": None, "SQUABBIT_PASSWORD": None,
+    assert seen == [{"OPENAI_API_KEY": None, "AWS_ACCESS_KEY_ID": None, "SQUABBIT_PASSWORD": None,
                      "OBS_WEBSOCKET_PASSWORD": "o"}]
 
 

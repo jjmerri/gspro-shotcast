@@ -260,19 +260,24 @@ class SpeechQueue:
                 budget.per_hole.append(chars / (holes * players))
 
     def _record_tts(self, purpose: str, attempt: int, chars: int, outcome: str, started: float,
-                    first: float | None, audio_s: float, provider: str | None = None) -> None:
+                    first: float | None, audio_s: float, provider: str | None = None, *,
+                    billed_chars: int | None = None, cost_usd: float | None = None) -> None:
         provider = provider or self.provider
+        if billed_chars is not None:
+            chars = billed_chars
         if budget := getattr(self.tts, "budget", None):
             budget.add(provider, chars)
         if self._round_chars is not None:
             self._round_chars += chars
         model = self.cfg.tts.openai_model if provider == "openai" else provider
+        price_model = "google" if provider == "shotcast" else model
         self._record({
             "kind": "tts", "provider": provider, "model": model, "purpose": purpose,
             "attempt": attempt, "chars": chars, "outcome": outcome,
             "first_audio_s": round(first, 3) if first is not None else None,
             "total_s": round(time.monotonic() - started, 3), "audio_s": round(audio_s, 2),
-            "est_cost_usd": round(tts_cost(model, chars, audio_s), 6),
+            "est_cost_usd": cost_usd if cost_usd is not None else round(tts_cost(price_model, chars, audio_s), 6),
+            **({"cost_usd": cost_usd} if cost_usd is not None else {}),
         })
 
     @property
@@ -350,7 +355,7 @@ class SpeechQueue:
 
     def _served(self) -> dict:
         """With voice fallbacks, the kwarg the TTS reports the provider that took a request in."""
-        return {"served": {}} if getattr(self.tts, "resolves_voices", False) else {}
+        return {"served": {}} if getattr(self.tts, "resolves_voices", False) or self.provider == "shotcast" else {}
 
     def _tts_kw(self, line: Line) -> dict:
         """A big moment's line (marked by the engine) in an excited speaking style, where the voice has one."""
@@ -556,7 +561,7 @@ class SpeechQueue:
                 self.audio_stats["synth_chars"] += len(text)
                 self.audio_stats["synth_seconds"] += clip.seconds
             self._record_tts(purpose, attempt, len(text), outcome, started, first, clip.seconds,
-                             served.get("served", {}).get("provider"))
+                             **served.get("served", {}))
 
     async def prepare_exchange(self, lines: list[Line]) -> tuple[list[Line], list[Audio | None]]:
         """Voice a multi-line exchange ahead of time (a wrap, the closer): in parallel on a network

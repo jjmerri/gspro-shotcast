@@ -2,9 +2,15 @@ from ..config import TTSConfig
 from .base import TTS, Audio, StreamedAudio
 
 
-def build_tts(cfg: TTSConfig) -> TTS:
+def build_tts(cfg: TTSConfig, *, ai=None) -> TTS:
     """The configured voice: `provider` alone, or with fallbacks, all of them behind a TieredTTS that
     picks one per round."""
+    if cfg.provider == "shotcast":
+        from .shotcast_tts import ShotcastTTS
+
+        if ai is None:
+            raise RuntimeError("Shotcast speech needs a paired booth session")
+        return ShotcastTTS(cfg, ai)
     if not cfg.fallback or cfg.provider not in ("openai", "google", "azure"):
         # One provider (a local or print-only one never falls back): tts.paid and the allowances don't apply.
         return _one(cfg, cfg.provider)

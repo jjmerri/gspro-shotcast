@@ -19,6 +19,8 @@ from ..round import FORMAT_NAMES, Round, TEAM_BALL, misread_of as _misread_of, n
 class RoundStartMixin:
     """Starting a round: building it, its players, and the shots hit before it was known."""
 
+    _opener_at_tee = True
+
     def _build_round(self, names: list[str], course: str | None, entry: dict, is_league: bool,
                      card_course: str | None = None, use_current_hole: bool = True,
                      slot_names: list[str] | None = None) -> Round:
@@ -188,7 +190,7 @@ class RoundStartMixin:
         c = self.cfg.commentary
         return opener_prompt(facts=facts, recent_lines=self.state.recent_lines, max_words=c.opener_max_words,
                              max_lines=c.opener_max_lines, league=r.is_league,
-                             course_notes=course_listing_facts(r.course_card))
+                             course_notes=course_listing_facts(r.course_card), after_drive=not self._opener_at_tee)
 
     def _same_course(self, x: str | None, y: str | None) -> bool:
         a, b = self._canonical_course(x), self._canonical_course(y)
@@ -727,7 +729,7 @@ class RoundStartMixin:
         # The opener (aired over the course load) already introduces the opening hole and who's up, so
         # the live pre-shot on that first tee shot is redundant and lands late, just as the player is
         # ready to swing. Skip it for that one shot; the in-flight call still covers the shot.
-        self._skip_opening_preshot = c.opener
+        self._skip_opening_preshot = c.opener and self._opener_at_tee
         # GSPro's own name for the player (the text before the score badge), which the scorecard uses.
         raw = _gspro_name(hud.player_text or "")
         first = self.league.match_player(hud.player_text) or raw or None
@@ -798,7 +800,7 @@ class RoundStartMixin:
                  " (assumed)" if r.start_hole_assumed else "")
         if r.format_warning:
             log.warning("Round %s: %s", r.id, r.format_warning)
-        if not c.opener:
+        if not c.opener or not self._opener_at_tee:
             return
         # An opener already aired over the load and the tee's roster is a subset of what it covered (a
         # partner dropped by an occluded HUD read, not a different round): keep it, don't air a second.

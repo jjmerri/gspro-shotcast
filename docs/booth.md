@@ -114,7 +114,30 @@ paying its dearest model for asides nobody will hear.
 
 ## Models and voices
 
-The booth itself always runs on the sim PC; the models and voices it calls can be cloud APIs
+**Paired with Shotcast Cloud:** the PC sends a role (such as `flight` or `opener`), not a provider
+or model name, to the AI proxy on the pairing's own host. The account's preset chooses the model.
+Minimap images travel together for each side read, and speech streams back as it is generated,
+using the booth's `tts.google_voices`. No local provider keys or voice fallbacks are used.
+
+No hole is charged until GSPro's round file or shot log confirms a recorded stroke on that hole.
+Starting a round and quitting without an accepted stroke costs nothing. On the first tee the
+booth skips pre-shot commentary and minimap reads. The opener airs once, after the first drive
+has earned the opening hole's ticket. Between holes, the wrap, the next tee's setup and minimap,
+and the final sign-off use the last admitted hole's ticket; a changed banner doesn't buy a hole.
+If the previous ticket expires or is refused between holes, the
+booth waits for confirmed play rather than buying another hour for the old hole.
+The ticket counts people playing from the round roster. A shared
+alternate-shot profile counts as one. If a newcomer can't be admitted, the tray says so and
+commentary continues on the existing ticket. If the hole itself is refused, or its call limit
+requires more than a minute's wait, the tray explains why the booth is quiet. A per-minute rate
+limit drops only the affected call. Shots still record.
+
+If the PC can't check the booth at startup, it records and retries in the background. An account
+without a booth is checked again about every five minutes; commentary can start without a restart.
+Lite omits the Jev minimap, pre-shot vision and news calls. A hole keeps its admitted preset even
+if the account changes presets before the next tee. Replays do not spend the account's allowance.
+
+**Self-hosted (unpaired):** the booth itself always runs on the sim PC; the models and voices it calls can be cloud APIs
 (the default) or run on the PC itself. Everything swappable lives behind one config setting, so
 the same code runs fully cloud, hybrid, or fully local. `config.example.yaml` ships a **per-call
 model mix**: each kind of call gets the model that fits its latency and quality budget, and it
