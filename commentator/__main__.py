@@ -42,6 +42,30 @@ def _overlay_wanted(cfg: Config) -> bool:
 
 
 def _build_engine(cfg: Config):
+    if cfg.llm.live.provider == "shotcast":
+        from . import cloud, cloud_booth
+        from .cloud_ai import CloudAI
+        from .store import SeasonCopyFailed
+
+        if cfg.source.type == "replay":
+            return _build_recording_engine(cfg, unavailable="Cloud allowances are for live holes, not replays")
+        if cfg.commentary.enabled or _overlay_wanted(cfg):
+            try:
+                ai = CloudAI.open(cloud.startup)
+                cloud_booth.set_ai_issue(None)
+                try:
+                    return _build_paired_engine(cfg, ai)
+                except Exception:
+                    ai.device.http.close()
+                    raise
+            except SeasonCopyFailed:
+                raise
+            except Exception as exc:
+                reason = f"Shotcast booth unavailable: {exc}"
+                cloud_booth.set_ai_issue(reason)
+                logging.getLogger("commentator").warning("%s; recording only", reason)
+                return _build_recording_engine(cfg, unavailable=reason)
+        return _build_recording_engine(cfg)
     if cfg.source.type == "replay":
         return _build_live_engine(cfg) if cfg.commentary.enabled else _build_recording_engine(cfg)
     # Commentary on, or off but switchable on from the overlay: build the real clients. If they can't
@@ -90,6 +114,25 @@ def _build_recording_engine(cfg: Config, unavailable: str | None = None):
         await_preshot=cfg.source.type == "replay",
         store=_store(cfg) if cfg.source.type != "replay" else None,
         health=_health(cfg), commentary_unavailable=unavailable,
+    )
+
+
+def _build_paired_engine(cfg: Config, ai):
+    from .cloud_ai import ROLES
+    from .engine.paired import PairedEngine
+    from .league import League
+    from .llm import build_llm
+    from .screen import Screen
+    from .sources import build_source
+    from .speech import SpeechQueue
+    from .tts import build_tts
+
+    clients = {f"{role}_llm": build_llm(getattr(cfg.llm, role), ai=ai) for role in ROLES}
+    return PairedEngine(
+        ai=ai, cfg=cfg, league=League.load(cfg.league_file), source=build_source(cfg),
+        **clients, round_llm=clients["segment_llm"], speech=SpeechQueue(cfg, build_tts(cfg.tts, ai=ai)),
+        screen=Screen(cfg.screen) if cfg.screen.ocr or cfg.screen.send_images else None,
+        store=_store(cfg), health=_health(cfg),
     )
 
 
@@ -1058,6 +1101,10 @@ SELF_HOSTED = frozenset({"stats", "stats-web", "publish", "restore", "backfill-l
 def _enter_profile(parser, args, prof) -> None:
     """Run the command in the cloud profile's home: refuse the self-hosted booth's commands and
     another config, keep the files named on the command line, and move there."""
+    if args.command in ("say", "banter", "check", "eval"):
+        sys.exit(f"`{args.command}` uses standalone providers. Paired booth AI runs during an admitted hole.")
+    if args.command == "run" and args.console:
+        parser.error("--console selects a self-hosted voice provider; use --no-commentary to record quietly")
     if args.command in SELF_HOSTED:
         sys.exit(f"This PC is paired with Shotcast Cloud: `{args.command}` is the self-hosted booth's "
                  "(its data, stats page or keys), so it doesn't run while paired.")

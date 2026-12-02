@@ -186,10 +186,10 @@ def pair(store, api, url=API, prepare=None):
                       prepare=prepare)
 
 
-def paired(api, url=API, seed=None, env=None):
+def paired(api, url=API, seed=None):
     """Pair this PC as the command line does (the profile made before the marker): the profile
     Shotcast then starts in."""
-    pair(cloud.store(), api, url, prepare=lambda rec: cloud.make_profile(cloud.folder_key(rec), rec, seed, env))
+    pair(cloud.store(), api, url, prepare=lambda rec: cloud.make_profile(cloud.folder_key(rec), rec, seed))
     prof = cloud.locate()
     assert prof is not None and prof.connected, prof and prof.problem
     return prof
@@ -452,7 +452,7 @@ def test_pairing_seeds_the_profile_from_the_allow_list_without_private_bits(tmp_
     cfg = load_config(prof.config)
     assert cfg.llm.live.model == "my-model" and cfg.source.port == 1234 and cfg.news.enabled
     assert not cfg.weather.enabled and cfg.weather.latitude is None
-    assert prof.env.read_text(encoding="utf-8") == "OPENAI_API_KEY=sk-open\nAZURE_SPEECH_KEY=az\n"
+    assert prof.env.read_text(encoding="utf-8") == ""
     assert {p.name: p.read_bytes() for p in home.iterdir()} == before   # the self-hosted files untouched
 
 
@@ -469,12 +469,12 @@ def test_the_paired_config_is_built_from_the_allow_list_and_works_in_the_profile
     booth = cloud.booth_config(cfg, prof)
     assert (booth.log_dir, booth.db_path, booth.history_file, booth.league_file) == (
         str(prof.logs), str(prof.db), str(prof.home / "data" / "history.json"), None)
-    assert (booth.llm.live.model, booth.tts.provider, booth.source.port) == ("my-model", "console", 1234)
+    assert (booth.llm.live.model, booth.tts.provider, booth.source.port) == ("live", "shotcast", 1234)
     assert not booth.publish.enabled and booth.publish.bucket is None and not booth.publish.recaps
     assert not booth.backup.s3 and booth.backup.dir is None
     assert booth.backup.enabled and (booth.backup.daily, booth.backup.weekly) == (7, 0)   # (the cloud has the rest)
     assert (cfg.backup.daily, cfg.backup.weekly) == (14, 4)   # (the config it was built from: as it was)
-    assert booth.minimap.via == "openrouter" and cfg.minimap.via == "typesafe"   # (paired: OpenRouter's key)
+    assert booth.minimap.via == "shotcast" and cfg.minimap.via == "typesafe"
     assert not booth.live.enabled and not booth.live.local_keep_days and not booth.live.with_rounds
     assert not booth.chat.enabled and booth.chat.table is None and not booth.chat.alerts
     assert not booth.squabbit.enabled and not booth.booking.enabled and booth.notify.provider == "none"
@@ -513,7 +513,7 @@ def test_making_a_profile_again_never_replaces_what_is_there(api):
     con.execute("CREATE TABLE kept (x)")
     con.commit()
     con.close()
-    cloud.make_profile(cloud.folder_key(prof.rec), prof.rec, {"commentary": {"enabled": True}}, {"X": "y"})
+    cloud.make_profile(cloud.folder_key(prof.rec), prof.rec, {"commentary": {"enabled": True}})
     assert prof.config.read_text(encoding="utf-8") == "commentary:\n  enabled: false\n"
     con = __import__("sqlite3").connect(prof.db)
     assert con.execute("SELECT name FROM sqlite_master WHERE name = 'kept'").fetchone()
@@ -983,15 +983,14 @@ def test_on_windows_only_a_dpapi_protected_pass_is_read(monkeypatch):
     assert cloud.unprotect("dpapi:" + "eA==") == b"opened:x"
 
 
-def test_a_paired_profiles_env_gives_only_the_ai_and_voice_keys(api, monkeypatch):
+def test_a_paired_profiles_env_ignores_old_ai_and_voice_keys(api, monkeypatch):
     prof = paired(api)
     prof.env.write_text("OPENAI_API_KEY=mine\nAWS_ACCESS_KEY_ID=AKIA\nAWS_SECRET_ACCESS_KEY=s\nNTFY_TOPIC=t\n"
                         "OPENAI_BASE_URL=https://elsewhere.test\n", encoding="utf-8")
     for k in ("OPENAI_API_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "NTFY_TOPIC", "OPENAI_BASE_URL"):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.setenv("OPENAI_API_KEY", "x")   # (so monkeypatch puts it back)
-    assert cloud.load_profile_env(prof.env) == ["OPENAI_API_KEY"]
-    assert os.environ["OPENAI_API_KEY"] == "mine"
+    assert cloud.load_profile_env(prof.env) == []
+    assert "OPENAI_API_KEY" not in os.environ
     assert not any(k in os.environ for k in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "NTFY_TOPIC",
                                              "OPENAI_BASE_URL"))
 
@@ -1025,10 +1024,9 @@ def test_a_profile_is_never_seeded_from_another_cloud_profile(tmp_path, api, mon
     old.config.write_text(old.config.read_text() + "\nmax_cpu_cores: 3\n", encoding="utf-8")
     cloud.main(["unpair"])
     monkeypatch.chdir(old.home)   # (a command prompt the paired tray opened, left open in the old profile)
-    path, envs = cloud._self_hosted_files(None)
-    assert path == home / "config.yaml" and old.env.resolve() not in [e.resolve() for e in envs]
+    assert cloud._self_hosted_config(None) == home / "config.yaml"
     with pytest.raises(cloud.CloudError, match="profile"):
-        cloud._self_hosted_files(str(old.config))
+        cloud._self_hosted_config(str(old.config))
     api2 = FakeAPI()
     api2.tenant, api2.device = "t2", "d2"
     mock_http(monkeypatch, api2)
@@ -1565,11 +1563,10 @@ def test_an_install_id_thats_there_but_empty_or_not_text_is_refused(monkeypatch)
             cloud.machine_id()
 
 
-def test_a_profile_that_names_the_minimaps_route_keeps_it(tmp_path, api):
-    """OpenRouter is only the paired default: a profile config that says `minimap.via` keeps its choice."""
+def test_a_profile_cannot_override_the_cloud_minimap_route(tmp_path, api):
     prof = paired(api)
     from commentator.config import Config
     cfg = Config.model_validate({"minimap": {"via": "typesafe"}})
-    assert cloud.booth_config(cfg, prof).minimap.via == "typesafe"
-    assert cloud.booth_config(Config(), prof).minimap.via == "openrouter"
+    assert cloud.booth_config(cfg, prof).minimap.via == "shotcast"
+    assert cloud.booth_config(Config(), prof).minimap.via == "shotcast"
     assert cloud.booth_config(Config(), None).minimap.via == "typesafe"   # (self-hosted: as before)

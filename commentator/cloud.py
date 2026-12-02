@@ -86,8 +86,7 @@ _ENTROPY = b"shotcast-cloud-device"
 # squabbit and live are "pc").
 CARRIED = ("personas", "llm", "tts", "source", "screen", "commentary", "news", "weather", "scores", "trivia",
            "putt_read", "minimap", "overlay", "health", "process_priority", "max_cpu_cores", "perf_log")
-# The .env keys a profile gets at pair time: the AI and voice services' (the booth still calls them
-# from the PC). Nothing else (AWS, ntfy, Squabbit, SuperSaaS, OBS, TypeSafe) is copied.
+# Legacy provider keys to strip from environments handed to child processes. Never loaded or seeded.
 ENV_KEYS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_TTS_API_KEY", "AZURE_SPEECH_KEY", "OPENROUTER_API_KEY")
 # Also read from a profile's .env (never seeded into it, nor offered in the paired tray's settings): the
 # PC's own OBS's WebSocket password, for the live stream to Shotcast Cloud (cloud_stream), set there by hand.
@@ -750,14 +749,14 @@ def running(prof: Profile, who: str, wait: float = 30.0):
 
 
 def load_profile_env(path: Path) -> list[str]:
-    """Paired: set the profile .env's AI and voice keys (ENV_KEYS) and OBS's password (LOCAL_ENV_KEYS) in
+    """Paired: set the profile .env's PC-local keys (OBS's password) in
     this process, and nothing else that's in the file (a self-hosted .env copied over it, say: its AWS
     and other service keys stay out). Returns the names set."""
     from .report import env_pairs
 
     names, left = [], []
     for k, v in env_pairs(path):
-        if k in ENV_KEYS or k in LOCAL_ENV_KEYS:
+        if k in LOCAL_ENV_KEYS:
             os.environ[k] = v
             names.append(k)
         else:
@@ -781,19 +780,6 @@ def seed_config(cfg: Any) -> dict[str, Any]:
     return data
 
 
-def seed_env(paths: list[Path]) -> dict[str, str]:
-    """The ENV_KEYS set in these .env files (the later file's win), and nothing else from them."""
-    from .report import env_pairs
-
-    out: dict[str, str] = {}
-    for p in paths:
-        try:
-            out.update((k, v) for k, v in env_pairs(p) if k in ENV_KEYS and v)
-        except OSError:
-            pass
-    return out
-
-
 def _write_new(path: Path, text: str, mode: int = 0o644) -> None:
     tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
@@ -802,11 +788,10 @@ def _write_new(path: Path, text: str, mode: int = 0o644) -> None:
     os.replace(tmp, path)
 
 
-def make_profile(key: tuple | list, rec: dict[str, Any], seed: dict[str, Any] | None = None,
-                 env: dict[str, str] | None = None) -> Path:
+def make_profile(key: tuple | list, rec: dict[str, Any], seed: dict[str, Any] | None = None) -> Path:
     """Make a pairing's profile home, as it's paired (only then: startup never makes one), one process
     at a time and checked again under the lock: pairing.json, config.yaml (`seed`, else the defaults'
-    CARRIED settings), .env (`env`) and logs/season.db bound to the pairing. What's there already is
+    CARRIED settings), an empty .env and logs/season.db bound to the pairing. What's there already is
     kept: nothing is replaced."""
     import yaml
 
@@ -828,7 +813,7 @@ def make_profile(key: tuple | list, rec: dict[str, Any], seed: dict[str, Any] | 
                                   allow_unicode=True)
             _write_new(home / "config.yaml", "# Shotcast Cloud profile: this PC's booth while it's paired.\n" + body)
         if not (home / ".env").exists():
-            _write_new(home / ".env", "".join(f"{k}={v}\n" for k, v in (env or {}).items()), 0o600)
+            _write_new(home / ".env", "", 0o600)
         logs = home / "logs"
         logs.mkdir(exist_ok=True)
         if not (logs / "season.db").exists():
@@ -864,8 +849,8 @@ def booth_config(cfg: Any, prof: Profile | None, replay: bool = False) -> Any:
     profile's home with no league (every round practice), and the self-hosted booth's jobs off: the
     stats page, publishing, the league page and recaps, S3 backups, the live stream's bucket and the
     recordings kept on the PC, the site table's chat and alerts, Squabbit, bookings and phone pushes;
-    the local backups shortened to BACKUP_DAYS daily copies, none weekly; and the minimap's Jev read
-    through OpenRouter unless the profile's config names `minimap.via`.
+    the local backups shortened to BACKUP_DAYS daily copies, none weekly; and all AI through the
+    paired booth proxy.
     The live stream itself (OBS, its folder and when it's on air) is the profile config's own `live`
     settings: on there, it goes to Shotcast Cloud (cloud_stream), never to a bucket; off by default.
     With it on, the booth reads and answers the cloud's chat (cloud_chat), at the chat's defaults.
@@ -908,10 +893,9 @@ def booth_config(cfg: Any, prof: Profile | None, replay: bool = False) -> Any:
     out.chat.table, out.chat.alerts = None, False
     out.squabbit.enabled = out.booking.enabled = False
     out.notify.provider = "none"
-    # Jev goes through OpenRouter (whose key the profile has) unless the profile's config says otherwise:
-    # TYPESAFE_API_KEY isn't one of the keys a profile gets.
-    if "via" not in src.minimap.model_fields_set:
-        out.minimap.via = "openrouter"
+    from .cloud_ai import configure
+
+    configure(out)
     return out
 
 
@@ -1454,9 +1438,8 @@ def _default_league(d: dict) -> str:
     return f"with default league {d['league_id']}" if d.get("league_id") else "with no default league"
 
 
-def _self_hosted_files(config: str | None) -> tuple[Path | None, list[Path]]:
-    """The self-hosted config.yaml to seed a profile from, and its .env files (the booth's own: beside
-    the code and beside config.yaml), read only here, as the PC is paired. `config` None: the one in
+def _self_hosted_config(config: str | None) -> Path | None:
+    """The self-hosted config.yaml to seed a profile from, read only here as the PC is paired. `config` None: the one in
     this folder, else the Windows app's."""
     from .tray import default_home
 
@@ -1469,10 +1452,7 @@ def _self_hosted_files(config: str | None) -> tuple[Path | None, list[Path]]:
         path = Path("config.yaml")   # (not a cloud profile's: a prompt left open in one, say)
         if not path.is_file() or _in_profile(path):
             path = default_home() / "config.yaml"
-    from . import dotenv
-
-    envs = [dotenv.CODE_ENV, path.resolve().parent / ".env"]
-    return (path if path.is_file() else None), [e for e in dict.fromkeys(envs) if not _in_profile(e)]
+    return path if path.is_file() else None
 
 
 def check_self_hosted(config: str | Path) -> None:
@@ -1498,14 +1478,14 @@ def _in_profile(path: Path) -> bool:
     return folder_identity(folder) is not None or folder == root().resolve() or root().resolve() in folder.parents
 
 
-def _seed(config: str | None) -> tuple[dict, dict]:
+def _seed(config: str | None) -> dict:
     from .config import Config, load_config
 
-    path, envs = _self_hosted_files(config)
+    path = _self_hosted_config(config)
     cfg = load_config(path) if path is not None else Config()
     seed = seed_config(cfg)
     _installer_gspro(seed)
-    return seed, seed_env(envs)
+    return seed
 
 
 def _installer_gspro(seed: dict[str, Any]) -> None:
@@ -1552,10 +1532,10 @@ def main(argv: list[str] | None = None) -> None:
         if a.cmd == "pair":
             if inspect() is not None:
                 sys.exit("This PC is already paired (or its pairing is damaged): unpair it first.")
-            seed, env = _seed(a.config)
-            d = pair(st, a.api, a.name, prepare=lambda rec: make_profile(folder_key(rec), rec, seed, env))
+            seed = _seed(a.config)
+            d = pair(st, a.api, a.name, prepare=lambda rec: make_profile(folder_key(rec), rec, seed))
             print(f"Paired as {d['name']!r} (sim {d['sim_name']!r}) {_default_league(d)}; its Shotcast is in "
-                  f"{home_for(folder_key(d))}, with {', '.join(env) or 'no API keys'} from this PC's .env. "
+                  f"{home_for(folder_key(d))}. No provider keys are copied. "
                   + restart)
             if n := _left_behind(home_for(folder_key(d))):
                 # (a pairing's rounds go up under that pairing only: there's no way to move them to this one)

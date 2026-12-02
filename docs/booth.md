@@ -114,7 +114,18 @@ paying its dearest model for asides nobody will hear.
 
 ## Models and voices
 
-The booth itself always runs on the sim PC; the models and voices it calls can be cloud APIs
+**Paired with Shotcast Cloud:** the PC sends a role (such as `flight` or `opener`), not a provider
+or model name, to the AI proxy on the pairing's own host. The account's preset chooses the model.
+Minimap images travel together for each side read, and speech streams back as it is generated,
+using the booth's `tts.google_voices`. No local provider keys or voice fallbacks are used.
+
+The booth requests a ticket for each confirmed hole and adds places if players join. The opener
+waits for the first tee rather than charging for a setup that might be abandoned. An admitted
+hole can finish even if the allowance runs out. When admission is refused, the tray shows the
+reason and the booth goes quiet for that hole; capture continues. Without a booth allowance at
+startup, the PC starts recording only. Replays do not spend the account's allowance.
+
+**Self-hosted (unpaired):** the booth itself always runs on the sim PC; the models and voices it calls can be cloud APIs
 (the default) or run on the PC itself. Everything swappable lives behind one config setting, so
 the same code runs fully cloud, hybrid, or fully local. `config.example.yaml` ships a **per-call
 model mix**: each kind of call gets the model that fits its latency and quality budget, and it

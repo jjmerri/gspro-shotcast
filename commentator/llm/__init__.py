@@ -2,7 +2,13 @@ from ..config import LLMConfig
 from .base import LLMClient, LLMResult
 
 
-def build_llm(cfg: LLMConfig) -> LLMClient:
+def build_llm(cfg: LLMConfig, *, ai=None) -> LLMClient:
+    if cfg.provider == "shotcast":
+        from .shotcast_client import ShotcastClient
+
+        if ai is None:
+            raise RuntimeError("Shotcast model calls need a paired booth session")
+        return ShotcastClient(cfg, ai)
     if cfg.provider == "anthropic":
         from .anthropic_client import AnthropicClient
 

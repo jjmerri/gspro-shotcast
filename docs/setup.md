@@ -29,10 +29,15 @@ code, run it from a clone:
    `config.yaml`. Only `teams[].players[].name` is required; everything else is free-form
    context the commentators use. Give each player a `gspro_name` (and `aliases`) so the booth can
    match the name GSPro shows to your roster.
-7. `copy .env.example .env` and fill in the API keys you use. `.env` is never committed. The
+7. **Self-hosted:** `copy .env.example .env` and fill in the API keys you use. `.env` is never committed. The
    default needs OpenAI and Anthropic keys; with only an Anthropic key, use the "one key" blocks in
    `config.yaml` and Kokoro voices (steps 3-4). [Choosing a setup](booth.md#choosing-a-setup)
    compares the options.
+
+   **Paired with Shotcast Cloud:** skip the provider keys. The booth uses the account's models
+   and Google voices; install the `jev` extra for minimap reads when running from source (the
+   Windows app includes it). If the allowance runs out, check the tray for the reason; shots
+   still record. Pairing does not change the self-hosted configuration.
 
 Your `config.yaml`, `.env`, `data/league.json` and `logs/` are gitignored, so `git pull` updates
 the code without touching your league or settings. When a pull changes `pyproject.toml` (new

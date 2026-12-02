@@ -350,12 +350,9 @@ def _http_check(method: str, url: str, **kw) -> str:
 
 def check_key(name: str, values: dict[str, str], cfg, paired: bool = False) -> str:
     """Try a key against its service. '' if it works, else what went wrong. `paired` (with Shotcast
-    Cloud): only the AI and voice keys; the self-hosted booth's services (AWS, OBS, ntfy) aren't tried."""
+    Cloud): provider keys aren't used or tested."""
     if paired:
-        from .cloud import ENV_KEYS
-
-        if name not in ENV_KEYS:
-            return "That's the self-hosted booth's: it isn't used while this PC is paired with Shotcast Cloud."
+        return "That's the self-hosted booth's: it isn't used while this PC is paired with Shotcast Cloud."
     v = values.get(name, "").strip()
     if name == "AWS_ACCESS_KEY_ID":
         secret = values.get("AWS_SECRET_ACCESS_KEY", "").strip()
@@ -574,26 +571,29 @@ ENV_FIELDS: list[tuple[str, str, str, bool, bool]] = [
 TABS = ["Booth", "Asides", "Chat", "API keys", "GSPro", "League", "Sharing", "Video", "Alerts", "Advanced"]
 
 
+def _paired_field(keys: tuple[str, ...]) -> bool:
+    from .cloud import CARRIED
+    from .settings_owner import owner
+
+    return bool(keys and keys[0] in CARRIED and owner(".".join(keys[:2])) != "service"
+                and keys[:2] not in (("tts", "speed"), ("commentary", "preround")))
+
+
 def fields_for(paired: bool) -> tuple[list, list, list]:
     """(tabs, config fields, .env fields) the Settings window has. Paired with Shotcast Cloud: only the
-    settings a cloud profile keeps (cloud.CARRIED) and the AI and voice keys (cloud.ENV_KEYS)."""
+    settings a cloud profile uses, never service routes or provider keys."""
     if not paired:
         return TABS, CONFIG_FIELDS, ENV_FIELDS
-    from .cloud import CARRIED, ENV_KEYS
-
-    config = [f for f in CONFIG_FIELDS if f[2] and f[2][0] in CARRIED]
-    env = [f for f in ENV_FIELDS if f[2] in ENV_KEYS]
-    used = {f[0] for f in config + env} | {"GSPro", "Advanced"}
-    return [t for t in TABS if t in used], config, env
+    config = [f for f in CONFIG_FIELDS if _paired_field(f[2])]
+    used = {f[0] for f in config} | {"GSPro", "Advanced"}
+    return [t for t in TABS if t in used], config, []
 
 
 def check_paired_changes(config_changes: dict, env_changes: dict, web: bool = False) -> None:
     """Paired with Shotcast Cloud: ValueError for a change to anything a cloud profile doesn't keep, and
     with booth settings kept from the website (`web`), to one of theirs (cloud_settings.owned)."""
-    from .cloud import CARRIED, ENV_KEYS
-
-    bad = [".".join(k) for k in config_changes if not k or k[0] not in CARRIED]
-    bad += [k for k in env_changes if k not in ENV_KEYS]
+    bad = [".".join(k) for k in config_changes if not _paired_field(k)]
+    bad += list(env_changes)
     if bad:
         raise ValueError("Not used while this PC is paired with Shotcast Cloud: " + ", ".join(bad))
     if web:
@@ -729,12 +729,15 @@ class SettingsWindow:
 
         self._gspro_tab()
         for tab_name, label, keys, kind, note in config_fields:
+            if self.paired and keys == ("commentary", "enabled"):
+                note = "Uses the account's booth allowance. Off: shots and rounds are still recorded."
             self._config_row(tab_name, label, keys, kind, note)
-        self._note("API keys", "Keys stay on this PC, in .env in the Shotcast folder. "
-                               "Check tries one against its service.")
-        for tab_name, label, key, secret, checkable in env_fields:
-            self._env_row(tab_name, label, key, secret, checkable)
-        self._link("API keys", "Where to get them", KEYS_HELP)
+        if not self.paired:
+            self._note("API keys", "Keys stay on this PC, in .env in the Shotcast folder. "
+                                   "Check tries one against its service.")
+            for tab_name, label, key, secret, checkable in env_fields:
+                self._env_row(tab_name, label, key, secret, checkable)
+            self._link("API keys", "Where to get them", KEYS_HELP)
         self._advanced_tab()
 
         bar = ttk.Frame(w, padding=self._px(10))
@@ -933,7 +936,7 @@ class SettingsWindow:
         self._note(tab, "Everything else is in config.yaml (each setting is explained there). "
                         "Save or cancel this window before editing the files by hand.")
         for text, fn in (("Edit config.yaml", lambda: edit_file(self.home / "config.yaml")),
-                         ("Edit .env (API keys)", lambda: edit_file(self.home / ".env")),
+                         ("Edit .env" if self.paired else "Edit .env (API keys)", lambda: edit_file(self.home / ".env")),
                          ("Open the Shotcast folder", lambda: open_file(self.home)),
                          ("Open logs", lambda: open_file(self.home / "logs"))):
             ttk.Button(f, text=text, command=fn, width=28).grid(row=self._next(tab), column=0, sticky="w", pady=self._px(3))

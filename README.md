@@ -118,6 +118,11 @@ German, Italian, Portuguese or Dutch with the cloud voices; see [Languages](docs
 About $0.40-0.60 per 18-hole round with the default cloud models,
 or $0 fully local.
 
+On a PC paired with **Shotcast Cloud**, Shotcast supplies the models and streams the Google
+voices selected in the booth settings; no provider keys are needed. If the booth allowance is used up,
+the tray says why commentary is quiet and shots keep recording. Unpaired, the self-hosted
+providers, fallbacks and settings are unchanged. See [Models and voices](docs/booth.md#models-and-voices).
+
 Between shots they can drop in an aside, kept occasional so the golf stays first: a recent golf
 headline, a bit of history about the course you're playing, or a live score check. Name your
 teams and the booth keeps an eye on their games: "Last I saw, the Bruins were up two to one, late
@@ -188,7 +193,7 @@ League file + Squabbit ─────────► standings, handicaps, stor
 - Any launch monitor GSPro supports. Built and tested with a **Uneekor EYE XO2**; others record
   the same shots and scores, with club data only when the monitor sends it
   ([Launch monitors](docs/tracking.md#launch-monitors)).
-- For the booth only: speakers, and an **OpenAI API key** and an **Anthropic API key** for the
+- For the self-hosted booth only: speakers, and an **OpenAI API key** and an **Anthropic API key** for the
   default setup ([Cost](docs/booth.md#cost)). An Anthropic key alone works with voices on the PC,
   and fully local models and voices need no keys ([Choosing a setup](docs/booth.md#choosing-a-setup)).
 

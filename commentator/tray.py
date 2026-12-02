@@ -668,6 +668,9 @@ class Tray:
         on = not self._commentary_on()
         path.write_text(set_commentary(path.read_text(encoding="utf-8"), on), encoding="utf-8")
         self.settings_saved()
+        if self.cloud is not None:
+            self.restart_booth()
+            return
         env = (self.home / ".env").read_text(encoding="utf-8") if (self.home / ".env").exists() else ""
         if on and not any(env_value(env, k) for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY")):
             self.info("The AI booth is on, but it needs API keys to talk: add them in Settings (API keys), "
@@ -1247,7 +1250,7 @@ class Tray:
                      visible=lambda _: self.cfg.live.enabled and bool(self.cfg.live.local_keep_days)),
                 item("Open logs", safe(self.open_logs)),
                 item("Edit config.yaml", safe(self.edit_config)),
-                item("Edit .env (API keys)", safe(self.edit_keys)),
+                item("Edit .env" if self.cloud else "Edit .env (API keys)", safe(self.edit_keys)),
                 item("Command prompt (shotcast commands)", safe(self.command_prompt)),
             )),
             item("Check the screen read...", safe(self.screen_check)),

@@ -102,18 +102,19 @@ def test_before_the_first_save_the_profiles_own_config_stands(booth):
 
 def test_the_website_owned_settings_are_the_defaults_with_the_document_over_them(booth):
     prof, b = booth
-    b.save(DOC)
+    b.save(DOC | {"tts": DOC["tts"] | {"google_voices": {"pbp": "en-US-Chirp3-HD-Charon"}}})
     assert _sync(prof).settings == 1
     cfg, d = _cfg(prof), Config()
     # web, set: the document's; a section field by field, a field's value (a map) whole
     assert cfg.commentary.language == "fr" and cfg.news.enabled
     assert cfg.tts.openai_voices == {"pbp": "onyx"}
+    assert cfg.tts.voice_for(cfg.tts.provider, "pbp", cfg.commentary.language) == ("fr-FR-Chirp3-HD-Charon", None)
     # web, not set: the app's default, not the profile's
     assert cfg.commentary.opener is d.commentary.opener and cfg.tts.speed == d.tts.speed
     # personas whole: the document's roles only
     assert list(cfg.personas) == ["pbp"] and cfg.personas["pbp"].name == "Ian"
-    # the service's and the PC's: the profile's, whatever the document says
-    assert cfg.tts.provider == "google" and cfg.llm.live.model == "my-own-model" and cfg.screen.monitor == 2
+    # Routes are the service's; capture stays the PC's.
+    assert cfg.tts.provider == cfg.llm.live.provider == "shotcast" and cfg.screen.monitor == 2
     assert cfg.log_dir == str(prof.logs)
     # the chat's settings from the document; it's on with the stream (off here) unless they turn it off
     assert cfg.chat.max_words == 20 and not cfg.chat.enabled and cfg.chat.table is None
@@ -585,6 +586,19 @@ def test_the_paired_trays_ai_switch_is_on_the_website_once_it_sets_the_booth(boo
     assert t._commentary_on() and t.status().startswith("Commentary on (set on the website)")
 
 
+def test_paired_tray_switch_does_not_prompt_for_keys_before_website_settings(booth, monkeypatch):
+    prof, _ = booth
+    own = yaml.safe_load(prof.config.read_text())
+    own["commentary"]["enabled"] = False
+    prof.config.write_text(yaml.safe_dump(own))
+    t, _, told = _tray(prof, monkeypatch)
+    restarted = []
+    t.restart_booth = lambda: restarted.append(True)
+    t.settings = lambda *a: pytest.fail("paired booth asked for provider keys")
+    t.toggle_commentary()
+    assert restarted and t._commentary_on() and not told
+
+
 def test_the_paired_settings_show_the_websites_settings_read_only(booth):
     from commentator import tray_ui
 
@@ -599,4 +613,5 @@ def test_the_paired_settings_show_the_websites_settings_read_only(booth):
     tray_ui.check_paired_changes({("commentary", "language"): "de"}, {})   # (none kept: config.yaml's)
     with pytest.raises(ValueError, match="Set on the website"):
         tray_ui.check_paired_changes({("commentary", "language"): "de"}, {}, web=True)
-    tray_ui.check_paired_changes({("llm", "live", "model"): "x", ("tts", "provider"): "google"}, {}, web=True)
+    with pytest.raises(ValueError, match="Not used while"):
+        tray_ui.check_paired_changes({("llm", "live", "model"): "x", ("tts", "provider"): "google"}, {}, web=True)

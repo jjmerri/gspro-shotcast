@@ -47,6 +47,12 @@ DAY_FILES = re.compile(r"(?:booth|tray|transcript)-(\d{4}-\d{2}-\d{2})\.(?:log|t
 # The live stream's word for the tray (cloud_stream.CloudStream: the month's streaming used up), shown
 # with how uploads stand each time they're written. Set from the stream's thread; read here.
 stream_issues: list[tuple[str, str]] = []
+ai_issues: list[tuple[str, str]] = []
+
+
+def set_ai_issue(reason: str | None) -> None:
+    global ai_issues
+    ai_issues = [("warn", reason)] if reason else []
 
 
 def set_stream_issues(issues: list[tuple[str, str]]) -> None:
@@ -174,7 +180,7 @@ def start(cfg: Any, prof: cloud.Profile | None = None,
         log.warning("Shotcast Cloud: rounds are kept in %s and not sent: %s", cfg.log_dir, prof.problem)
         set_health(cfg.log_dir, [("fail", f"Shotcast Cloud: nothing is sent: {prof.problem}")])
         return None
-    set_health(cfg.log_dir, [])
+    set_health(cfg.log_dir, ai_issues)
     log.info("Shotcast Cloud: paired as sim %r; rounds are kept in %s and sent up", prof.rec.get("sim_name"),
              cfg.log_dir)
     return asyncio.create_task(_run(Uploads(cfg, prof, on_sent), prof, where), name="cloud-upload")
@@ -237,7 +243,7 @@ class Uploads:
     def _health(self, *issues: tuple[str, str]) -> None:
         """The tray's view, rewritten after every try: `issues` from this try, and whether uploads
         are behind."""
-        set_health(self.cfg.log_dir, list(issues) + self._behind() + stream_issues)
+        set_health(self.cfg.log_dir, list(issues) + self._behind() + stream_issues + ai_issues)
 
     async def run(self) -> None:
         from . import cloud_rounds

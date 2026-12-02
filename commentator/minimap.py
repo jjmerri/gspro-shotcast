@@ -1202,7 +1202,7 @@ class JevMinimap:
             import typesafe_sdk  # noqa: F401
         except ImportError:
             return "the typesafe-sdk package isn't installed (pip install -e \".[jev]\")"
-        if not os.environ.get(key := _key_env(via)):
+        if via != "shotcast" and not os.environ.get(key := _key_env(via)):
             return f"{key} isn't set"
         return None
 
@@ -1220,7 +1220,8 @@ class JevMinimap:
             try:
                 self.usage.record_jev("minimap", getattr(resp, "model", None) or model, self.cfg.via,
                                       getattr(used, "input_tokens", None), getattr(used, "output_tokens", None),
-                                      time.perf_counter() - started)
+                                      time.perf_counter() - started,
+                                      **({"cost_usd": used.cost_usd} if self.cfg.via == "shotcast" else {}))
             except Exception:
                 log.exception("Couldn't log the Jev request's usage")
         return resp.answers

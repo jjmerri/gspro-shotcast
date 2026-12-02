@@ -141,12 +141,15 @@ class UsageLog:
         self.write(row)
 
     def record_jev(self, kind: str, model: str, via: str, input_tokens: int | None, output_tokens: int | None,
-                   latency_seconds: float) -> None:
+                   latency_seconds: float, *, cost_usd: float | None = None) -> None:
         """One TypeSafe Jev request (the minimap read asks several per shot), through `via` (typesafe or
         openrouter)."""
         row = {"kind": kind, "provider": via, "model": model, "input_tokens": input_tokens,
                "output_tokens": output_tokens, "latency_s": round(latency_seconds, 2)}
-        row["est_cost_usd"] = round(estimate_cost(model, row), 6)
+        if cost_usd is not None:
+            row["cost_usd"] = row["est_cost_usd"] = cost_usd
+        else:
+            row["est_cost_usd"] = round(estimate_cost(model, row), 6)
         self.write(row)
 
 
