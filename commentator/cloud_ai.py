@@ -156,6 +156,7 @@ class CloudAI:
         self.in_play: Callable[[Hole], bool] = lambda hole: self.hole == hole
         self.players = self.admitted = self.refused_players = 0
         self.quiet: str | None = None
+        self._carried_quiet = False  # quiet only because the hole had left play (cleared if it comes back)
         self.stopped = False
         self.closed = False
         self.ready = False
@@ -285,6 +286,7 @@ class CloudAI:
         self.hole, self.ticket, self._admission = key, "", None
         self.ticket_roles = None
         self.players = self.admitted = self.refused_players = 0
+        self._carried_quiet = False
         if not self.stopped:
             self.quiet = None
             if not self.suspended.is_set() and self.clock() >= self.pause_until:
@@ -311,10 +313,16 @@ class CloudAI:
             self.issue(self.quiet)
 
     def _check_carried(self) -> None:
+        if self._carried_quiet and self.hole and self.in_play(self.hole):
+            # The same hole is in play again (a banner misread corrected, a failed close): speak again.
+            self._carried_quiet, self.quiet = False, None
+            self.issue(None)
+            return
         if (self.hole and not self.quiet and not self.in_play(self.hole)
                 and (self._admission is None or self._admission.done())
                 and (not self.ticket or self.clock() >= self.ticket_until)):
             self._silence("Previous hole ticket unavailable; waiting for confirmed play (carried_ticket)")
+            self._carried_quiet = True
 
     def _check(self, hole: Hole | None) -> None:
         self._check_session()

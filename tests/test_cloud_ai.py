@@ -285,6 +285,20 @@ async def test_carried_ticket_cannot_be_replaced(proxy, ai, role, expired):
     assert len(proxy.tickets) == 1 and len(proxy.requests) == (1 if expired else 2) and ai.quiet
 
 
+async def test_carried_quiet_lifts_when_the_same_hole_is_back_in_play(proxy, ai):
+    now = 0
+    ai.clock = lambda: now
+    ai.select("r", 5, 1)
+    await ai.post("line", {"role": "live"})
+    ai.in_play = lambda hole: False  # the banner misread hole 6
+    now = 3601
+    with pytest.raises(Quiet, match="carried_ticket"):
+        await ai.post("line", {"role": "live"})
+    ai.in_play = lambda hole: True  # corrected back to hole 5, still being played
+    assert await ai.post("line", {"role": "live"}) == LINE
+    assert not ai.quiet and len(proxy.tickets) == 2
+
+
 async def test_ai_off_pauses_across_holes_with_one_notice_per_minute(proxy, ai):
     notes = []
     ai.issue = lambda reason: notes.append(reason) if reason else None
