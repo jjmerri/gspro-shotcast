@@ -122,7 +122,9 @@ using the booth's `tts.google_voices`. No local provider keys or voice fallbacks
 The booth admits hole 1 when the round starts, so the opener can air before the drive. A setup
 abandoned before round start costs nothing. Between holes, the wrap, the next tee's setup and
 minimap, and the final sign-off use the last admitted hole's ticket. A changed banner doesn't
-buy a hole: the next ticket is requested when GSPro accepts a shot and the booth records it.
+buy a hole: the next ticket is requested when a recorded stroke is confirmed on that hole by
+GSPro's round file or shot log. If the previous ticket expires or is refused between holes, the
+booth waits for confirmed play rather than buying another hour for the old hole.
 The ticket counts people playing from the round roster. A shared
 alternate-shot profile counts as one. If a newcomer can't be admitted, the tray says so and
 commentary continues on the existing ticket. If the hole itself is refused, or its call limit

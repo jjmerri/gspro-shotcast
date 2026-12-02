@@ -1291,13 +1291,18 @@ class Cloud:
         return got
 
     def request(self, method: str, path: str, body: Any = None, headers: dict | None = None,
-                params: dict | None = None, raw: bytes | None = None, timeout: float | None = None) -> Any:
+                params: dict | None = None, raw: bytes | None = None, timeout: float | None = None, *,
+                before_send: Callable[[], None] | None = None) -> Any:
         """`timeout`: each send's (the client's 30 s otherwise), not a refresh's."""
         token = self.access_token()
+        if before_send:
+            before_send()
         r = self._send(method, path, body, {**(headers or {}), DEVICE_HEADER: token}, params, raw=raw,
                        timeout=timeout)
         if r.status_code == 401:   # revoked meanwhile, or the clock is off: refresh once and retry
             token = self.access_token(stale=token)
+            if before_send:
+                before_send()
             r = self._send(method, path, body, {**(headers or {}), DEVICE_HEADER: token}, params, raw=raw,
                            timeout=timeout)
         _too_old(r)

@@ -38,7 +38,7 @@ class PairedEngine(Engine):
         self.ai = ai
         self._confirmed = None
         self._round_started = asyncio.Event()
-        self._impact = ContextVar("arrival_hole", default=None)
+        self._writing_aside = ContextVar("writing_paired_aside", default=False)
         self._want_air = cfg.commentary.enabled
         # Initialize off-air, not failed. Once sync answers, use the live (web-updatable) config.
         super().__init__(cfg=cfg.model_copy(update={"commentary": cfg.commentary.model_copy(update={"enabled": False})}),
@@ -82,11 +82,24 @@ class PairedEngine(Engine):
     async def _complete(self, kind, llm, *args, **kwargs) -> str:
         if self.ai.suppressed(llm.role):
             log.debug("Skipping %s: booth call is quiet", kind)
+            if self._writing_aside.get():
+                raise QuietHole("Booth call is quiet")
             return "{}"
         try:
             return await super()._complete(kind, llm, *args, **kwargs)
         except Quiet:
+            if self._writing_aside.get():
+                raise  # not malformed model output for the aside writer to retry
             return "{}"  # the engine's off-air response; recording and score handling continue
+
+    async def _write_aside(self, *args, **kwargs):
+        token = self._writing_aside.set(True)
+        try:
+            return await super()._write_aside(*args, **kwargs)
+        except Quiet:
+            return [], {}
+        finally:
+            self._writing_aside.reset(token)
 
     def _admit(self, r: Round) -> None:
         if not self.commentary_on or r.ended or self._confirmed != (r.uuid, r.seq):
@@ -111,29 +124,26 @@ class PairedEngine(Engine):
         self._confirmed = (r.uuid, r.seq)
         self._admit(r)
 
-    def _impact_key(self, event):
-        _, _, r, seq = event.impact_state[1:] if event.impact_state else self._impact_hole()
-        return (r.uuid, seq) if r else None
-
-    def _keep_buffer_frames(self, event, at):
-        # Snapshot on arrival, not after a slow prior event and a queued HUD change.
-        if getattr(event, "_booth_hole", None) is None and (key := self._impact_key(event)):
-            event._booth_hole = key
-        super()._keep_buffer_frames(event, at)
-
-    async def handle_shot(self, event):
-        key = event._booth_hole if hasattr(event, "_booth_hole") else self._impact_key(event)
-        token = self._impact.set(key)
-        try:
-            await super().handle_shot(event)
-        finally:
-            self._impact.reset(token)
+    def _played_here(self, r, rec):
+        if rec.mulligan or rec.shot_id is None or rec.round_id != r.id:
+            return False
+        # A local shot row alone is not proof of play. A matched file stroke outranks
+        # the fire's own score line; neither derives its hole from the booth's banner.
+        course_hole = self._file_holes().get(rec.shot_id)
+        if course_hole is None:
+            fire = next((f for f, (_, row, _, _) in self._fire_rows.items() if row is rec), None)
+            logged = self.gspro.fire_info(fire).get("hole")
+            if logged is None:
+                return False
+            course_hole = logged + 1
+        expected = r.hole_number(r.seq)
+        if expected is None and self.gspro.first_hole is not None:
+            expected = self.gspro.first_hole + r.seq
+        return course_hole == expected
 
     def _replay_facts(self, player, rec):
-        # This is the first reaction step after the durable shot and GSPro's mulligan corrections.
         r = self.round
-        if (r and not rec.mulligan and rec.shot_id is not None and (rec.round_id, rec.hole_seq) == (r.id, r.seq)
-                and self._impact.get() in (None, (r.uuid, r.seq))):
+        if r and self._confirmed != (r.uuid, r.seq) and self._played_here(r, rec):
             self._confirm(r)
         return super()._replay_facts(player, rec)
 
@@ -145,25 +155,30 @@ class PairedEngine(Engine):
                 raise Quiet("Opening tee was not confirmed (no_round)") from None
 
     async def _read_minimap(self, *args):
-        await self._opening_tee()
-        if not self.minimap or self.ai.suppressed("minimap"):
-            raise Quiet("Minimap unavailable (quiet)")
-        return await super()._read_minimap(*args)
+        try:
+            await self._opening_tee()
+            if not self.minimap or self.ai.suppressed("minimap"):
+                raise Quiet("Minimap unavailable (quiet)")
+            return await super()._read_minimap(*args)
+        except Quiet as exc:
+            log.debug("Skipping paired minimap: %s", exc)
+            # _await_minimap treats a cancelled read as skipped, without caching an empty map.
+            raise asyncio.CancelledError from None
 
     async def _preshot_model(self, *args, **kwargs):
         try:
             await self._opening_tee()
-        except Quiet:
+            return await super()._preshot_model(*args, **kwargs)
+        except Quiet as exc:
+            log.debug("Skipping paired setup: %s", exc)
             return {}, ""
-        return await super()._preshot_model(*args, **kwargs)
 
     def _start_round(self, r):
         self._confirmed = self._last_minimap = None
         self.ai.leave()
         super()._start_round(r)  # begin_round has now resolved the UUID, including a resumed round
-        adopted = self._opening_fire and any(
-            rec.round_id == r.id and rec.hole_seq == r.seq and rec.shot_id and not rec.mulligan
-            for _, rec, _, _ in self._fire_rows.values())
+        self.ai.in_play = lambda hole: not r.ended and not r.closing and hole == self._confirmed == (r.uuid, r.seq)
+        adopted = self._opening_fire and any(self._played_here(r, rec) for _, rec, _, _ in self._fire_rows.values())
         if (r.seq == 1 or adopted) and not self._practice and not self._on_range():
             self._confirm(r)
         self._round_started.set()

@@ -159,7 +159,7 @@ async def test_ticket_and_line_wire_contract(proxy, ai):
     ai.select("round", 3, 1)
     await ai.admit()
     assert proxy.tickets == [{"round_id": "round", "seq": seq, "players": players}
-                             for seq, players in [(2, 1), (2, 2), (2, 2), (3, 1)]]
+                             for seq, players in [(2, 1), (2, 2), (2, 1), (3, 1)]]
 
 
 @pytest.mark.parametrize(("status", "code", "action", "passes"), [
@@ -240,6 +240,51 @@ async def test_minute_bucket_drops_only_one_call(proxy, ai, seconds):
     assert await ai.post("line", {}) == LINE
 
 
+async def test_minute_bucket_consumes_the_check_in_slot(proxy):
+    from unittest.mock import AsyncMock
+    from commentator.scores import ScoreItem
+
+    booth = await _open_paired_engine(profile_config(source={"type": "gspro_log"}, health={"enabled": False}))
+    try:
+        await booth._connect_booth()
+        r = booth._build_round(["Ann"], None, {}, False)
+        booth._start_round(r)
+        await asyncio.gather(*booth._bg_tasks)
+        booth.scores = AsyncMock()
+        booth.scores.fetch.return_value = [ScoreItem("game", "team", "in", "Boston leads 2-1.")]
+        booth._score_holes = [2]
+        r.seq = 2
+        proxy.responses.append(httpx.Response(429, headers={"Retry-After": "45"},
+                                              json={"error": "rate_limited", "action": "retry"}))
+        booth._score_hole_started(r)
+        await asyncio.gather(*booth._aside_tasks)
+        assert not booth._score_holes and not booth._news_bits and not booth.ai.quiet
+        assert len(proxy.requests) == 1 and json.loads(proxy.requests[0].content)["role"] == "news"
+        assert await booth.ai.post("line", {}) == LINE
+    finally:
+        await booth.ai.close()
+        booth.store.db.close()
+
+
+@pytest.mark.parametrize("role,expired", [("chat", True), ("closer", True), ("chat", False), ("live", False)])
+async def test_carried_ticket_cannot_be_replaced(proxy, ai, role, expired):
+    now = 0
+    ai.clock = lambda: now
+    ai.select("r", 18, 1)
+    proxy.finish_only = role == "chat" and expired
+    await ai.post("line", {"role": role})
+    assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[1]
+    ai.in_play = lambda hole: False  # banner past the last hole, or closing on its final scorecard
+    if expired:
+        now = 3601
+    else:
+        proxy.responses.append(refuse(403, "no_ticket", "fix"))
+    with pytest.raises(Quiet, match="carried_ticket"):
+        await ai.post("line", {"role": role})
+    await ai.admit()
+    assert len(proxy.tickets) == 1 and len(proxy.requests) == (1 if expired else 2) and ai.quiet
+
+
 async def test_ai_off_pauses_across_holes_with_one_notice_per_minute(proxy, ai):
     notes = []
     ai.issue = lambda reason: notes.append(reason) if reason else None
@@ -281,16 +326,18 @@ async def test_ai_off_from_previous_hole_still_pauses_the_session(proxy, ai):
 
 
 @pytest.mark.parametrize("action", ["retry", "wait", "fix"])
-async def test_suspended_pass_requires_a_successful_active_sync(proxy, ai, action):
+@pytest.mark.parametrize("endpoint", ["pass", "holes"])
+async def test_suspension_requires_a_successful_active_sync(proxy, ai, action, endpoint):
     def suspended(req):
-        if req.url.path.endswith("/pass"):
-            proxy.passes += 1
+        if req.url.path.endswith("/" + endpoint):
+            proxy.device(req)  # count the attempted request
             return refuse(403, "league_suspended", action)
         return proxy.device(req)
     proxy.backend.hook = suspended
     ai.select("r", 1, 1)
     with pytest.raises(Quiet, match="league_suspended"):
         await ai.post("line", {})
+    assert not ai.quiet
     proxy.backend.hook = proxy.device
     proxy.sync_responses.append(httpx.Response(200, json={"booth": None}))
     with pytest.raises(Quiet, match="not_in_plan"):
@@ -299,6 +346,7 @@ async def test_suspended_pass_requires_a_successful_active_sync(proxy, ai, actio
     with pytest.raises(Quiet, match="league_suspended"):
         await ai.post("line", {})
     assert ai.suspended.is_set() and proxy.passes == 1 and not proxy.requests
+    assert len(proxy.tickets) == (endpoint == "holes")
     await ai.sync()
     assert not ai.suspended.is_set() and await ai.post("line", {}) == LINE
 
@@ -335,6 +383,67 @@ async def test_roster_corrected_before_or_after_refused_increase(proxy, ai):
     await ai.admit()
     assert ai.admitted == ai.players == 2 and not cloud_booth.ai_issues
     assert [t["players"] for t in proxy.tickets] == [1, 4, 2]
+
+
+@pytest.mark.parametrize("change", ["roster", "banner"])
+async def test_purchase_rechecks_during_device_token_refresh(proxy, ai, monkeypatch, change):
+    ai.select("r", 1, 4)
+    proxy.admissions.append(refuse(401, "unauthorized", "renew"))
+    entered, finish = threading.Event(), threading.Event()
+    access = ai.device.access_token
+    def refreshing(stale=None):
+        if stale:
+            entered.set()
+            assert finish.wait(3)
+        return access(stale=stale)
+    monkeypatch.setattr(ai.device, "access_token", refreshing)
+    buying = asyncio.create_task(ai.admit())
+    assert await asyncio.to_thread(entered.wait, 2)
+    if change == "roster":
+        ai.select("r", 1, 2)
+    else:
+        ai.in_play = lambda hole: False
+    finish.set()
+    await buying
+    if change == "roster":
+        assert [t["players"] for t in proxy.tickets] == [4, 2] and ai.admitted == 2
+    else:
+        assert len(proxy.tickets) == 1 and ai.quiet and not ai.ticket
+
+
+async def test_receipt_for_purchase_already_sent_can_carry_across_banner(proxy, ai):
+    entered, finish = threading.Event(), threading.Event()
+    def admitting(req):
+        response = proxy.device(req)
+        if req.url.path.endswith("/holes"):
+            entered.set()
+            assert finish.wait(3)
+        return response
+    proxy.backend.hook = admitting
+    ai.select("r", 1, 1)
+    buying = asyncio.create_task(ai.admit())
+    assert await asyncio.to_thread(entered.wait, 2)
+    ai.in_play = lambda hole: False
+    finish.set()
+    await buying
+    assert not ai.quiet and await ai.post("line", {}) == LINE
+    assert len(proxy.tickets) == 1 and proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[1]
+
+
+async def test_corrected_count_used_after_retryable_admission_failure(proxy, ai, monkeypatch):
+    waiting, resume = asyncio.Event(), asyncio.Event()
+    async def backoff(delay):
+        waiting.set()
+        await resume.wait()
+    monkeypatch.setattr(asyncio, "sleep", backoff)
+    ai.select("r", 1, 4)
+    proxy.admissions.append(refuse(503, "meter_unavailable", "retry"))
+    pending = asyncio.create_task(ai.admit())
+    await asyncio.wait_for(waiting.wait(), 2)
+    ai.select("r", 1, 1)
+    resume.set()
+    await pending
+    assert [t["players"] for t in proxy.tickets] == [4, 1] and ai.admitted == 1
 
 
 @pytest.mark.parametrize("pending", [True, False])
@@ -485,7 +594,7 @@ async def test_no_ticket_rebuys_once_then_remembers_the_refusal(proxy, ai, repea
 
 
 @pytest.mark.parametrize(("status", "code", "action"), [
-    (422, "invalid_request", "fix"), (403, "league_suspended", "retry"), (403, "unknown-secret", "retry"),
+    (422, "invalid_request", "fix"), (403, "unknown-secret", "retry"),
 ])
 async def test_other_admission_refusals_are_remembered_once(proxy, ai, caplog, status, code, action):
     proxy.admissions.append(refuse(status, code, action))
@@ -579,6 +688,8 @@ async def test_admitted_preset_outlasts_pass_and_full_reader_returns_on_air(prox
         await ai.post("line", {"role": "live"})
         assert booth.minimap is None and not booth.preshot_llm.cfg.vision
         assert ai.suppressed("news") and proxy.passes == 2
+        await ai.post("line", {"role": "chat"})
+        assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[1]  # Lite, despite the Full pass
         booth.set_commentary(False)
         ai.select("r", 2, 1)
         await ai.admit()
@@ -728,12 +839,13 @@ async def test_minimap_sends_whole_side_in_one_request_and_parses_answers(proxy,
     assert (usage["provider"], usage["model"], usage["input_tokens"], usage["output_tokens"]) == ("shotcast", "jev-preset", 32, 5)
 
 
-async def test_paired_booth_uses_only_the_proxy_and_admits_actual_play(proxy, monkeypatch):
+async def test_paired_booth_uses_only_the_proxy_and_admits_actual_play(proxy, monkeypatch, caplog):
     from commentator.llm.shotcast_client import ShotcastClient
     from commentator.cloud_vision import ProxyVision
     from commentator.hud import Hud
     from commentator.minimap import MinimapRead
     from commentator.models import HoleChangeEvent, Line, PreShotEvent, RoundStartEvent, Shot, ShotEvent
+    from commentator.sources.gspro_log import LogEvent
     from commentator.tts.shotcast_tts import ShotcastTTS
 
     for key in cloud.ENV_KEYS:
@@ -753,6 +865,10 @@ async def test_paired_booth_uses_only_the_proxy_and_admits_actual_play(proxy, mo
         await asyncio.wait_for(engine._drain_speech(), 3)
     def shot():
         return ShotEvent(Shot(club="7I", carry=140), hud_hint=Hud(), player_hint="Ann", landed=True)
+    def credited(seq):
+        engine.gspro.apply(LogEvent("shot_fired"))
+        engine.gspro.apply(LogEvent("state", player=0, hole=seq - 1, strokes=1, score=1))
+        return shot()
     async def change(n):
         await engine.handle_hole_change(HoleChangeEvent(previous=f"Hole {n}", current=f"Hole {n+1}"))
     monkeypatch.setattr("commentator.engine.course.LAYOUT_WAIT_SECONDS", 0)
@@ -818,6 +934,17 @@ async def test_paired_booth_uses_only_the_proxy_and_admits_actual_play(proxy, mo
         assert len(proxy.tickets) == 1
         assert all(req.headers["X-Shotcast-Hole"] == proxy.issued[1] for req in proxy.requests)
 
+        now = engine.ai.ticket_until + 1
+        engine.ai.clock = lambda: now
+        caplog.set_level("DEBUG", logger="commentator")
+        calls = len(proxy.requests)
+        assert await engine._complete("preshot-line", engine.live_llm, "tee", []) == "{}"
+        assert await engine.speech.prepare(Line("pbp", "Next up.")) is None
+        assert await engine._await_minimap(asyncio.create_task(engine._read_minimap(290, True)), False) is None
+        assert "Skipping paired minimap" in caplog.text and "Minimap read failed" not in caplog.text
+        assert "carried_ticket" in engine.ai.quiet and len(proxy.requests) == calls
+        assert len(proxy.tickets) == 1
+
         # The early play check can succeed while the later authoritative GSPro check rejects it.
         async def rejected(*args):
             return False
@@ -827,16 +954,28 @@ async def test_paired_booth_uses_only_the_proxy_and_admits_actual_play(proxy, mo
             m.setattr(engine, "_gspro_fired", rejected)
             await engine.handle_shot(shot())
         assert len(proxy.tickets) == len(engine.state.shots) == 1
+        # Without a primed log the LM swing can still get a local row; it can't buy a ticket.
         await engine.handle_shot(shot())
+        assert engine.state.shots[-1].shot_id and len(engine.state.shots) == 2 and len(proxy.tickets) == 1
+        engine.gspro.first_hole = 0
+        await engine.handle_shot(credited(1))  # GSPro filed this on the old hole, not the HUD's hole 2
+        assert engine.state.shots[-1].shot_id and len(proxy.tickets) == 1
+        # If both exist, the stored round-file match wins over the fire's own score line.
+        with monkeypatch.context() as m:
+            m.setattr(engine, "_file_holes", lambda: {engine.state.shots[-1].shot_id: 1})
+            await engine.handle_shot(credited(2))
+            assert len(proxy.tickets) == 1
+            m.setattr(engine, "_file_holes", lambda: {engine.state.shots[-1].shot_id: 2})
+            await engine.handle_shot(credited(1))
         await drained()
-        assert len(proxy.tickets) == len(engine.state.shots) == 2
+        assert [t["seq"] for t in proxy.tickets] == [1, 2] and not engine.ai.quiet
         engine._wrapped_hole = "Hole 2"  # the scorecard aired the wrap; the banner airs the intro
         proxy.line_text["segment"] = "Now to the last tee."
         await change(2)
         await drained()
         assert aired[-1] == "Now to the last tee." and len(proxy.tickets) == 2
         assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[2]
-        await engine.handle_shot(shot())
+        await engine.handle_shot(credited(3))
         await drained()
         assert len(proxy.tickets) == 3
         await change(3)
