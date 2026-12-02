@@ -1,11 +1,14 @@
 """Admission follows confirmed play, not a speculative roster on the setup screen."""
 import asyncio
+import sys
+from contextvars import ContextVar
 
 from .common import log
 from .core import Engine
 from .. import cloud_booth
-from ..cloud_ai import CloudAI, NoBooth, Quiet, enforce_stream
-from ..minimap import JevMinimap, MinimapRead
+from ..cloud_ai import AdmissionRefused, CloudAI, NoBooth, Quiet, QuietHole, enforce_stream, refusal_reason
+from ..minimap import JevMinimap
+from ..prompt_log import PromptLog
 from ..round import Round
 from ..speech import SpeechQueue
 
@@ -13,37 +16,41 @@ from ..speech import SpeechQueue
 class PairedSpeech(SpeechQueue):
     async def _synthesize(self, line, until=None, live=False):
         ai = self.tts.ai
-        if ai.suppressed("speak") or (line.text == "Warming up." and not ai.ticket):
+        if ai.suppressed("speak") or (line.text == "Warming up." and (not ai.ticket or ai.clock() >= ai.ticket_until)):
             return False, None  # not a synthesis attempt; no usage row
         return await super()._synthesize(line, until, live)
 
 
-class PairedMinimap(JevMinimap):
-    def __init__(self, *args, confirmed, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.confirmed = confirmed
-
-    async def read(self, img, to_pin=None, tee=None):
-        # Keep the pre-impact screenshot, even if the first shot isn't admitted until later.
-        if await self.confirmed():
-            return await super().read(img, to_pin, tee)
-        return MinimapRead(threshold=self.cfg.threshold)
+class PairedPromptLog(PromptLog):
+    """Several prompts may have awaited the same refused device POST. Record it once."""
+    def record(self, *args, **kwargs):
+        if kwargs.get("outcome") == "failed":
+            exc = sys.exception()  # _complete records failed prompts inside its exception handler
+            if isinstance(exc, QuietHole) or (isinstance(exc, AdmissionRefused) and exc.recorded):
+                return
+            if isinstance(exc, AdmissionRefused):
+                exc.recorded = True
+        super().record(*args, **kwargs)
 
 
 class PairedEngine(Engine):
-    def __init__(self, *, ai: CloudAI, **kwargs):
+    def __init__(self, *, ai: CloudAI, cfg, **kwargs):
         self.ai = ai
         self._confirmed = None
-        self._first_shot = asyncio.Event()
-        self._tee_opener = None
-        super().__init__(**kwargs)
+        self._round_started = asyncio.Event()
+        self._impact = ContextVar("arrival_hole", default=None)
+        self._want_air = cfg.commentary.enabled
+        # Initialize off-air, not failed. Once sync answers, use the live (web-updatable) config.
+        super().__init__(cfg=cfg.model_copy(update={"commentary": cfg.commentary.model_copy(update={"enabled": False})}),
+                         **kwargs)
+        self.cfg = cfg
+        self.prompt_log = PairedPromptLog(cfg.log_dir)
         ai.issue = self._ai_issue
         ai.on_preset = self._preset_changed
-        self._want_air = self.cfg.commentary.enabled
 
     def _ai_issue(self, reason: str | None) -> None:
         cloud_booth.set_ai_issue(reason or self.commentary_unavailable)
-        muted = bool(self.ai.quiet) or not self.commentary_on
+        muted = bool(self.ai.quiet) or self.ai.suspended.is_set() or not self.commentary_on
         if muted and not self.speech.muted:
             self.speech.interrupt()
         self.speech.muted = muted
@@ -52,8 +59,11 @@ class PairedEngine(Engine):
         self.preshot_llm.cfg.vision = "preshot" in self.ai.roles
         if "minimap" not in self.ai.roles:
             self.minimap = self._last_minimap = None
+            self._minimap_tried = False
         elif self.commentary_on and self.minimap is None:
             self.minimap = self._make_minimap()
+        elif not self.commentary_on:
+            self._minimap_tried = False
 
     def _make_minimap(self):
         if self.screen is not None and "minimap" in self.ai.roles:
@@ -62,8 +72,7 @@ class PairedEngine(Engine):
                 return None
             from ..cloud_vision import ProxyVision
 
-            return PairedMinimap(self.cfg.minimap, client=ProxyVision(self.ai), usage=self.usage,
-                                 confirmed=self._setup_confirmed)
+            return JevMinimap(self.cfg.minimap, client=ProxyVision(self.ai), usage=self.usage)
         return None
 
     def _settings_changed(self, sections, changed, old):
@@ -101,11 +110,6 @@ class PairedEngine(Engine):
             return
         self._confirmed = (r.uuid, r.seq)
         self._admit(r)
-        self._first_shot.set()
-        if self._tee_opener:
-            args, kw = self._tee_opener
-            self._tee_opener = None
-            self._bg(super()._speak("opener", *args, **kw))
 
     def _impact_key(self, event):
         _, _, r, seq = event.impact_state[1:] if event.impact_state else self._impact_hole()
@@ -113,90 +117,57 @@ class PairedEngine(Engine):
 
     def _keep_buffer_frames(self, event, at):
         # Snapshot on arrival, not after a slow prior event and a queued HUD change.
-        if not hasattr(event, "_booth_hole"):
-            event._booth_hole = self._impact_key(event)
+        if getattr(event, "_booth_hole", None) is None and (key := self._impact_key(event)):
+            event._booth_hole = key
         super()._keep_buffer_frames(event, at)
 
     async def handle_shot(self, event):
         key = event._booth_hole if hasattr(event, "_booth_hole") else self._impact_key(event)
-        token = self.ai.shot_hole.set(key)
+        token = self._impact.set(key)
         try:
             await super().handle_shot(event)
         finally:
-            self.ai.shot_hole.reset(token)
+            self._impact.reset(token)
 
-    def _live_shot(self):
-        # handle_shot reaches this only after GSPro, range and practice checks, before flight work.
+    def _replay_facts(self, player, rec):
+        # This is the first reaction step after the durable shot and GSPro's mulligan corrections.
         r = self.round
-        if r and self.ai.shot_hole.get() == (r.uuid, r.seq):
+        if (r and not rec.mulligan and rec.shot_id is not None and (rec.round_id, rec.hole_seq) == (r.id, r.seq)
+                and self._impact.get() in (None, (r.uuid, r.seq))):
             self._confirm(r)
-        super()._live_shot()
+        return super()._replay_facts(player, rec)
 
-    def _await_new_tee(self):
-        self._first_shot.set()  # release any setup still waiting on the abandoned banner
-        self._first_shot = asyncio.Event()
-        self._confirmed = self._tee_opener = None
-        self._last_minimap = None
-        self.ai.leave()
-
-    async def _setup_confirmed(self):
-        r = self.round
-        if r is None or r.ended or not self.commentary_on:
-            return False
-        key = self.ai.shot_hole.get() or (r.uuid, r.seq)
-        if key != (r.uuid, r.seq):
-            return False
-        try:
-            await asyncio.wait_for(self._first_shot.wait(), self.flight_llm.cfg.timeout_seconds)
-        except TimeoutError:
-            return False  # an abandoned setup shouldn't keep work (or shutdown) waiting for play
-        if key != self.ai.hole or self.ai.quiet:
-            return False
-        self.ai.shot_hole.set(key)  # pin this setup task and its children, not just its first request
-        return True
+    async def _opening_tee(self):
+        if self.round is None or self.round.ended:
+            try:
+                await asyncio.wait_for(self._round_started.wait(), self.flight_llm.cfg.timeout_seconds)
+            except TimeoutError:
+                raise Quiet("Opening tee was not confirmed (no_round)") from None
 
     async def _read_minimap(self, *args):
-        r = self.round
-        if r and not r.ended and self.minimap and not self.ai.quiet:
-            self.ai.shot_hole.set((r.uuid, r.seq))
-            return await super()._read_minimap(*args)
-        return MinimapRead(threshold=self.cfg.minimap.threshold)
+        await self._opening_tee()
+        if not self.minimap or self.ai.suppressed("minimap"):
+            raise Quiet("Minimap unavailable (quiet)")
+        return await super()._read_minimap(*args)
 
     async def _preshot_model(self, *args, **kwargs):
-        if await self._setup_confirmed():
-            return await super()._preshot_model(*args, **kwargs)
-        return {}, ""
-
-    async def _speak(self, kind, *args, **kwargs):
-        if kind == "opener" and self.round and not self._confirmed:
-            self._tee_opener = args, kwargs  # don't block dispatch of the shot it needs
-            return
-        await super()._speak(kind, *args, **kwargs)
+        try:
+            await self._opening_tee()
+        except Quiet:
+            return {}, ""
+        return await super()._preshot_model(*args, **kwargs)
 
     def _start_round(self, r):
-        self._await_new_tee()
+        self._confirmed = self._last_minimap = None
+        self.ai.leave()
         super()._start_round(r)  # begin_round has now resolved the UUID, including a resumed round
-        if self._opening_fire and any(rec.round_id == r.id and rec.hole_seq == r.seq
-                                      for _, rec, _, _ in self._fire_rows.values()):
+        adopted = self._opening_fire and any(
+            rec.round_id == r.id and rec.hole_seq == r.seq and rec.shot_id and not rec.mulligan
+            for _, rec, _, _ in self._fire_rows.values())
+        if (r.seq == 1 or adopted) and not self._practice and not self._on_range():
             self._confirm(r)
-
-    def _adopt_late_shot(self, fire):
-        super()._adopt_late_shot(fire)
-        r = self.round
-        if self._opening_fire and r and (row := self._fire_rows.get(fire)):
-            if row[1].round_id == r.id and row[1].hole_seq == r.seq:
-                self._confirm(r)
-
-    def _score_hole_started(self, r):
-        if self._confirmed != (r.uuid, r.seq):
-            self._await_new_tee()
-        super()._score_hole_started(r)
-
-    async def _correct_hole(self, event):
-        before = self.round.seq if self.round else None
-        await super()._correct_hole(event)
-        if self.round and self.round.seq != before:
-            self._await_new_tee()
+        self._round_started.set()
+        self._round_started = asyncio.Event()
 
     def _players_changed(self, r):
         super()._players_changed(r)
@@ -205,10 +176,12 @@ class PairedEngine(Engine):
 
     def set_commentary(self, on: bool) -> None:
         self._want_air = on
+        if not self.ai.ready:
+            return
         super().set_commentary(on)
         if self.round and on:
             self._admit(self.round)
-            if self.ai.quiet:
+            if self.ai.quiet or self.ai.suspended.is_set():
                 self.speech.muted = True
 
     async def _handle_round_end(self, event):
@@ -224,7 +197,7 @@ class PairedEngine(Engine):
 
     async def _finish_voice(self, r: Round) -> None:
         # The closer's voice is queued. Don't hold up recording the next round while it plays.
-        await self._drain_speech(timeout=30)
+        await self._drain_speech()
         if self.round is r:
             self.ai.leave()
 
@@ -238,7 +211,7 @@ class PairedEngine(Engine):
             try:
                 await self.ai.sync()
             except Quiet as exc:
-                reason = str(exc)
+                reason = refusal_reason("league_suspended") if self.ai.suspended.is_set() else str(exc)
                 self.commentary_unavailable = reason
                 self._ai_issue(reason)
                 if self.cfg.health.enabled:
@@ -254,8 +227,17 @@ class PairedEngine(Engine):
                 self.set_commentary(self._want_air)
                 return
 
+    async def _monitor_booth(self):
+        while not self.ai.stopped:
+            await self._connect_booth()
+            if self.ai.stopped:
+                return
+            await self.ai.suspended.wait()
+            await asyncio.sleep(300)
+
     async def run(self) -> None:
-        sync = asyncio.create_task(self._connect_booth(), name="booth-sync")
+        log.info("Checking booth allowance; recording while Shotcast Cloud answers")
+        sync = asyncio.create_task(self._monitor_booth(), name="booth-sync")
         try:
             await super().run()
         finally:

@@ -1,12 +1,12 @@
 """A paired booth's AI session. Device credentials go only to /api; inference gets scoped tokens."""
 import asyncio
+import base64
 import hashlib
 import json
 import logging
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, contextmanager
-from contextvars import ContextVar
 from typing import Any, Literal
 
 import httpx
@@ -42,8 +42,11 @@ class BoothMap(MinimapConfig):
 
 
 def configure(cfg: Config) -> None:
-    roles = {r: BoothRole(model=r, vision=r == "preshot", timeout_seconds=(
-        getattr(cfg.llm, r) or getattr(cfg, f"{r}_llm")).timeout_seconds) for r in ROLES}
+    roles = {}
+    for r in ROLES:
+        timeout = (getattr(cfg.llm, r) or getattr(cfg, f"{r}_llm")).timeout_seconds
+        roles[r] = BoothRole(model=r, vision=r == "preshot",
+                             timeout_seconds=max(50, timeout) if r in ("opener", "closer", "news") else timeout)
     cfg.llm = LLMSection(**roles, round=roles["segment"])
     cfg.tts = BoothVoice(**cfg.tts.model_dump(exclude={"provider", "fallback", "paid"}))
     enforce_stream(cfg)
@@ -61,6 +64,15 @@ class Quiet(cloud.CloudError):
 
 class NoBooth(Quiet):
     pass
+
+
+class AdmissionRefused(Quiet):
+    """All waiters receive the same exception from one admission task."""
+    recorded = False
+
+
+class QuietHole(Quiet):
+    """No request was made: a previous refusal silenced the hole."""
 
 
 @contextmanager
@@ -107,8 +119,8 @@ class Refusal(Quiet):
         except ValueError:
             delay = 0
         self.backoff = min(2, max(0.25, delay))
-        if self.action == "retry" and delay > 5:
-            self.action = "wait"
+        if self.code == "rate_limited" and "Retry-After" in response.headers:
+            self.action = "wait" if delay > 60 else "drop"
         if self.status == 401:
             self.action = "renew"
         super().__init__(f"{_REASONS.get(self.code, 'Booth request refused')} ({self.code})")
@@ -137,13 +149,14 @@ class CloudAI:
         self.renew_at = self.ticket_until = 0.0
         self.finish_only = False
         self.hole: Hole | None = None
-        self.shot_hole: ContextVar[Hole | None] = ContextVar("shot_hole", default=None)
         self.players = self.admitted = self.refused_players = 0
         self.quiet: str | None = None
         self.stopped = False
         self.closed = False
         self.ready = False
-        self.roles: frozenset[str] = frozenset()
+        self.account_roles: frozenset[str] = frozenset()
+        self.ticket_roles: frozenset[str] | None = None
+        self.preset_roles = PRESETS.copy()
         self.on_preset: Callable[[], None] | None = None
         self.issue: Callable[[str | None], None] = cloud_booth.set_ai_issue
         self._tasks: set[asyncio.Task] = set()
@@ -151,6 +164,10 @@ class CloudAI:
         self._renewal: asyncio.Task | None = None
         self.auth_failures = 0
         self.pause_until = 0.0
+        self.pause_reason = AUTH_PAUSED
+        self.suspended = asyncio.Event()
+        self._pairing_revision = -1
+        self._pairing_until = 0.0
 
     def _task(self, coro) -> asyncio.Task:
         task = asyncio.create_task(coro)
@@ -200,18 +217,30 @@ class CloudAI:
                     raise ValueError
                 return data
 
+    async def _check_pairing(self) -> None:
+        # Notice in-process unpair immediately, external changes within three seconds.
+        revision = cloud.TokenStore.revision
+        if revision != self._pairing_revision or self.clock() >= self._pairing_until:
+            await self._device()
+            self._pairing_revision, self._pairing_until = revision, self.clock() + 3
+
+    @property
+    def roles(self) -> frozenset[str]:
+        return self.ticket_roles if self.ticket_roles is not None else self.account_roles
+
     def _preset(self, data: dict) -> None:
+        before = self.roles
+        preset = data["preset"]
         roles = data.get("roles")
         if roles is None:
-            allowed = PRESETS[data["preset"]]
+            allowed = self.preset_roles[preset]
         elif isinstance(roles, (dict, list)) and all(isinstance(role, str) for role in roles):
             allowed = FULL.intersection(roles)
         else:
             raise ValueError
-        if allowed != self.roles:
-            self.roles = allowed
-            if self.on_preset:
-                self.on_preset()
+        self.preset_roles[preset] = self.account_roles = allowed
+        if before != self.roles and self.on_preset:
+            self.on_preset()
 
     async def sync(self) -> None:
         data = await self._device("/api/sync")
@@ -221,53 +250,71 @@ class CloudAI:
                 raise NoBooth("No booth allowance available for this account (not_in_plan)")
             self._preset(booth)
         self.ready = True
+        if self.suspended.is_set():
+            self.suspended.clear()
+            self.issue(self.quiet)
 
     def select(self, round_id: str, seq: int, players: int) -> bool:
         if self.closed or self.stopped:
             return False
         key = (round_id, seq)
         if self.hole == key:
-            if players <= self.players or self.quiet:
+            players = max(players, self.admitted)
+            if players == self.players or (self.quiet and not 0 < players < self.refused_players):
                 return False
+            if players < self.players and self.refused_players:
+                self.refused_players = 0
+                self.quiet = None
+                self.issue(None)
         else:
-            self.leave()
-            self.hole = key
-            if self.clock() < self.pause_until:
-                self.issue(AUTH_PAUSED)
+            self._reset_hole(key)
         self.players = players
         return True
 
     def leave(self) -> None:
-        self.hole, self.ticket, self._admission = None, "", None
+        self._reset_hole(None)
+
+    def _reset_hole(self, key: Hole | None) -> None:
+        before = self.roles
+        self.hole, self.ticket, self._admission = key, "", None
+        self.ticket_roles = None
         self.players = self.admitted = self.refused_players = 0
         if not self.stopped:
             self.quiet = None
-            self.issue(None)
+            if not self.suspended.is_set() and self.clock() >= self.pause_until:
+                self.issue(None)
+        if before != self.roles and self.on_preset:
+            self.on_preset()
 
-    def _silence(self, reason: str) -> None:
+    def _silence(self, reason: str, *, refused_players: int = 0) -> None:
         if not self.quiet:
+            self.refused_players = refused_players
             self.quiet = f"Shotcast booth quiet: {reason}"
             log.warning("%s", self.quiet)
             self.issue(self.quiet)
 
-    def _check(self, hole: Hole | None) -> None:
+    def _check_session(self) -> None:
         if self.closed or self.stopped or not self.ready:
             raise Quiet("Booth unavailable (inactive)")
+        if self.suspended.is_set():
+            raise Quiet(refusal_reason("league_suspended"))
+        if self.clock() < self.pause_until:
+            raise Quiet(self.pause_reason)
+        if self.pause_until:
+            self.pause_until = 0
+            self.issue(self.quiet)
+
+    def _check(self, hole: Hole | None) -> None:
+        self._check_session()
         if self.hole != hole:
             raise Quiet("Booth has moved to another hole (hole_changed)")
         if self.quiet:
-            raise Quiet(self.quiet)
-        if self.clock() < self.pause_until:
-            raise Quiet(AUTH_PAUSED)
-        if self.pause_until:
-            self.pause_until = 0
-            self.issue(None)
+            raise QuietHole(self.quiet)
 
     def suppressed(self, role: str) -> bool:
         return (not self.ready or self.stopped or self.closed or bool(self.quiet)
                 or self.clock() < self.pause_until or (role != "chat" and self.hole is None)
-                or (self.shot_hole.get() is not None and self.shot_hole.get() != self.hole)
-                or (role not in self.roles and self.clock() < self.renew_at and bool(self.token)))
+                or self.suspended.is_set() or role not in self.roles)
 
     def needs_admission(self) -> bool:
         return (not self.suppressed("speak") and (not self._admission or self._admission.done())
@@ -282,44 +329,83 @@ class CloudAI:
         if self.auth_failures >= 2:
             self.auth_failures = 0
             self.pause_until = self.clock() + 60
+            self.pause_reason = AUTH_PAUSED
             self.issue(AUTH_PAUSED)
         return True
 
+    def _service_off(self) -> None:
+        if self.clock() >= self.pause_until:
+            self.pause_until = self.clock() + 60
+            self.pause_reason = "Booth temporarily unavailable for 60 seconds (ai_off)"
+            self.issue(self.pause_reason)
+
     async def _issue(self, path: str, hole: Hole | None, body: dict | None = None) -> dict:
+        def check():
+            if path == "pass":  # a pass belongs to the device, not the initiating caller's hole
+                self._check_session()
+            else:
+                self._check(hole)
+
         for attempt in range(2):
-            self._check(hole)
+            check()
             try:
                 result = await self._device("/api/devices/ai/" + path, body)
-                self._check(hole)
+                check()
                 return result
             except Refusal as exc:
-                self._check(hole)
+                if path == "pass" and exc.code == "league_suspended" and not self.closed and not self.stopped:
+                    if not self.suspended.is_set():
+                        self.suspended.set()
+                        self.issue(str(exc))
+                    raise
+                if exc.code == "ai_off":
+                    self._check_session()
+                    self._service_off()
+                    raise
+                check()
                 if exc.action != "retry" or attempt or (path == "holes" and exc.status < 500):
                     raise
                 await asyncio.sleep(exc.backoff)
         raise AssertionError("unreachable")
 
-    async def _buy(self, hole: Hole, players: int) -> None:
+    async def _buy(self, hole: Hole) -> None:
+        players = self.admitted if self.refused_players == self.players else self.players
         try:
             data = await self._issue("holes", hole, {"round_id": hole[0], "seq": hole[1], "players": players})
             with safe_response():
-                self.ticket, life = _credential(data, "ticket")
+                ticket, life = _credential(data, "ticket")
+                # The signed ticket carries the admitted preset/count, even for an existing
+                # admission resumed under a different account preset. The proxy verifies its MAC.
+                version, _, payload, _ = ticket.split(".")
+                if version != "ap1":
+                    raise ValueError
+                claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+                roles = self.preset_roles[claims["p"]]
+                count = claims["players"]
+                if type(count) is not int or count < players:
+                    raise ValueError
+                before = self.roles
+                self.ticket, self.ticket_roles, self.admitted = ticket, roles, count
+                self.players = max(self.players, count)
                 self.ticket_until = self.clock() + life
-            self.admitted = players
+            if before != roles and self.on_preset:
+                self.on_preset()
             if players >= self.refused_players:
                 self.refused_players = 0
                 self.issue(None)
         except Refusal as exc:
-            if (self.ticket and self.clock() < self.ticket_until and self.admitted < players
-                    and exc.code in ("allowance_used", "not_in_plan")):
-                self.refused_players = players
-                self.issue(f"Extra player not admitted; the existing hole ticket continues: {exc}")
-                return
-            if self._auth_failure(exc):
-                raise
-            if exc.status < 500 or exc.action in ("wait", "fix"):
-                self._silence(str(exc))
-            raise
+            roster_refused = exc.code in ("allowance_used", "not_in_plan")
+            if roster_refused:
+                if self.players < players:
+                    return  # the refused count was corrected while its POST was outstanding
+                if self.ticket and self.clock() < self.ticket_until and self.admitted < players:
+                    self.refused_players = players
+                    self.issue(f"Extra player not admitted; the existing hole ticket continues: {exc}")
+                    return
+            if (exc.code != "ai_off" and exc.action != "drop" and not self._auth_failure(exc)
+                    and (exc.status < 500 or exc.action in ("wait", "fix"))):
+                self._silence(str(exc), refused_players=players if roster_refused else 0)
+            raise AdmissionRefused(str(exc)) from None
 
     async def _ticket(self, hole: Hole | None, *, increase: bool = False) -> str:
         if hole is None:
@@ -328,8 +414,7 @@ class CloudAI:
                or (increase and self.players > max(self.admitted, self.refused_players))):
             self._check(hole)
             if self._admission is None or self._admission.done():
-                players = self.admitted if self.refused_players >= self.players else self.players
-                self._admission = self._task(self._buy(hole, players))
+                self._admission = self._task(self._buy(hole))
             await asyncio.shield(self._admission)
             self._check(hole)
         return self.ticket
@@ -337,19 +422,20 @@ class CloudAI:
     async def admit(self) -> None:
         hole = self.hole
         try:
-            await self._device()
             self._check(hole)
+            await self._check_pairing()
             await self._ticket(hole, increase=True)
         except Quiet as exc:
             log.debug("Shotcast admission: %s", exc)
-            if self.hole == hole and not self.quiet and not self.pause_until:
+            if self.hole == hole and not self.quiet and not self.pause_until and not self.suspended.is_set():
                 self.issue(f"Hole admission unavailable: {exc}")
 
-    async def _pass(self, hole: Hole | None) -> None:
+    async def _pass(self) -> None:
         try:
-            data = await self._issue("pass", hole)
+            data = await self._issue("pass", None)
         except Refusal as exc:
-            if not self._auth_failure(exc) and (exc.action == "wait" or exc.code == "not_in_plan"):
+            if exc.code not in ("league_suspended", "ai_off") and not self._auth_failure(exc) and (
+                    exc.action == "wait" or exc.code == "not_in_plan"):
                 self._silence(str(exc))
             raise
         with safe_response():
@@ -365,9 +451,11 @@ class CloudAI:
         self._check(hole)
         if hole is None and role != "chat":
             raise Quiet("No hole is in progress (no_hole)")
+        if role not in self.roles:
+            raise Quiet(refusal_reason("not_in_preset"))
         if not self.token or self.clock() >= self.renew_at:
             if not self._renewal or self._renewal.done():
-                self._renewal = self._task(self._pass(hole))
+                self._renewal = self._task(self._pass())
             await asyncio.shield(self._renewal)
         self._check(hole)
         if role not in self.roles:
@@ -375,14 +463,16 @@ class CloudAI:
         headers = {"X-Shotcast-AI-Pass": self.token}
         if role != "chat" or self.finish_only or force_ticket:
             headers["X-Shotcast-Hole"] = await self._ticket(hole)
+            if role not in self.roles:
+                raise Quiet(refusal_reason("not_in_preset"))
         # Admission or renewal may have taken time. Recheck even cached credentials at dispatch.
-        await self._device()
+        await self._check_pairing()
         self._check(hole)
         return headers
 
     @asynccontextmanager
     async def stream(self, path: str, body: dict, *, chat: bool = False) -> AsyncIterator[httpx.Response]:
-        hole = self.shot_hole.get() or self.hole
+        hole = self.hole
         raw = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()
         content = {"Content-Type": "application/json", cloud.BODY_HASH: hashlib.sha256(raw).hexdigest()}
         role = ("chat" if chat else body.get("role", "live")) if path == "line" else (
@@ -398,6 +488,10 @@ class CloudAI:
                         return
                     await r.aread()
                     exc = Refusal(r)
+            if exc.code == "ai_off":
+                self._check_session()
+                self._service_off()
+                raise exc
             self._check(hole)
             auth_failure = self._auth_failure(exc)
             if exc.code == "no_ticket":

@@ -1002,6 +1002,8 @@ class TokenStore:
     longer says the same (an edit to its `api`, say) is refused, so the tokens never go elsewhere.
     Every read-modify-write happens under `lock()`, across processes; writes are atomic."""
 
+    revision = 0  # process-local invalidation; other processes must still poll
+
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
 
@@ -1042,10 +1044,12 @@ class TokenStore:
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, self.path)
+        TokenStore.revision += 1
         _sync_name(self.path)
 
     def delete(self) -> None:
         self.path.unlink(missing_ok=True)
+        TokenStore.revision += 1
 
 
 # ---- talking to the API ---------------------------------------------------------------------
@@ -1135,6 +1139,9 @@ def _tokens(got: Any) -> dict | None:
         for name in ("league_id", "bay_id"):
             _text(got, name, optional=True)
     except _Bad:
+        return None
+    # httpx sends this as an ASCII header value. Never persist one it cannot send safely.
+    if not re.fullmatch(r"[!-~](?:[ -~]*[!-~])?", got["access_token"]):
         return None
     life = got.get("access_expires_in")
     if isinstance(life, bool) or not isinstance(life, int) or life <= 0:

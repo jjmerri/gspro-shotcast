@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import hashlib
 import json
 import threading
@@ -33,6 +34,9 @@ class Proxy:
         self.responses = []
         self.sync_responses = []
         self.pass_roles = None
+        self.issued = {}
+        self.hole_presets = {}
+        self.line_text = None
 
     def device(self, req):
         if req.url.path not in ("/api/sync", "/api/devices/ai/pass", "/api/devices/ai/holes"):
@@ -50,10 +54,15 @@ class Proxy:
             return httpx.Response(200, json={"pass": f"p{self.passes}", "expires_in": 600,
                                              "preset": self.booth["preset"], "finish_only": self.finish_only,
                                              **({"roles": self.pass_roles} if self.pass_roles is not None else {})})
-        self.tickets.append(json.loads(req.content))
+        body = json.loads(req.content)
+        self.tickets.append(body)
         if self.admissions:
             return self.admissions.pop(0)
-        return httpx.Response(200, json={"ticket": f"t{len(self.tickets)}", "expires_in": 3600})
+        preset = self.hole_presets.setdefault((body["round_id"], body["seq"]), self.booth["preset"])
+        payload = base64.urlsafe_b64encode(json.dumps({"p": preset, **body}).encode()).decode().rstrip("=")
+        token = f"ap1.test.{payload}.{len(self.tickets):064x}"
+        self.issued[len(self.tickets)] = token
+        return httpx.Response(200, json={"ticket": token, "expires_in": 3600})
 
     def infer(self, req):
         assert str(req.url).startswith(API + "/ai/v1/")
@@ -63,7 +72,16 @@ class Proxy:
         self.requests.append(req)
         if self.responses:
             return self.responses.pop(0)
+        if req.url.path == "/ai/v1/speak":
+            return httpx.Response(200, content=frame("A", b"\0\0") + frame("E", {
+                "chars": len(json.loads(req.content)["text"]), "cost_usd": .001}))
+        if self.line_text and req.url.path == "/ai/v1/vision":
+            return httpx.Response(200, json={"answers": {}})
         assert req.url.path == "/ai/v1/line"
+        if self.line_text:
+            role = json.loads(req.content)["role"]
+            reply = {} if role == "flight" else {"lines": [{"speaker": "pbp", "text": self.line_text[role]}]}
+            return httpx.Response(200, json=LINE | {"text": json.dumps(reply)})
         return httpx.Response(200, json=LINE)
 
 
@@ -114,7 +132,7 @@ async def test_chat_renews_a_pass_before_expiry_and_finish_only_requires_a_ticke
     ai.select("round", 3, 2)
     await ai.admit()
     await chat.complete_json("s", "u", {})
-    assert proxy.requests[-1].headers["X-Shotcast-Hole"] == "t1"
+    assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[1]
     assert proxy.requests[-1].headers["X-Shotcast-AI-Pass"] == "p2"
 
 
@@ -130,12 +148,12 @@ async def test_ticket_and_line_wire_contract(proxy, ai):
                                        "images": ["anBlZw=="], "cache": False}
     assert (result.text, result.latency_seconds, result.cost_usd) == (LINE["text"], 0.4, 0.00123)
     assert (result.input_tokens, result.output_tokens, result.cache_read_tokens, result.cache_write_tokens) == (51, 9, 7, 3)
-    assert req.headers["X-Shotcast-Hole"] == "t1" and proxy.passes == 1
+    assert req.headers["X-Shotcast-Hole"] == proxy.issued[1] and proxy.passes == 1
     ai.select("round", 2, 2)
     await ai.admit()
     ai.select("round", 2, 1)  # no refund or second ticket
     await client.complete_json("s", "u", {})
-    assert proxy.requests[-1].headers["X-Shotcast-Hole"] == "t2"
+    assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[2]
     now = 3601
     await client.complete_json("s", "u", {})
     ai.select("round", 3, 1)
@@ -156,7 +174,8 @@ async def test_proxy_recovers_once(proxy, ai, status, code, action, passes):
     client = build_llm(profile_config().llm.live, ai=ai)
     assert (await client.complete_json("s", "u", {}, [b"ignored"])).text == LINE["text"]
     assert [r.headers["X-Shotcast-AI-Pass"] for r in proxy.requests] == ["p1", f"p{passes}"]
-    assert all("images" not in json.loads(r.content) and r.headers["X-Shotcast-Hole"] == "t1" for r in proxy.requests)
+    assert all("images" not in json.loads(r.content) and r.headers["X-Shotcast-Hole"] == proxy.issued[1]
+               for r in proxy.requests)
     proxy.responses.extend(refuse(status, code, action) for _ in range(2))
     with pytest.raises(Quiet, match=code):
         await client.complete_json("s", "u", {})
@@ -176,10 +195,10 @@ async def test_refused_roster_increase_keeps_the_admitted_ticket(proxy, ai, stat
     assert "Extra player not admitted" in cloud_booth.ai_issues[0][1]
     await ai.admit()
     await ai.post("line", {})
-    assert proxy.requests[-1].headers["X-Shotcast-Hole"] == "t1" and len(proxy.tickets) == 2
+    assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[1] and len(proxy.tickets) == 2
     ai.select("round", 2, 2)
     await ai.post("line", {})
-    assert proxy.requests[-1].headers["X-Shotcast-Hole"] == "t3" and not cloud_booth.ai_issues
+    assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[3] and not cloud_booth.ai_issues
 
 
 async def test_fix_drops_one_call_wait_silences_the_hole(proxy, ai, caplog):
@@ -209,12 +228,216 @@ async def test_long_per_ticket_retry_after_quiets_immediately(proxy, ai):
     assert len(proxy.requests) == 1
 
 
+@pytest.mark.parametrize("seconds", [1, 10, 60])
+async def test_minute_bucket_drops_only_one_call(proxy, ai, seconds):
+    ai.select("r", 1, 1)
+    limited = refuse(429, "rate_limited", "retry")
+    limited.headers["Retry-After"] = str(seconds)
+    proxy.responses.append(limited)
+    with pytest.raises(Quiet, match="rate_limited"):
+        await ai.post("line", {})
+    assert not ai.quiet and not cloud_booth.ai_issues and len(proxy.requests) == 1
+    assert await ai.post("line", {}) == LINE
+
+
+async def test_ai_off_pauses_across_holes_with_one_notice_per_minute(proxy, ai):
+    notes = []
+    ai.issue = lambda reason: notes.append(reason) if reason else None
+    now = 0
+    ai.clock = lambda: now
+    ai.select("r", 1, 1)
+    for seq in (1, 2):
+        proxy.responses.append(refuse(503, "ai_off", "retry"))
+        with pytest.raises(Quiet, match="ai_off"):
+            await ai.post("line", {})
+        ai.select("r", seq + 1, 1)
+        now += 59
+        await ai.admit()
+        with pytest.raises(Quiet, match="ai_off"):
+            await ai.post("line", {}, chat=True)
+        assert len(proxy.requests) == len(notes) == seq
+        now += 1
+    assert await ai.post("line", {}) == LINE
+
+
+async def test_ai_off_from_previous_hole_still_pauses_the_session(proxy, ai):
+    entered, finish = asyncio.Event(), asyncio.Event()
+    class Delayed(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            entered.set()
+            await finish.wait()
+            yield b'{"error":"ai_off","action":"retry"}'
+    ai.select("r", 1, 1)
+    proxy.responses.append(httpx.Response(503, stream=Delayed()))
+    old = asyncio.create_task(ai.post("line", {}))
+    await asyncio.wait_for(entered.wait(), 2)
+    ai.select("r", 2, 1)
+    finish.set()
+    with pytest.raises(Quiet, match="ai_off"):
+        await old
+    with pytest.raises(Quiet, match="ai_off"):
+        await ai.post("line", {})
+    assert len(proxy.requests) == 1
+
+
+@pytest.mark.parametrize("action", ["retry", "wait", "fix"])
+async def test_suspended_pass_requires_a_successful_active_sync(proxy, ai, action):
+    def suspended(req):
+        if req.url.path.endswith("/pass"):
+            proxy.passes += 1
+            return refuse(403, "league_suspended", action)
+        return proxy.device(req)
+    proxy.backend.hook = suspended
+    ai.select("r", 1, 1)
+    with pytest.raises(Quiet, match="league_suspended"):
+        await ai.post("line", {})
+    proxy.backend.hook = proxy.device
+    proxy.sync_responses.append(httpx.Response(200, json={"booth": None}))
+    with pytest.raises(Quiet, match="not_in_plan"):
+        await ai.sync()
+    ai.select("r", 2, 1)
+    with pytest.raises(Quiet, match="league_suspended"):
+        await ai.post("line", {})
+    assert ai.suspended.is_set() and proxy.passes == 1 and not proxy.requests
+    await ai.sync()
+    assert not ai.suspended.is_set() and await ai.post("line", {}) == LINE
+
+
+async def test_renewal_belongs_to_device_not_the_first_waiters_hole(proxy, ai):
+    entered, finish = threading.Event(), threading.Event()
+    def slow(req):
+        if req.url.path.endswith("/pass"):
+            entered.set()
+            assert finish.wait(3)
+        return proxy.device(req)
+    proxy.backend.hook = slow
+    ai.select("r", 1, 1)
+    old = asyncio.create_task(ai.post("line", {}))
+    assert await asyncio.to_thread(entered.wait, 2)
+    ai.select("r", 2, 1)
+    new = asyncio.create_task(ai.post("line", {}))
+    finish.set()
+    with pytest.raises(Quiet, match="hole_changed"):
+        await old
+    assert await new == LINE and proxy.passes == 1
+    assert proxy.tickets == [{"round_id": "r", "seq": 2, "players": 1}]
+
+
+async def test_roster_corrected_before_or_after_refused_increase(proxy, ai):
+    ai.select("r", 1, 4)
+    pending = asyncio.create_task(ai.admit())
+    ai.select("r", 1, 1)
+    await pending
+    ai.select("r", 1, 4)
+    proxy.admissions.append(refuse(403, "allowance_used", "wait"))
+    await ai.admit()
+    ai.select("r", 1, 2)
+    await ai.admit()
+    assert ai.admitted == ai.players == 2 and not cloud_booth.ai_issues
+    assert [t["players"] for t in proxy.tickets] == [1, 4, 2]
+
+
+@pytest.mark.parametrize("pending", [True, False])
+async def test_smaller_initial_roster_recovers_from_oversized_refusal(proxy, ai, pending):
+    entered, finish = threading.Event(), threading.Event()
+    def slow(req):
+        if req.url.path.endswith("/holes") and not entered.is_set():
+            entered.set()
+            assert finish.wait(3)
+        return proxy.device(req)
+    proxy.backend.hook = slow
+    proxy.admissions.append(refuse(403, "allowance_used", "wait"))
+    ai.select("r", 1, 4)
+    first = asyncio.create_task(ai.admit())
+    assert await asyncio.to_thread(entered.wait, 2)
+    if pending:
+        ai.select("r", 1, 2)
+    finish.set()
+    await first
+    if not pending:
+        assert ai.quiet
+        ai.select("r", 1, 2)
+        await ai.admit()
+    assert not ai.quiet and not cloud_booth.ai_issues and ai.admitted == 2
+    assert [t["players"] for t in proxy.tickets] == [4, 2]
+
+
+async def test_shared_admission_refusal_has_one_failed_prompt_row(proxy):
+    from commentator.prompt_log import PREFIX
+
+    booth = await _open_paired_engine(profile_config(source={"type": "gspro_log"}))
+    try:
+        await booth._connect_booth()
+        booth.ai.select("r", 1, 1)
+        proxy.admissions.append(refuse(403, "allowance_used", "wait"))
+        assert await asyncio.gather(*(booth._complete(role, getattr(booth, f"{role}_llm"), "tee", [])
+                                      for role in ("live", "segment", "flight"))) == ["{}"] * 3
+        assert booth.speech.muted and len(proxy.tickets) == 1
+        assert await booth._complete("shot", booth.live_llm, "still quiet", []) == "{}"
+        rows = [json.loads(row) for f in booth.prompt_log.dir.glob(PREFIX + "*.jsonl")
+                for row in f.read_text().splitlines()]
+        assert [row["outcome"] for row in rows] == ["failed"]
+        cloud_booth.Uploads(booth.cfg, cloud.startup)._health()
+        assert "allowance_used" in (cloud.startup.logs / cloud_booth.HEALTH).read_text()
+        booth.ai.leave()
+        assert not cloud_booth.ai_issues and not booth.speech.muted
+    finally:
+        await booth.ai.close()
+        booth.store.db.close()
+
+
+async def test_cached_dispatch_does_not_decrypt_unchanged_pairing_each_time(proxy, ai, monkeypatch):
+    ai.select("r", 1, 1)
+    await ai.post("line", {})
+    reads = []
+    mine = ai.device._mine
+    def counted():
+        reads.append(1)
+        return mine()
+    monkeypatch.setattr(ai.device, "_mine", counted)
+    await ai.post("line", {})
+    await ai.post("line", {})
+    assert not reads
+    ai.clock = lambda: ai._pairing_until + 1
+    await ai.post("line", {})
+    assert reads == [1]
+
+
+async def test_external_unpair_is_seen_within_three_seconds(proxy, ai):
+    now = 0
+    ai.clock = lambda: now
+    ai.select("r", 1, 1)
+    await ai.post("line", {})
+    cloud.store().path.unlink()  # another process cannot invalidate the in-process cache
+    now = 3
+    with pytest.raises(Quiet, match="not_paired"):
+        await ai.post("line", {})
+    assert not ai.ticket and not ai.token and len(proxy.requests) == 1
+
+
+async def test_warmup_never_renews_an_expired_ticket(proxy):
+    from commentator.models import Line
+
+    booth = await _open_paired_engine(profile_config(source={"type": "gspro_log"}))
+    try:
+        await booth._connect_booth()
+        booth.ai.select("r", 1, 1)
+        await booth.ai.admit()
+        booth.ai.ticket_until = 0
+        assert await booth.speech.prepare(Line("pbp", "Warming up.")) is None
+        assert not proxy.requests and not booth.usage.path.exists() and len(proxy.tickets) == 1
+    finally:
+        await booth.ai.close()
+        booth.store.db.close()
+
+
 async def test_role_deadline_includes_retry_backoff(proxy, ai):
     ai.select("round", 1, 1)
-    cfg = profile_config(llm={"closer": {"timeout_seconds": .1}})
-    client = build_llm(cfg.llm.closer, ai=ai)
-    limited = refuse(429, "rate_limited", "retry")
-    limited.headers["Retry-After"] = "4"
+    cfg = profile_config(llm={"segment": {"timeout_seconds": .1}, "news": {"timeout_seconds": 55}})
+    assert cfg.llm.closer.timeout_seconds == cfg.llm.opener.timeout_seconds == 50
+    assert cfg.llm.news.timeout_seconds == 55
+    client = build_llm(cfg.llm.segment, ai=ai)
+    limited = refuse(502, "provider_error", "retry")
     proxy.responses.append(limited)
     async with asyncio.timeout(.8):
         with pytest.raises(Quiet, match="deadline"):
@@ -230,7 +453,7 @@ async def test_short_retry_caps_sleep_and_does_not_block_same_hole_roster_increa
         assert delay == 2
         waiting.set()
         await resume.wait()
-    limited = refuse(429, "rate_limited", "retry")
+    limited = refuse(502, "provider_error", "retry")
     limited.headers["Retry-After"] = "5"
     proxy.responses.append(limited)
     monkeypatch.setattr(asyncio, "sleep", backoff)
@@ -241,7 +464,7 @@ async def test_short_retry_caps_sleep_and_does_not_block_same_hole_roster_increa
         await ai.admit()
         resume.set()
         assert await line == LINE
-    assert [r.headers["X-Shotcast-Hole"] for r in proxy.requests] == ["t1", "t2"]
+    assert [r.headers["X-Shotcast-Hole"] for r in proxy.requests] == list(proxy.issued.values())
 
 
 @pytest.mark.parametrize("repeat", [False, True])
@@ -257,7 +480,7 @@ async def test_no_ticket_rebuys_once_then_remembers_the_refusal(proxy, ai, repea
             await ai.post("speak", {})
     else:
         assert await ai.post("line", {}) == LINE
-    assert [r.headers["X-Shotcast-Hole"] for r in proxy.requests] == ["t1", "t2"]
+    assert [r.headers["X-Shotcast-Hole"] for r in proxy.requests] == list(proxy.issued.values())
     assert len(proxy.tickets) == 2
 
 
@@ -294,14 +517,17 @@ async def test_two_auth_failures_pause_even_on_another_hole(proxy, ai, code):
     assert await ai.post("line", {}) == LINE
 
 
-async def test_malformed_refresh_does_not_expose_tokens_in_errors_logs_or_tray(proxy, ai, caplog):
+@pytest.mark.parametrize("access", [None, "private-access\nbad", "non-ascii-\u2603", " blank-edge"])
+async def test_malformed_refresh_does_not_expose_tokens_in_errors_logs_or_tray(proxy, ai, caplog, access):
     store = cloud.store()
     rec = store.read()
     rec["tokens"]["access_exp"] = 1
     store.write(rec)
     def malformed(req):
         if req.url.path.endswith("/refresh"):
-            return httpx.Response(200, json={"refresh_token": "private-refresh", "access_token": "private-access"})
+            data = (proxy.backend.tokens("private-refresh") | {"access_token": access} if access else
+                    {"refresh_token": "private-refresh", "access_token": "private-access"})
+            return httpx.Response(200, json=data)
         return proxy.device(req)
     proxy.backend.hook = malformed
     with pytest.raises(cloud.Unreachable, match="invalid_refresh") as err:
@@ -309,6 +535,7 @@ async def test_malformed_refresh_does_not_expose_tokens_in_errors_logs_or_tray(p
     ai.select("r", 1, 1)
     await ai.admit()
     assert "device_unavailable" in str(cloud_booth.ai_issues)
+    assert store.read()["tokens"] == rec["tokens"]
     assert "private-" not in caplog.text + str(cloud_booth.ai_issues) + str(err.value)
 
 
@@ -331,7 +558,7 @@ async def test_removing_or_changing_pairing_stops_even_cached_proxy_calls(proxy,
     assert len(proxy.tickets) == proxy.passes == 1
 
 
-async def test_preset_switches_on_next_pass_and_explicit_roles_win(proxy):
+async def test_admitted_preset_outlasts_pass_and_full_reader_returns_on_air(proxy):
     proxy.booth["preset"] = "lite"
     booth = await _open_paired_engine(profile_config(source={"type": "gspro_log"}))
     try:
@@ -343,16 +570,27 @@ async def test_preset_switches_on_next_pass_and_explicit_roles_win(proxy):
             with pytest.raises(Quiet, match="not_in_preset"):
                 await ai.post(path, body)
         assert not proxy.requests and not proxy.tickets
+        await ai.post("line", {"role": "live"})
         proxy.booth["preset"] = "full"
-        ai.renew_at = 0
-        await ai.post("line", {"role": "news"})
-        assert booth.minimap is not None and booth.preshot_llm.cfg.vision
-        proxy.pass_roles = ["chat", "speak"]
         ai.renew_at = 0
         with pytest.raises(Quiet, match="not_in_preset"):
             await ai.post("vision", {})
+        assert proxy.passes == 1
+        await ai.post("line", {"role": "live"})
         assert booth.minimap is None and not booth.preshot_llm.cfg.vision
-        assert len(proxy.requests) == 1
+        assert ai.suppressed("news") and proxy.passes == 2
+        booth.set_commentary(False)
+        ai.select("r", 2, 1)
+        await ai.admit()
+        booth.set_commentary(True)
+        assert booth.minimap is not None and booth.preshot_llm.cfg.vision
+        assert not ai.suppressed("news")
+        proxy.pass_roles = ["chat", "speak"]
+        ai.renew_at = 0
+        await ai.post("line", {"role": "live"})  # ticket still Full
+        ai.select("r", 3, 1)
+        await ai.admit()
+        assert not booth.preshot_llm.cfg.vision and ai.suppressed("minimap")
     finally:
         await booth.ai.close()
         booth.store.db.close()
@@ -371,15 +609,16 @@ async def test_transient_admit_failure_does_not_cut_playback(proxy, monkeypatch)
         await ai.admit()
         assert not booth.speech.muted and "http_503" in str(cloud_booth.ai_issues)
         await ai.post("line", {})
-        assert proxy.requests[-1].headers["X-Shotcast-Hole"] == "t1"
+        assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[1]
         await ai.admit()
-        assert not cloud_booth.ai_issues and ai.ticket == "t3"
+        assert not cloud_booth.ai_issues and ai.ticket == proxy.issued[3]
     finally:
         await booth.ai.close()
         booth.store.db.close()
 
 
-async def test_failed_build_closes_the_proxy_client(proxy, monkeypatch):
+async def test_failed_build_closes_the_proxy_client(proxy, monkeypatch, caplog):
+    caplog.set_level("DEBUG", logger="commentator")
     seen = []
     def fail(cfg, ai):
         seen.append(ai.http)
@@ -387,7 +626,7 @@ async def test_failed_build_closes_the_proxy_client(proxy, monkeypatch):
     monkeypatch.setattr("commentator.__main__._build_paired_engine", fail)
     booth = await _open_paired_engine(profile_config(source={"type": "gspro_log"}))
     assert seen[0].is_closed and "startup_failed" in booth.commentary_unavailable
-    assert "private-build-detail" not in str(cloud_booth.ai_issues)
+    assert "ValueError" in caplog.text and "private-build-detail" not in str(cloud_booth.ai_issues) + caplog.text
     booth.store.db.close()
 
 
@@ -493,17 +732,33 @@ async def test_paired_booth_uses_only_the_proxy_and_admits_actual_play(proxy, mo
     from commentator.llm.shotcast_client import ShotcastClient
     from commentator.cloud_vision import ProxyVision
     from commentator.hud import Hud
-    from commentator.minimap import JevMinimap
-    from commentator.models import HoleChangeEvent, Line, Shot, ShotEvent
+    from commentator.minimap import MinimapRead
+    from commentator.models import HoleChangeEvent, Line, PreShotEvent, RoundStartEvent, Shot, ShotEvent
     from commentator.tts.shotcast_tts import ShotcastTTS
 
     for key in cloud.ENV_KEYS:
         monkeypatch.delenv(key, raising=False)
     cfg = profile_config(source={"type": "gspro_log", "gspro_log_truth": False}, health={"enabled": False},
-                         commentary={"enabled": True, "segments_on_hole_change": False},
-                         tts={"provider": "azure", "fallback": ["openai"]})
+                         commentary={"enabled": True, "round_holes": 3, "routine_comment_rate": 1,
+                                     "min_seconds_between_comments": 0, "preshot_rate": 1},
+                         tts={"provider": "azure", "fallback": ["openai"], "line_gap_seconds": 0,
+                              "turn_gap_seconds": 0})
     engine = await _open_paired_engine(cfg)
     await engine._connect_booth()
+    aired = []
+    engine.speech.on_aired = lambda line, *_: aired.append(line.text)
+    monkeypatch.setattr(engine.speech, "_play", lambda audio: audio.finished.wait())
+    voice = asyncio.create_task(engine.speech.run())
+    async def drained():
+        await asyncio.wait_for(engine._drain_speech(), 3)
+    def shot():
+        return ShotEvent(Shot(club="7I", carry=140), hud_hint=Hud(), player_hint="Ann", landed=True)
+    async def change(n):
+        await engine.handle_hole_change(HoleChangeEvent(previous=f"Hole {n}", current=f"Hole {n+1}"))
+    monkeypatch.setattr("commentator.engine.course.LAYOUT_WAIT_SECONDS", 0)
+    proxy.line_text = {"opener": "Welcome to the course.", "live": "A fine strike.",
+                       "segment": "That wraps it up.", "closer": "Thanks for joining us."}
+    monkeypatch.setattr(engine, "_grounded", lambda lines, *args, **kw: (lines, []))
     try:
         for role in ("live", "flight", "preshot", "segment", "opener", "closer", "news", "chat"):
             client = getattr(engine, f"{role}_llm")
@@ -513,72 +768,86 @@ async def test_paired_booth_uses_only_the_proxy_and_admits_actual_play(proxy, mo
         assert engine.commentary_on and not proxy.tickets  # setup alone doesn't buy a hole
         assert await engine.speech.prepare(Line("pbp", "Warming up.")) is None
         assert not engine.usage.path.exists()
-        r = engine._build_round(["Ann"], None, {}, False)
-        engine._start_round(r)
-        await asyncio.gather(*engine._bg_tasks)
-        assert not proxy.tickets
-        async def tee_shot():
-            async with asyncio.timeout(4):
-                await engine.handle_shot(ShotEvent(Shot(club="7I", carry=140), hud_hint=Hud(),
-                                                    player_hint="Ann", landed=True))
-                await asyncio.gather(*engine._bg_tasks)
-        # A map already captured on the tee, flight and live lines all share the first admission.
-        sentinel = object()
-        async def read_map(reader, img, to_pin, tee):
-            assert img is sentinel
-            return await engine.ai.post("vision", {})
-        monkeypatch.setattr(JevMinimap, "read", read_map)
-        entered, release = threading.Event(), threading.Event()
-        def delayed(req):
-            if req.url.path.endswith("/holes") and not entered.is_set():
-                entered.set()
-                assert release.wait(5)
-            return proxy.device(req)
-        proxy.backend.hook = delayed
-        # The response order doesn't matter here: the assertions are on dispatch and tickets.
-        proxy.responses.extend(httpx.Response(200, json=LINE) for _ in range(6))
-        mapping = asyncio.create_task(engine.minimap.read(sentinel))
+        hud = Hud(player_text="Ann", shot_number=1, lie="Tee", to_pin="300 yards")
+        monkeypatch.setattr(engine.screen, "detect_mirror", lambda: None)
+        monkeypatch.setattr(engine.screen, "grab", lambda region: b"map")
+        reads = []
+        async def read_map(img, to_pin, tee):
+            reads.append((engine.ai.hole, img))
+            await engine.ai.post("vision", {})
+            return MinimapRead(threshold=.5, seen={"river": .9})
+        monkeypatch.setattr(engine.minimap, "read", read_map)
+        opening_map = asyncio.create_task(engine._read_minimap(300, True))
         await asyncio.sleep(0)
-        assert not mapping.done() and not entered.is_set()
-        shot = asyncio.create_task(tee_shot())
-        try:
-            assert await asyncio.to_thread(entered.wait, 3)
-            calls = [asyncio.create_task(engine._complete(role, getattr(engine, f"{role}_llm"), "tee", []))
-                     for role in ("live", "flight")]
-            await asyncio.sleep(0)
-            assert not proxy.requests and not mapping.done()
-        finally:
-            release.set()
-        await asyncio.gather(*calls, mapping, shot)
-        assert {req.url.path for req in proxy.requests} == {"/ai/v1/vision", "/ai/v1/line"}
-        assert all(req.headers["X-Shotcast-Hole"] == "t1" for req in proxy.requests)
-        proxy.admissions.append(refuse(403, "not_in_plan", "fix"))
-        before = engine.speech._generation
-        engine._add_to_round(r, "Bob", None)
-        await asyncio.gather(*engine._bg_tasks)
-        assert not engine.speech.muted and before == engine.speech._generation
-        assert "Extra player not admitted" in cloud_booth.ai_issues[0][1]
-        queued = ShotEvent(Shot(club="7I", carry=140), hud_hint=Hud(), player_hint="Ann", landed=True)
-        engine._keep_buffer_frames(queued, asyncio.get_running_loop().time())
+        assert not opening_map.done() and not proxy.tickets
         engine.state.current_hole = "Hole 1"
-        await engine.handle_hole_change(HoleChangeEvent(previous="Hole 1", current="Hole 2"))
-        await engine.handle_shot(queued)  # arrived on 1, handled after the banner for 2
+        await engine.handle_round_start(RoundStartEvent(hud=hud))
+        r = engine.round
+        await drained()
+        assert (await opening_map).seen and aired == ["Welcome to the course."]
+        assert len(proxy.tickets) == 1 and not engine.state.shots
+
+        # Release the last shot's reaction only after the banner has advanced the round.
+        started, banner = asyncio.Event(), asyncio.Event()
+        compose = engine._compose
+        async def late_reaction(kind, *args, **kw):
+            if kind == "shot":
+                started.set()
+                await banner.wait()
+            return await compose(kind, *args, **kw)
+        monkeypatch.setattr(engine, "_compose", late_reaction)
+        reaction = asyncio.create_task(engine.handle_shot(shot()))
+        engine._shot_tasks.add(reaction)
+        await asyncio.wait_for(started.wait(), 3)
+        transition = asyncio.create_task(change(1))
+        await asyncio.sleep(0)
+        assert r.seq == 2
+        banner.set()
+        await asyncio.gather(reaction, transition)
+        await drained()
+        assert aired[-2:] == ["A fine strike.", "That wraps it up."]
+
+        proxy.line_text["live"] = "Here's the next tee."
+        engine._skip_opening_preshot = False  # no first-hole PreShotEvent in this fixture
+        mapping = asyncio.create_task(engine._read_minimap(290, True))
+        model = asyncio.create_task(engine._preshot_model(hud, "Ann", [], mapping))
+        await engine.handle_preshot(PreShotEvent(hud=hud, model_task=model))
+        await drained()
+        assert aired[-1] == "Here's the next tee." and len(engine.state.shots) == 1
+        assert reads == [((r.uuid, 1), b"map")] * 2
+        assert len(proxy.tickets) == 1
+        assert all(req.headers["X-Shotcast-Hole"] == proxy.issued[1] for req in proxy.requests)
+
+        # The early play check can succeed while the later authoritative GSPro check rejects it.
+        async def rejected(*args):
+            return False
+        with monkeypatch.context() as m:
+            m.setattr(engine, "_fire_log_followed", lambda: True)
+            engine.gspro.mode = "course"
+            m.setattr(engine, "_gspro_fired", rejected)
+            await engine.handle_shot(shot())
+        assert len(proxy.tickets) == len(engine.state.shots) == 1
+        await engine.handle_shot(shot())
+        await drained()
+        assert len(proxy.tickets) == len(engine.state.shots) == 2
+        engine._wrapped_hole = "Hole 2"  # the scorecard aired the wrap; the banner airs the intro
+        proxy.line_text["segment"] = "Now to the last tee."
+        await change(2)
+        await drained()
+        assert aired[-1] == "Now to the last tee." and len(proxy.tickets) == 2
+        assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[2]
+        await engine.handle_shot(shot())
+        await drained()
+        assert len(proxy.tickets) == 3
+        await change(3)
+        await drained()
+        assert aired[-1] == "Thanks for joining us."
+        assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[3]
         await asyncio.gather(*engine._bg_tasks)
-        assert not cloud_booth.ai_issues and len(proxy.tickets) == 2
-        proxy.admissions.append(refuse(403, "allowance_used", "wait"))
-        await tee_shot()
-        assert engine.speech.muted
-        cloud_booth.Uploads(cfg, cloud.startup)._health()
-        tray_status = json.loads((cloud.startup.logs / cloud_booth.HEALTH).read_text())
-        assert any("allowance_used" in issue["message"] for issue in tray_status["issues"])
-        before = len(proxy.requests)
-        monkeypatch.setattr(engine.prompt_log, "record", lambda *a, **k: pytest.fail("logged a quiet call"))
-        assert await engine._complete("shot", engine.live_llm, "tee", []) == "{}" and len(proxy.requests) == before
-        engine.ai.leave()
-        assert not cloud_booth.ai_issues and not engine.speech.muted
-        assert proxy.tickets == [{"round_id": r.uuid, "seq": seq, "players": players}
-                                 for seq, players in [(1, 1), (1, 2), (2, 2)]]
+        assert engine.ai.hole is None and len(proxy.tickets) == 3
     finally:
+        voice.cancel()
+        await asyncio.gather(voice, return_exceptions=True)
         await engine.ai.close()
         engine.store.db.close()
 
@@ -588,6 +857,8 @@ async def test_recording_booth_recovers_after_startup_failure_or_later_grant(pro
     proxy.sync_responses.append(httpx.Response(200, json={"booth": None}) if null_booth else httpx.Response(503))
     cfg = profile_config(commentary={"enabled": True}, source={"type": "gspro_log"})
     booth = await _open_paired_engine(cfg)
+    assert booth.commentary_unavailable is None and booth.health.status() == (None, [])
+    assert not cloud_booth.ai_issues
     waits = []
     async def backoff(delay):
         assert not booth.commentary_on and booth.speech.muted
@@ -609,10 +880,9 @@ async def test_count_people_known_to_the_round_but_only_one_for_alternate_shared
     try:
         await booth._connect_booth()
         r = booth._build_round(["Team profile"], None, {}, False)
-        booth._start_round(r)
         r.format = game
         r.sides[0].players = ["Ann", "Bob"]
-        booth._confirm(r)
+        booth._start_round(r)
         await asyncio.gather(*booth._bg_tasks)
         assert proxy.tickets == [{"round_id": r.uuid, "seq": 1, "players": expected}]
     finally:

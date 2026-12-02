@@ -53,7 +53,8 @@ async def _open_paired_engine(cfg: Config):
             ai = CloudAI(cloud.startup)
             try:
                 return _build_paired_engine(cfg, ai)
-            except BaseException:
+            except BaseException as exc:
+                logging.getLogger("commentator").debug("Paired engine build failed (%s)", type(exc).__name__)
                 await ai.close()
                 raise
         except SeasonCopyFailed:
@@ -132,7 +133,7 @@ def _build_paired_engine(cfg: Config, ai):
         ai=ai, cfg=cfg, league=League.load(cfg.league_file), source=build_source(cfg),
         **clients, round_llm=clients["segment_llm"], speech=PairedSpeech(cfg, build_tts(cfg.tts, ai=ai)),
         screen=Screen(cfg.screen) if cfg.screen.ocr or cfg.screen.send_images else None,
-        store=_store(cfg), health=_health(cfg), commentary_unavailable="Checking booth allowance",
+        store=_store(cfg), health=_health(cfg),
     )
 
 
