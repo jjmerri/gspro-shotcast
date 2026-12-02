@@ -1485,6 +1485,63 @@ def test_the_salt_is_kept_whatever_the_machine_and_the_machines_ids_tell_clones_
     assert not (cloud.root() / "fingerprint-machine").exists()   # (nothing kept about the machine)
 
 
+@pytest.fixture
+def windows_hardware(monkeypatch):
+    def readers(board="", disk="", volume="", guid=""):
+        monkeypatch.setattr(cloud, "_smbios_uuid", lambda: board)
+        monkeypatch.setattr(cloud, "_system_disk_hardware_serial", lambda: disk)
+        monkeypatch.setattr(cloud, "_system_disk_serial", lambda: volume)
+        monkeypatch.setattr(cloud, "_platform_id", lambda: guid)
+
+    monkeypatch.setattr(cloud, "_ON_WINDOWS", True)
+    cloud.hardware_id.cache_clear()
+    yield readers
+    cloud.hardware_id.cache_clear()
+
+
+def test_hardware_id_is_cached_but_survives_a_fresh_install(windows_hardware):
+    windows_hardware("board", "disk", "volume", "guid")
+    salt = cloud.root() / cloud.FINGERPRINT_SALT
+    salt.write_text("11" * 32)
+    expected = hashlib.sha256(b"shotcast-hardware\0board\0disk").hexdigest()
+    assert cloud.hardware_id() == expected
+    windows_hardware()
+    assert cloud.hardware_id() == expected
+    cloud.hardware_id.cache_clear()
+    salt.write_text("22" * 32)
+    windows_hardware("board", "disk", "new-volume", "new-guid")
+    assert cloud.hardware_id() == expected
+
+
+@pytest.mark.parametrize("board", [
+    "0" * 32, "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", "03000200-0400-0500-0006-000700080009",
+    "03000200040005000006000700080009", "00020003000400050006000700080009",
+])
+def test_hardware_id_ignores_placeholder_boards(windows_hardware, board):
+    windows_hardware(board, "disk", "volume", "guid")
+    assert cloud.hardware_id() == hashlib.sha256(b"shotcast-hardware\0\0disk").hexdigest()
+
+
+@pytest.mark.parametrize("board,volume,guid,source", [
+    ("board", "volume", "guid", b"board\0volume"), ("board", "", "guid", b"board\0"),
+    ("", "volume", "guid", b"\0volume"), ("", "", "guid", b"guid"), ("", "", "", None),
+])
+def test_hardware_id_falls_back_when_the_disk_read_fails(windows_hardware, monkeypatch, board, volume, guid, source):
+    def unavailable():
+        raise OSError("disk unavailable")
+
+    windows_hardware(board, volume=volume, guid=guid)
+    monkeypatch.setattr(cloud, "_system_disk_hardware_serial", unavailable)
+    expected = hashlib.sha256(b"shotcast-hardware\0" + source).hexdigest() if source is not None else None
+    assert cloud.hardware_id() == expected
+
+
+def test_hardware_id_is_windows_only(windows_hardware, monkeypatch):
+    windows_hardware("board", "disk", "volume", "guid")
+    monkeypatch.setattr(cloud, "_ON_WINDOWS", False)
+    assert cloud.hardware_id() is None
+
+
 def _smbios(*structures: bytes) -> bytes:
     table = b"".join(structures)
     return bytes([0, 3, 4, 0]) + len(table).to_bytes(4, "little") + table

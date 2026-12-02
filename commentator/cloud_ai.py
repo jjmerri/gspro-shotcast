@@ -20,6 +20,7 @@ ROLES = ("live", "flight", "preshot", "segment", "news", "opener", "closer", "ch
 FULL = frozenset((*ROLES, "minimap", "speak"))
 PRESETS = {"full": FULL, "lite": FULL - {"minimap", "news", "preshot"}}
 AUTH_PAUSED = "Booth authorization paused for 60 seconds (auth_paused)"
+_TASTE_UPDATE = "Update Shotcast to use the free taste"
 
 
 # Runtime-only config: "shotcast" is not a self-hosted YAML or Settings choice.
@@ -127,7 +128,10 @@ class Refusal(Quiet):
             self.action = "wait" if delay > 60 else "drop"
         if self.status == 401:
             self.action = "renew"
-        super().__init__(f"{_REASONS.get(self.code, 'Booth request refused')} ({self.code})")
+        reason = _REASONS.get(self.code, "Booth request refused")
+        if self.code == "not_in_plan" and body.get("message") == _TASTE_UPDATE:
+            reason = _TASTE_UPDATE  # Don't echo arbitrary response text into the tray or logs.
+        super().__init__(f"{reason} ({self.code})")
 
 
 def _credential(data: dict, key: str) -> tuple[str, int]:
@@ -475,7 +479,8 @@ class CloudAI:
 
     async def _pass(self) -> None:
         try:
-            data = await self._issue("pass", None)
+            hardware = await asyncio.to_thread(cloud.hardware_id)
+            data = await self._issue("pass", None, {"hardware": hardware} if hardware else None)
         except Refusal as exc:
             if exc.code not in ("league_suspended", "ai_off") and not self._auth_failure(exc) and (
                     exc.action == "wait" or exc.code == "not_in_plan"):

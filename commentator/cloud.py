@@ -419,6 +419,33 @@ def fingerprint() -> str:
     return hashlib.sha256("\0".join(["shotcast-fingerprint", salt, *parts]).encode()).hexdigest()
 
 
+@cache
+def hardware_id() -> str | None:
+    """Reinstall-stable digest for a paired Windows booth pass. Never store or send the raw IDs."""
+    if not _ON_WINDOWS:
+        return None
+
+    def read(reader: Callable[[], str]) -> str:
+        try:
+            return reader().strip()
+        except (OSError, AttributeError):  # Windows couldn't read it or the API isn't available
+            return ""
+
+    board = read(_smbios_uuid)
+    # The firmware reader returns raw hex; SMBIOS can store the first three UUID fields little-endian.
+    if board.lower().replace("-", "") in ("0" * 32, "f" * 32, "03000200040005000006000700080009",
+                                          "00020003000400050006000700080009"):
+        board = ""
+    disk = read(_system_disk_hardware_serial) or read(_system_disk_serial)
+    if board or disk:
+        source = f"{board}\0{disk}"
+    else:
+        source = read(_platform_id)
+        if not source:
+            return None
+    return hashlib.sha256(f"shotcast-hardware\0{source}".encode()).hexdigest()
+
+
 def machine_id() -> str:
     """This machine, as a pairing is bound to it: the operating system's id for it (_platform_id), else
     this install's own stored one (_install_id), hashed."""
