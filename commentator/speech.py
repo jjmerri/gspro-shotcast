@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 from . import perf_log
 from .config import Config
-from .models import Line
+from .models import Line, queue_line, settle_line
 from .tts import TTS, Audio, StreamedAudio
 from .usage import tts_cost
 
@@ -21,6 +21,7 @@ WORDS_PER_SECOND = 2.7
 _IDLE_GAP_SECONDS = 5.0
 _WAKE_LEAD_SECONDS = 0.6
 _last_play_end = 0.0
+_last_lead = 0.0   # the wake-up silence before the clip now playing (not speech)
 # Requests per line, all told (hedges and replacements for errored ones): caps a fast-failing error
 # (bad key, outage) at a handful of calls.
 _MAX_REQUESTS = 5
@@ -43,8 +44,9 @@ async def play(audio: Audio) -> None:
     import numpy as np
     import sounddevice as sd
 
-    global _last_play_end
+    global _last_play_end, _last_lead
     lead = _WAKE_LEAD_SECONDS if time.monotonic() - _last_play_end > _IDLE_GAP_SECONDS else 0.0
+    _last_lead = lead
     if isinstance(audio, StreamedAudio):
         await _play_stream(audio, lead)
         _last_play_end = time.monotonic()
@@ -139,6 +141,23 @@ def _aired_seconds(audio: Audio | None) -> float:
     if isinstance(audio, StreamedAudio):
         return audio.played / audio.sample_rate
     return _audio_seconds(audio)
+
+
+HEARD_FRACTION = 0.7
+
+
+def _heard_enough(line: Line, audio: Audio | None, elapsed: float) -> bool:
+    """Whether a line cut off mid-way still got most of its words out."""
+    estimate = len(line.text.split()) / WORDS_PER_SECOND
+    if isinstance(audio, StreamedAudio):
+        played = _aired_seconds(audio)   # (speech only: the wake-up silence isn't counted)
+        length = audio.seconds if audio.finished.is_set() and audio.ok else max(audio.seconds, estimate)
+    elif audio is not None:
+        length = _audio_seconds(audio)
+        played = min(max(0.0, elapsed - _last_lead), length)
+    else:
+        played, length = elapsed, estimate
+    return length > 0 and played >= HEARD_FRACTION * length
 
 
 @dataclass
@@ -317,6 +336,7 @@ class SpeechQueue:
         """Queue lines to voice and play. `deadline` (a time.monotonic()) is when they stop being worth
         saying; each line is also dropped if its voice isn't ready within live_deadline_seconds."""
         if self.muted:
+            self._unheard(lines)
             return
         if interrupt:
             self.interrupt()
@@ -335,8 +355,15 @@ class SpeechQueue:
             item = _Queued(self._generation, line, deadline, self._exchange)
             if eager:
                 self._start_synth(item)
+            queue_line(line)
             self._text_q.put_nowait(item)
             self._pending += 1
+
+    @staticmethod
+    def _unheard(lines) -> None:
+        """Lines dropped before they played (settle_line)."""
+        for line in lines:
+            settle_line(line, False, log)
 
     def _start_synth(self, item: _Queued) -> None:
         # A live line waits at most live_deadline_seconds for its voice (or until its own deadline).
@@ -594,8 +621,10 @@ class SpeechQueue:
         """Cuts off whatever is playing and plays already-voiced audio straight away, unless it
         can't start by `deadline` (a time.monotonic())."""
         if self.muted:
+            self._unheard([line])
             return
         self.interrupt()
+        queue_line(line)
         self._audio_q.put_nowait((self._generation, line, audio, deadline, None, None))
         self._pending += 1
 
@@ -606,6 +635,8 @@ class SpeechQueue:
         awaits each put, like the synth loop does). A later interrupt supersedes the rest of the
         sequence. Looping say_prepared instead would interrupt between every line and drop all but the
         last, so the whole exchange has to go through here."""
+        if self.muted:
+            self._unheard([line for line, _ in items])
         if not items or self.muted:
             return
         self.interrupt()
@@ -614,15 +645,20 @@ class SpeechQueue:
         if banter:
             self._banter_gen, self._banter_lines = gen, {id(line) for line, _ in items}
             self._banter_hold = hold
+        for line, _ in items:
+            queue_line(line)
         self._pending += len(items)
 
+        sent = 0
+
         async def feed() -> None:
+            nonlocal sent
             try:
-                for i, (line, audio) in enumerate(items):
+                for line, audio in items:
                     if gen != self._generation:   # a newer interrupt superseded this sequence
-                        self._pending -= (len(items) - i)   # the rest never reach the play loop
                         return
                     await self._audio_q.put((gen, line, audio, None, None, None))
+                    sent += 1
             finally:
                 # Release the synth loop, but only if we still own it (a newer sequence that took over
                 # owns the token now and will clear it itself). A plain interrupt bumps the generation
@@ -630,8 +666,17 @@ class SpeechQueue:
                 if self._sequencing == gen:
                     self._sequencing = None
 
+        def fed(t: asyncio.Task) -> None:
+            # The rest never reach the play loop (superseded, or shut down: even before feed() ran).
+            if rest := [line for line, _ in items[sent:]]:
+                self._pending -= len(rest)
+                self._unheard(rest)
+            if self._sequencing == gen:
+                self._sequencing = None
+            t.cancelled() or t.exception()
+
         task = asyncio.create_task(feed())
-        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        task.add_done_callback(fed)
 
     def interrupt(self) -> None:
         """Cut off what's playing and discard everything queued or mid-synthesis."""
@@ -706,8 +751,11 @@ class SpeechQueue:
             item = q.get_nowait()
             if isinstance(item, _Queued):
                 _discard(item)
-            elif isinstance(item, tuple) and isinstance(item[2], StreamedAudio):
-                item[2].cancel()
+                self._unheard([item.line])
+            elif isinstance(item, tuple):
+                if isinstance(item[2], StreamedAudio):
+                    item[2].cancel()
+                self._unheard([item[1]])
             self._pending -= 1
 
     def is_idle(self) -> bool:
@@ -724,6 +772,7 @@ class SpeechQueue:
                     or item.exchange in self._dropped_exchanges:
                 _discard(item)
                 self._banter_lines.discard(id(item.line))
+                self._unheard([item.line])
                 self._pending -= 1
                 continue
             if item.task is None:
@@ -733,6 +782,8 @@ class SpeechQueue:
                 ok, audio = await item.task
             except asyncio.CancelledError:
                 if asyncio.current_task().cancelling():
+                    self._unheard([item.line])   # (shut down: it'll never play)
+                    self._pending -= 1
                     raise
                 ok, audio = False, None  # interrupt() superseded it mid-synthesis
             finally:
@@ -741,6 +792,7 @@ class SpeechQueue:
                 if isinstance(audio, StreamedAudio):
                     audio.cancel()
                 self._banter_lines.discard(id(item.line))
+                self._unheard([item.line])
                 self._pending -= 1
                 continue
             late = ok and item.deadline is not None and time.monotonic() > item.deadline
@@ -757,6 +809,7 @@ class SpeechQueue:
                                   "chars": len(item.line.text)})
                     self._lost_exchange = item.exchange  # its replies go too
                 self._banter_lines.discard(id(item.line))
+                self._unheard([item.line])
                 self._pending -= 1
                 continue
             if item.gen != self._generation or self._sequencing is not None:
@@ -765,9 +818,17 @@ class SpeechQueue:
                 if isinstance(audio, StreamedAudio):
                     audio.cancel()
                 self._banter_lines.discard(id(item.line))
+                self._unheard([item.line])
                 self._pending -= 1
                 continue
-            await self._audio_q.put((item.gen, item.line, audio, item.deadline, item.queued, item.exchange))
+            try:
+                await self._audio_q.put((item.gen, item.line, audio, item.deadline, item.queued, item.exchange))
+            except asyncio.CancelledError:   # (shut down before the play loop took it)
+                if isinstance(audio, StreamedAudio):
+                    audio.cancel()
+                self._unheard([item.line])
+                self._pending -= 1
+                raise
 
     async def _pause_before(self, line: Line) -> None:
         """Leaves a beat between consecutive lines, longer when the other commentator takes over, so
@@ -816,8 +877,6 @@ class SpeechQueue:
                 name = self.cfg.personas[line.speaker].name if line.speaker in self.cfg.personas else line.speaker
                 print(f"  [{name}] {line.text}", flush=True)
                 log.info("Speaking [%s]: %s", name, line.text)
-                if (on_air := getattr(line, "_on_air", None)) is not None:
-                    on_air()   # the caller's hook for "this was actually said", not just queued
                 wait = time.monotonic() - queued if queued is not None else None
                 if wait is not None and wait > _SLOW_LINE_SECONDS:
                     log.info("Line started %.1fs after it was queued: %s", wait, line.text)
@@ -829,16 +888,26 @@ class SpeechQueue:
                 elif self.cfg.tts.console_simulate_duration:
                     self._playing = asyncio.create_task(asyncio.sleep(len(line.text.split()) / WORDS_PER_SECOND))
                 else:
+                    settle_line(line, True, log)   # console only: printed is said
                     continue
+                cut = False
                 try:
                     await self._playing
                 except asyncio.CancelledError:
                     # interrupt() cancelled the line; only a shutdown of this loop should propagate.
                     if asyncio.current_task().cancelling():
                         raise
+                    cut = True
                 except Exception:
                     log.exception("Audio playback failed")
-                self._aired(line, began, time.time() - began)
+                    cut = True
+                played = time.time() - began   # (before the air time's logged: that write isn't playback)
+                self._aired(line, began, played)
+                # Heard: the caller's hooks for "this was actually said". A line cut off counts only if
+                # most of it went out (the call in "I'm calling it in" is gone with its last words).
+                # A stream that broke off mid-line (finish(False)) returns normally, but wasn't all said.
+                cut = cut or (streamed and not audio.ok)
+                settle_line(line, not cut or _heard_enough(line, audio, played), log)
                 if gen == self._generation:
                     self._last_end, self._last_speaker = time.monotonic(), line.speaker
                 if streamed:
@@ -853,4 +922,5 @@ class SpeechQueue:
                 if streamed:
                     audio.cancel()   # an interrupted clip stops downloading
                 self._banter_lines.discard(id(line))
+                self._unheard([line])   # (no-op once settled as heard)
                 self._pending -= 1

@@ -92,9 +92,12 @@ class SessionMixin:
                             [(began, round(seconds, 2), i) for i in ids])
         self.db.commit()
 
-    def spoken_lines(self, since: float | None = None) -> list[str]:
-        """The booth's lines (since a time, when given)."""
-        if since is None:
-            return [r[0] for r in self.db.execute("SELECT text FROM lines")]
-        return [r[0] for r in self.db.execute("SELECT text FROM lines WHERE ts >= ?", (since,))]
+    def spoken_lines(self, since: float | None = None, aired: bool = False) -> list[str]:
+        """The booth's lines (since a time, when given; only those that went out, with `aired`: lines
+        from before airing was recorded count as aired)."""
+        went_out = ("(aired_at IS NOT NULL OR ts < COALESCE("
+                    "(SELECT MIN(ts) FROM lines WHERE aired_at IS NOT NULL), 1e18))")
+        where = [w for w, on in (("ts >= ?", since is not None), (went_out, aired)) if on]
+        sql = "SELECT text FROM lines" + (" WHERE " + " AND ".join(where) if where else "")
+        return [r[0] for r in self.db.execute(sql, (since,) if since is not None else ())]
 

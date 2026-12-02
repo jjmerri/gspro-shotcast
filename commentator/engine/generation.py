@@ -18,7 +18,7 @@ from ..flight_pick import aim_spot, aimed_short, spot_words
 from ..grounding import bare_acknowledgement, check_line, makes_call, meta_talk, ngrams, repeats, uses_note
 from ..league import OnAir
 from ..llm import LLMClient
-from ..models import Line
+from ..models import Line, if_dropped, when_aired
 from ..prompts import parse_lines, retry_prompt
 from ..round import Round
 
@@ -335,26 +335,41 @@ class GenerationMixin:
                              struck_after=shots[-1].impact_seq)
         return BoothCall(line.speaker, seq, line.text, None, len(shots), struck_after=self._shot_seq)
 
+    def _heard(self, line: Line, flight) -> None:
+        """A line went out: its phrases and notes count, and a mid-flight one joins the flight calls."""
+        if flight is not None:
+            flight.append(line.text)
+        self._season_phrases |= ngrams(line.text, 6)
+        for player, keys in self._note_keys.items():
+            if uses_note(line.text, keys):
+                self._note_uses[player] = self._note_uses.get(player, 0) + 1
+
+    def _drop_call(self, call: BoothCall) -> None:
+        self._calls[:] = [c for c in self._calls if c is not call]
+
     def _write_transcript(self, lines: list[Line], kind: str = "shot", shot_id: int | None = None,
                           about: tuple[str | None, int, int] | None = None, impact_seq: int | None = None,
-                          after: bool = False) -> None:
-        """What the lines' calls are about: `about`, (player, index into state.shots, impact count) when a
+                          after: bool = False, called: Line | None = None) -> None:
+        """`called`: a line to hold as a call though makes_call doesn't see one (a pre-putt call in
+        other words). What the lines' calls are about: `about`, (player, index into state.shots, impact count) when a
         setup line was written, for that player's next stroke; `impact_seq`, the stroke of that handler
         (or with `after`, the same player's next)."""
         # The handler's own shot id beats the shared one, which the next shot may have moved on.
         if shot_id is None and kind in ("shot", "flight"):
             shot_id = self._shot_id
         self.store.record_lines(kind, lines, shot_id)
-        if kind == "flight" and (flight := getattr(self.state.recent_lines, "flight", None)) is not None:
-            flight.extend(line.text for line in lines)
+        # Called once the lines are queued (speech.say): what the booth remembers saying is only what
+        # airs. One dropped unheard (late, or cut by the next swing) leaves the recent lines and the calls,
+        # so nobody is held to it; the flight calls, phrases and notes take a line once it's heard.
+        flight = getattr(self.state.recent_lines, "flight", None) if kind == "flight" else None
         self._note_form_mentions(lines)
         for line in lines:
-            if self.round and not self.round.ended and makes_call(line.text):
-                self._calls.append(self._booth_call(line, kind, shot_id, about, impact_seq, after))
-            self._season_phrases |= ngrams(line.text, 6)
-            for player, keys in self._note_keys.items():
-                if uses_note(line.text, keys):
-                    self._note_uses[player] = self._note_uses.get(player, 0) + 1
+            if_dropped(line, lambda line=line: self.state.forget(line))
+            if self.round and not self.round.ended and (line is called or makes_call(line.text)):
+                call = self._booth_call(line, kind, shot_id, about, impact_seq, after)
+                self._calls.append(call)
+                if_dropped(line, lambda call=call: self._drop_call(call))
+            when_aired(line, lambda line=line: self._heard(line, flight))
         stamp = time.strftime("%H:%M:%S")
         with self.transcript.open("a", encoding="utf-8") as f:
             for line in lines:

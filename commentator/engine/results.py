@@ -14,7 +14,7 @@ from .common import (
 )
 from .. import round_file
 from ..hud import Hud
-from ..models import HoleChangeEvent
+from ..models import HoleChangeEvent, when_aired
 from ..round import TEAM_BALL
 from ..sources import gspro_files
 from ..state import ShotRecord
@@ -438,6 +438,19 @@ class ResultsMixin:
         m = self.gspro.fire_info(fire).get("left") if fire is not None else None
         return m * M_TO_YD if m is not None else None
 
+    def _grade_prediction(self, prediction: tuple, made: bool) -> None:
+        """Record a putt call against how the putt came out, once the line making it has been heard (a
+        quick putt can finish while it's still playing): never, if it's cut off unheard."""
+        commentator, predicted_make = prediction[:2]
+
+        def grade() -> None:
+            self.store.record_prediction(commentator, "putt", "make" if predicted_make else "miss",
+                                         "made" if made else "missed", predicted_make == made)
+        if len(prediction) > 3:
+            when_aired(prediction[3], grade)
+        else:
+            grade()
+
     async def _late_result(self, shot_id: int | None, idx: int, base_outs: int, base_gim: int, base_shot: int,
                            tag: str, putt: bool, prediction: tuple | None = None, hole: str | None = None,
                            window: float = 60.0, rec: ShotRecord | None = None,
@@ -456,10 +469,7 @@ class ResultsMixin:
             if putt:
                 log.info("%s putt outcome from GSPro log (late): %s", tag, outcome)
             if prediction and prediction[2] == hole:
-                commentator, predicted_make, _ = prediction
-                made = outcome == "holed"
-                self.store.record_prediction(commentator, "putt", "make" if predicted_make else "miss",
-                                             "made" if made else "missed", predicted_make == made)
+                self._grade_prediction(prediction, outcome == "holed")
         except Exception:
             log.exception("%s late result watch failed", tag)
 

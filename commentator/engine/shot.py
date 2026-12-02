@@ -1025,10 +1025,7 @@ class ShotMixin:
             if pending_prediction and (idx is not None or file_drop or log_drop) \
                     and outcome not in (None, "unknown") \
                     and pending_prediction[2] == shot_hole:
-                commentator, predicted_make, _ = pending_prediction
-                made = outcome == "holed"
-                self.store.record_prediction(commentator, "putt", "make" if predicted_make else "miss",
-                                             "made" if made else "missed", predicted_make == made)
+                self._grade_prediction(pending_prediction, outcome == "holed")
             # The impact read caught the ball mid-roll; the banner window has let it settle, so re-read
             # the roll and keep whichever travelled further.
             if ocr and file_roll is None:
@@ -1227,6 +1224,10 @@ class ShotMixin:
                 and shot_plan.player in (None, player) and shot_plan.is_putt == shot.is_putt:
             picked = pick_reaction(shot_plan, after_lie=hud.lie, start_yards=to_yards(before.to_pin),
                                    roll_yards=roll_yards, holed=holed, conceded=outcome == "conceded", cup=cup)
+            if picked and (why := self._reaction_uncalled(shot_plan, *picked)):
+                # Written at setup, before anyone knew whether the call it leans on would be heard.
+                log.info("%s result call (%s) from the plan not played: it %s", tag, picked[0], why)
+                picked = None
             if picked:
                 outcome, text = picked
                 audio = self._play_reaction(shot_plan, outcome, text, impact_seq=my_seq)

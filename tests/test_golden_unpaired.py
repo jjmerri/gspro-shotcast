@@ -209,6 +209,9 @@ async def _replay(tmp_path, monkeypatch):
     cfg.commentary.min_seconds_between_comments = 0
     cfg.commentary.routine_comment_rate = 1.0
     llm = FakeLLM(cfg.llm.live)
+    # Which lines a 1000x replay drops before they print is down to the event loop's timing, and the
+    # booth remembers only what aired: every line counts as said when queued, so the prompts don't vary.
+    monkeypatch.setattr("commentator.speech.queue_line", lambda line: None)
     e = Engine(cfg=cfg, league=League.load("data/league.example.json"),
                source=ReplaySource("data/sample_shots.jsonl", speed=1000), live_llm=llm, segment_llm=llm,
                speech=SpeechQueue(cfg, ConsoleTTS()), rng=random.Random(0), await_preshot=True)

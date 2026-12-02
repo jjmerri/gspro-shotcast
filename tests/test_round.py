@@ -4669,6 +4669,94 @@ def test_a_line_holds_a_commentator_only_to_a_call_made_out_loud(tmp_path):
     assert not e._grounded([Line("color", "Your prediction on that putt aged badly.")], "", mode="round")[0]
 
 
+def test_a_call_dropped_unheard_is_forgotten(tmp_path):
+    # Riviera, 2026-12-02: "I'm calling it in" was queued, dropped at the next swing, and later quoted
+    # back ("You called Derek's putt in"). Only what airs is the booth's to remember.
+    from commentator.models import Line, queue_line, settle_line
+    e = _engine_with(tmp_path, _noted_league())
+    e._start_round(Round(league=e.league, gspro_players=["Josh"], course="X", scheduled_format=None))
+    unheard = Line("pbp", "Five feet for par on the last. I'm calling it in.")
+    heard = Line("pbp", "Quick and downhill from there, so I fancy this sliding by.")
+    cited = Line("color", "As you predicted, it dropped.")
+    for line in (unheard, heard):
+        queue_line(line)
+    e.state.record_lines([unheard])
+    e._write_transcript([unheard], "preshot")
+    assert len(e._calls) == 1   # queued: a reaction written meanwhile may still lean on it
+    assert e._grounded([cited], "", mode="result")[0]
+    settle_line(unheard, False)
+    assert not e._calls and unheard not in e.state.recent_lines
+    assert not e._grounded([cited], "", mode="result")[0]
+    e.state.record_lines([heard])
+    e._write_transcript([heard], "preshot")
+    settle_line(heard, True)
+    assert [c.text for c in e._calls] == [heard.text] and heard in e.state.recent_lines
+    from commentator.grounding import ngrams
+    assert ngrams(heard.text, 6) <= e._season_phrases and not ngrams(unheard.text, 6) & e._season_phrases
+
+
+def test_a_dropped_line_gives_back_its_place_and_its_grade(tmp_path):
+    from commentator.models import Line, queue_line, settle_line
+    from commentator.state import SessionState
+    s = SessionState(recent_lines_max=1)
+    a, b = Line("pbp", "a"), Line("pbp", "b")
+    for line in (a, b):
+        s.record_lines([line])
+    s.forget(a)   # pushed out already: it mustn't come back later
+    s.forget(b)
+    assert list(s.recent_lines) == []
+    heard = Line("pbp", "heard")
+    s.record_lines([heard])
+    s.record_lines([b])
+    s.forget(b)   # the line it pushed out returns
+    assert list(s.recent_lines) == [heard]
+
+    e = _engine_with(tmp_path, _noted_league())
+    graded = lambda: e.store.db.execute("SELECT COUNT(*) FROM predictions").fetchone()[0]  # noqa: E731
+    playing, cut = Line("color", "I say it slides by."), Line("color", "I say it drops.")
+    for line in (playing, cut):
+        queue_line(line)
+        e._grade_prediction(("color", False, "1", line), made=False)   # the putt finished first
+    assert graded() == 0
+    settle_line(playing, True)
+    settle_line(cut, False)
+    assert graded() == 1
+
+
+def test_a_reaction_written_at_setup_leans_on_the_putt_call_only_once_heard(tmp_path):
+    # Riviera, 2026-12-02: "I'm calling it in" was dropped, then "You called Derek's putt in" aired.
+    from commentator.engine.preshot import _said_call
+    from commentator.flight_pick import FlightPlan
+    from commentator.models import Line, queue_line, settle_line
+    e = _engine_with(tmp_path, _noted_league())
+    e._start_round(Round(league=e.league, gspro_players=["Josh"], course="X", scheduled_format=None))
+    call = Line("color", "Eight feet for par. I'm calling it in.")
+    queue_line(call)
+    plan = FlightPlan(player=None, to_pin=None, is_putt=True, predicted=True, call_line=call)
+    plan.reactions["holed_reply"] = "Told you."
+    assert e._reaction_uncalled(plan, "holed", "In it goes!")   # still playing: the reaction would cut it
+    settle_line(call, True)
+    assert e._reaction_uncalled(plan, "holed", "In it goes!") is None
+    call = Line("color", "Eight feet for par. I'm calling it in.")
+    queue_line(call)
+    plan.call_line = call
+    settle_line(call, False)
+    assert e._reaction_uncalled(plan, "holed", "You called Derek's putt in, and in it went.")
+    assert e._reaction_uncalled(plan, "holed", "In it goes!")   # the reply leans on it
+    assert e._reaction_uncalled(plan, "missed", "Slides by on the low side.") is None
+    assert e._reaction_uncalled(plan, "holed", "You said he'd sink it, and he did.")
+
+    say = lambda text: [Line("color", text)]  # noqa: E731
+    assert _said_call(say("I say it slides by."), "color", make=False)   # makes_call misses this one
+    assert not _said_call(say("I say it slides by."), "color", make=True)   # not the call he was given
+    assert not _said_call(say("Derek needs this one to drop for par."), "color", make=True)
+    assert not _said_call(say("I'm calling it in."), "pbp", make=True)
+    assert not _said_call(say("I think it won't drop."), "color", make=True)   # nor a miss, said that way
+    assert not _said_call(say("If he makes this, it's birdie."), "color", make=True)   # the stakes, not a call
+    assert _said_call(say("It’ll drop."), "color", make=True)
+    assert _said_call(say("Je parie qu'il va rentrer."), "color", make=True, english=False)
+
+
 def test_a_call_is_tied_to_the_stroke_it_was_about_and_settled_by_it(tmp_path):
     # Riviera, 2026-11-14: 16's "I'm calling it in" was held to 17's putt, and "a birdie look next"
     # was called delivered after a par. Each call now carries its stroke and how that came out.

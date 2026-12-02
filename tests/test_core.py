@@ -730,6 +730,51 @@ async def test_a_new_shot_drops_waiting_lines_but_lets_the_one_on_air_finish():
     assert played == ["start", "end", "start", "end"]
 
 
+async def test_a_line_counts_as_said_only_once_most_of_it_has_played():
+    # Riviera, 2026-12-02: "I'm calling it in" was dropped unheard, and the booth later said
+    # "You called Derek's putt in". A line's aired hooks fire only for what the room heard.
+    import asyncio
+
+    from commentator.models import Line, if_dropped, when_aired
+
+    gate = asyncio.Event()
+
+    async def rec_play(audio):
+        await gate.wait()
+
+    speech = SpeechQueue(_fast_tts_cfg(hedge=30, live=30), _StallingTTS(stall_calls=set()), player=rec_play,
+                         stopper=lambda: None)
+    task = asyncio.create_task(speech.run())
+    lines = [Line("pbp", "on air"), Line("color", "I'm calling it in.")]
+    heard, dropped = [], []
+    speech.say(lines)   # (hooked once queued, as the engine does: a line never queued counts as said)
+    for line in lines:
+        when_aired(line, lambda line=line: heard.append(line.text))
+        if_dropped(line, lambda line=line: dropped.append(line.text))
+    while speech._playing is None:
+        await asyncio.sleep(0.01)
+    assert heard == []   # not yet: it's still playing
+    speech.drop_queued()
+    gate.set()
+    while not speech.is_idle():
+        await asyncio.sleep(0.01)
+    assert heard == ["on air"] and dropped == ["I'm calling it in."]
+
+    gate.clear()
+    cut = Line("pbp", "A long line that the next swing cuts off well before its call at the end.")
+    speech.say([cut])
+    if_dropped(cut, lambda: dropped.append("cut"))
+    while speech._playing is None or speech._playing.done():
+        await asyncio.sleep(0.01)
+    speech.interrupt()
+    while not speech.is_idle():
+        await asyncio.sleep(0.01)
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    assert dropped[-1] == "cut" and cut._speech == "dropped"
+
+
 async def test_a_quit_on_a_new_tee_drops_only_the_lines_queued_since_the_hole_began(capsys):
     import asyncio
 
@@ -3307,6 +3352,21 @@ def test_prediction_record_tracks_commentator_accuracy(tmp_path):
     s.record_prediction("color", "putt", "miss", "missed", True)
     assert s.prediction_record("color") == {"total": 3, "hits": 2}
     assert s.prediction_record("pbp") == {"total": 0, "hits": 0}
+
+
+def test_the_booths_phrase_memory_reloads_only_lines_that_aired(tmp_path):
+    from commentator.models import Line
+    from commentator.store import Store
+
+    s = Store(str(tmp_path / "s.db"))
+    old, aired, unheard = Line("pbp", "from before air times"), Line("pbp", "went out"), Line("pbp", "dropped")
+    s.record_lines("shot", [old])
+    s.db.execute("UPDATE lines SET ts = ts - 100")   # (logged before lines had air times: kept)
+    s.record_lines("shot", [aired, unheard])
+    assert len(s.spoken_lines(aired=True)) == 3   # no air time recorded anywhere yet: all count
+    s.mark_aired(aired, time.time(), 1.0)
+    assert s.spoken_lines(aired=True) == ["from before air times", "went out"]
+    assert len(s.spoken_lines()) == 3
 
 
 def test_a_call_record_is_said_as_a_rate_not_a_count():

@@ -185,3 +185,47 @@ class RoundEndEvent:
 class Line:
     speaker: str
     text: str
+
+
+# Whether a line was heard. The speech queue marks each line it takes "queued", then settles it as
+# "aired" (it started playing) or "dropped" (late, superseded, cut by the next swing: never heard), so
+# what the booth remembers saying (its recent lines, its calls) is only what went out. A line that
+# never went through the queue (no voice: a replay, a test) counts as said.
+def when_aired(line: Line, fn, *, unqueued_now: bool = True) -> None:
+    """Run `fn` once `line` has been heard; never, if it's dropped. A line not queued yet runs it now,
+    or with `unqueued_now` off (a hook set before the line is queued), once it airs."""
+    state = getattr(line, "_speech", None)
+    if state == "queued" or (state is None and not unqueued_now):
+        line.__dict__.setdefault("_air_hooks", []).append(fn)
+    elif state != "dropped":
+        fn()
+
+
+def if_dropped(line: Line, fn) -> None:
+    """Run `fn` if `line` is dropped without being heard (now, if it already was)."""
+    state = getattr(line, "_speech", None)
+    if state == "queued":
+        line.__dict__.setdefault("_drop_hooks", []).append(fn)
+    elif state == "dropped":
+        fn()
+
+
+def queue_line(line: Line) -> None:
+    """The speech queue took the line (one already heard stays heard)."""
+    if getattr(line, "_speech", None) != "aired":
+        line._speech = "queued"
+
+
+def settle_line(line: Line, aired: bool, log=None) -> None:
+    """The speech queue is done with the line: it was heard, or it was dropped (or cut off early)."""
+    if getattr(line, "_speech", None) in ("aired", "dropped"):
+        return
+    line._speech = "aired" if aired else "dropped"
+    hooks = line.__dict__.pop("_air_hooks" if aired else "_drop_hooks", [])
+    line.__dict__.pop("_drop_hooks" if aired else "_air_hooks", None)
+    for fn in hooks:
+        try:
+            fn()
+        except Exception:
+            if log is not None:
+                log.exception("A line's %s hook failed", "on-air" if aired else "dropped")

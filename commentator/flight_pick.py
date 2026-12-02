@@ -56,6 +56,10 @@ class FlightPlan:
     named: dict[str, str] = field(default_factory=dict)
     # No short/long call (a tee shot on a par 4 or 5, which isn't aimed at reaching the pin).
     lengthless: bool = False
+    # The setup's putt call (facts asked a commentator for one) and the line that made it out loud, if
+    # any: a reaction written at setup may lean on that call only once it's been heard.
+    predicted: bool = False
+    call_line: object = None
 
 
 # The ball's final lie (from the HUD OCR or the GSPro log's material, normalised to lower case) ->

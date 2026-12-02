@@ -364,10 +364,11 @@ class Engine(HudWatchMixin,
         self._live_prerolled = False        # on air for the next round's setup: the last one's sign-off doesn't stop it
         self._live_idle_session: str | None = None   # the mirror session the idle watch stopped
         self._live_resume_on_shot = False   # stopped for being idle mid-round: the next shot restarts it
-        # Every 6-word phrase said in the last year, so a line can't come back weeks later (not every
+        # Every 6-word phrase aired in the last year, so a line can't come back weeks later (not every
         # one ever said: years of a league's lines took seconds to read at each start).
         self._season_phrases: set[tuple[str, ...]] = set()
-        for text in self.store.spoken_lines(since=time.time() - self.PHRASE_MEMORY_DAYS * 86400):
+        for text in self.store.spoken_lines(since=time.time() - self.PHRASE_MEMORY_DAYS * 86400,
+                                             aired=True):
             self._season_phrases |= ngrams(text, 6)
         self.carry = CarryModel(cfg.commentary.course_altitude_ft)
         self.current_course: str | None = None
@@ -454,7 +455,7 @@ class Engine(HudWatchMixin,
         # Per player, a commentator's call (commentator key, predicted make?, hole at commit) on that
         # player's current putt, committed only when the pre-shot line airs and graded against the
         # result when the stamped hole matches. Keyed by player so a partner's shot can't bin it.
-        self._pending_prediction: dict[str, tuple[str, bool, str | None]] = {}
+        self._pending_prediction: dict[str, tuple] = {}   # player -> (commentator, make?, hole[, call line])
         # The calls the booth made out loud this round: the only ones a line may hold a commentator to.
         # A wrap once turned "a chance to finish with a clean statement" into "you've called this a
         # clean finish", and the closer built on it.

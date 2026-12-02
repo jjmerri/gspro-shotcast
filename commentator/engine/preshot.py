@@ -18,12 +18,39 @@ from ..grounding import repeats, wrong_round_score
 from ..hud import Hud
 from ..interest import REPLY_PUTT_LEVEL, holed_putt_level, putt_to_par
 from ..minimap import MinimapRead
-from ..models import Line, PreShotEvent
+from ..models import Line, PreShotEvent, if_dropped, when_aired
 from ..prompts import (
     FLIGHT_OUTCOMES, parse_lines, preshot_branch_prompt, preshot_branch_schema, preshot_hazard_prompt,
     preshot_hazard_schema, preshot_line_prompt, preshot_line_schema, reaction_outcomes,
 )
 from ..putt_read import PuttRead
+
+
+# A putt's outcome asserted outright ("I say it slides by", "this one drops"): makes_call misses some
+# calls and can't tell a make from a miss. Not "needs this to drop" or "slides left to right".
+_SAYS_MAKE = re.compile(r"\b(?:it|this|that)(?: one)?(?: drops| goes in| is going in| will drop|[\u2019']ll drop"
+                        r"| finds the (?:cup|hole))\b|\b(?:makes|holes|sinks) (?:it|this|that)\b"
+                        r"|\bcalling (?:it|this|that)(?: one)? in\b|\bin the (?:hole|cup)\b", re.I)
+_SAYS_MISS = re.compile(r"\b(?:slides?|sliding|slips?|slipping|stays?|staying|goes|going|runs?|running|burns?|"
+                        r"burning|lips?|lipping) (?:by|past|out)\b|\bmiss(?:es|ing)?\b|\b(?:comes?|coming) up "
+                        r"short\b|\bleaves? it short\b", re.I)
+# Negated, or the stakes rather than a call ("if he makes this", "he can't afford to miss").
+_NOT_A_CALL = re.compile(r"n[\u2019']t\b|\b(?:not|cannot|never|no way|if|unless|whether|needs?|has to|have to|"
+                         r"must|afford)\b", re.I)
+_CALL_WORDS = re.compile(r"\b(?:call(?:ed|s|ing)?|predict\w*|pick(?:ed)?|fancied|backed|(?:you|I|he|she) said|"
+                         r"said (?:it|so)|told (?:you|us)|knew it)\b", re.I)
+
+
+def _said_call(lines: list[Line], speaker: str, make: bool, english: bool = True) -> Line | None:
+    """The line in which `speaker` made the planned putt call (a make, or a miss): one asserting that
+    outcome and not the other, nor negated or conditional ("I think it won't drop", "if he makes
+    this"). None if he never said it. Another language can't be read for it: his last line is taken
+    as the call."""
+    if not english:
+        return next((l for l in reversed(lines) if l.speaker == speaker), None)
+    said, opposite = (_SAYS_MAKE, _SAYS_MISS) if make else (_SAYS_MISS, _SAYS_MAKE)
+    return next((l for l in lines if l.speaker == speaker and said.search(l.text) and not opposite.search(l.text)
+                 and not _NOT_A_CALL.search(l.text)), None)
 
 
 class PreshotMixin:
@@ -308,6 +335,7 @@ class PreshotMixin:
         # them. Only the separate hazard call sees the image, and its output isn't line-grounded.
         plan = self._build_plan(data, player, event.hud.to_pin, facts_text, seen_image=False, is_putt=is_putt)
         plan.elevation_yards, plan.lie = event.hud.elevation_yards, event.hud.lie
+        plan.predicted = getattr(event.hud, "_prediction", None) is not None   # (the branches were told of it)
         # A tee shot on a par 4 or 5 is rarely played at the pin: a 3-wood laid back on a 273-yard
         # par 4 got "needs a little more carry". Off the tee only the line is called.
         plan.lengthless = event.hud.shot_number == 1 and (self.current_par or 3) >= 4
@@ -345,17 +373,27 @@ class PreshotMixin:
                     self._narrated_pen[key] = max(self._narrated_pen.get(key, 0), n)
                 said = next((l for l in good if re.search(r"penalt|out of bounds|\bOB\b|lost ball|\bdrop", l.text, re.I)),
                             good[-1])
-                said._on_air = told
+                when_aired(said, told, unqueued_now=False)
             return good
 
         def aired(good: list) -> None:
+            # The pre-shot's commentator call is graded only if the predicting commentator said it: a line
+            # of theirs naming the planned make or miss has to go out. Graded once that line is heard,
+            # withdrawn if it's dropped (a quick stroke cut it). Keyed by player and stamped with the hole
+            # so a stale call (its putt produced no shot event) is discarded at grading rather than graded
+            # against a later hole's putt.
+            pred = getattr(event.hud, "_prediction", None)
+            call = _said_call(good, *pred[:2], english=self.cfg.commentary.language == "en") if pred else None
+            plan.call_line = call
             self.state.record_lines(good)
-            self._write_transcript(good, "preshot", about=(player, *call_at))
-            # The pre-shot (incl. any commentator call) aired; make its prediction gradeable, keyed
-            # by player and stamped with the hole so a stale call (its putt produced no shot event)
-            # is discarded at grading rather than graded against a later hole's putt.
-            if (pred := getattr(event.hud, "_prediction", None)) is not None:
-                self._pending_prediction[pred[2]] = (pred[0], pred[1], self.state.current_hole)
+            self._write_transcript(good, "preshot", about=(player, *call_at), called=call)
+            if call is not None:
+                entry = self._pending_prediction[pred[2]] = (pred[0], pred[1], self.state.current_hole, call)
+
+                def withdraw(who=pred[2], entry=entry) -> None:
+                    if self._pending_prediction.get(who) is entry:
+                        del self._pending_prediction[who]
+                if_dropped(call, withdraw)
 
         spoken = not skip_setup_line and c.preshot
         turn = getattr(event.hud, "_line_turn", None)
@@ -484,6 +522,20 @@ class PreshotMixin:
         self.state.record_lines(lines)
         self._write_transcript(lines, "reaction", impact_seq=impact_seq, after=True)
         return audio
+
+    def _reaction_uncalled(self, plan: FlightPlan, outcome: str, text: str) -> str | None:
+        """Why a pre-written result line holds the booth to a call it never made out loud (the setup
+        line with it was dropped unheard), or None."""
+        lines = [Line(speaker=self.speakers[0], text=text)]
+        if outcome in ("holed", "lip_in") and (reply := plan.reactions.get("holed_reply")):
+            lines.append(Line(speaker=self._reaction_speaker("holed_reply"), text=reply))
+        # Written knowing the call was planned ("You called Derek's putt in"), so any word of a call
+        # needs it heard; the general check below can take that for a quotation of a description. One
+        # still playing isn't heard yet, and this reaction would cut it off.
+        heard = plan.call_line is not None and getattr(plan.call_line, "_speech", None) in (None, "aired")
+        if plan.predicted and not heard and any(_CALL_WORDS.search(l.text) for l in lines):
+            return "leans on the putt call, which was never heard"
+        return next((why for i, l in enumerate(lines) if (why := self._uncalled(l, False, lines[:i]))), None)
 
     def _reaction_speaker(self, outcome: str) -> str:
         """The voice of a pre-written result line: the play-by-play's, except the colour reply to a holed putt."""

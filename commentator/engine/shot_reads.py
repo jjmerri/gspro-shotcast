@@ -12,7 +12,7 @@ from ..carry_model import correct_for_elevation
 from ..facts import to_yards
 from ..flight import point_at
 from ..hud import Hud
-from ..models import Line, Shot
+from ..models import Line, Shot, when_aired
 from ..sources.gspro_log import MATERIAL_TO_LIE, M_TO_YD
 
 
@@ -29,7 +29,7 @@ class ShotReadsMixin:
 
         def told(key=(idx, hole), n=self.gspro.penalties_on(idx, hole)) -> None:
             self._pen_called[key] = max(self._pen_called.get(key, 0), n)
-        said._on_air = told
+        when_aired(said, told, unqueued_now=False)
 
     def _trail_carry(self, player: str | None, entry: tuple) -> None:
         """Add a stroke to the player's trail in shot order, and check against the carry model every full

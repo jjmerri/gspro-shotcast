@@ -50,6 +50,11 @@ class RecentLines(deque):
         super().__init__(*args)
         self.words = WordWatch()
         self.flight: deque[str] = deque(maxlen=8)
+        self.evicted: deque[Line] = deque(maxlen=8)   # trimmed off the front, for forget() to put back
+
+    def clear(self) -> None:
+        super().clear()
+        self.evicted.clear()
 
 
 @dataclass
@@ -70,9 +75,23 @@ class SessionState:
             self.recent_lines.append(line)
             self.recent_lines.words.add(line.text)
         while len(self.recent_lines) > self.recent_lines_max:
-            self.recent_lines.popleft()
+            self.recent_lines.evicted.append(self.recent_lines.popleft())
         if lines:
             self.last_comment_at = time.time()
+
+    def forget(self, line: Line) -> None:
+        """A line dropped before it aired (models.if_dropped): nobody heard it, so it's not a recent line."""
+        recent = self.recent_lines
+        for i, x in enumerate(recent):
+            if x is line:
+                del recent[i]
+                if recent.evicted:   # the line it pushed out comes back
+                    recent.appendleft(recent.evicted.pop())
+                return
+        for i, x in enumerate(recent.evicted):
+            if x is line:
+                del recent.evicted[i]
+                return
 
     def player_shots(self, player: str) -> list[ShotRecord]:
         return [r for r in self.shots if r.player == player]

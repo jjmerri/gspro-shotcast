@@ -829,12 +829,13 @@ def test_a_4_0_out_of_bounds_is_called_on_its_own_shot():
     facts, tag = asyncio.run(Engine._penalty_shot_facts(me, s.fires, drive, [], wait=0))
     assert tag == "in_hazard" and "penalty area" in facts[0]
     # Told only once a line saying it is on air.
-    from commentator.models import Line
+    from commentator.models import Line, queue_line, settle_line
     me._pen_called = {}
     lines = [Line("a", "What a strike."), Line("b", "And that's out of bounds.")]
     Engine._hook_penalty_call(me, lines, s.fire_info(s.fires))
-    assert me._pen_called == {} and not hasattr(lines[0], "_on_air")
-    lines[1]._on_air()
+    assert me._pen_called == {} and not hasattr(lines[0], "_air_hooks")
+    queue_line(lines[1])
+    settle_line(lines[1], True)
     assert me._pen_called == {(0, 1): 1}
     # A clean shot: nothing to say.
     for ev in parse_events(" * ------- Shot Fired! ------- *\nActivePlayer: 0  currentHole: 1  strokes: 1  Previous Score: 2"):
