@@ -20,6 +20,7 @@ ROLES = ("live", "flight", "preshot", "segment", "news", "opener", "closer", "ch
 FULL = frozenset((*ROLES, "minimap", "speak"))
 PRESETS = {"full": FULL, "lite": FULL - {"minimap", "news", "preshot"}}
 AUTH_PAUSED = "Booth authorization paused for 60 seconds (auth_paused)"
+# The cloud sends this exact message with not_in_plan when a free taste needs hardware IDs.
 _TASTE_UPDATE = "Update Shotcast to use the free taste"
 
 
@@ -207,7 +208,10 @@ class CloudAI:
         def send():
             device = self._paired_device()
             if path:
-                return device.request("GET" if path == "/api/sync" else "POST", path, body, before_send=before_send)
+                payload = body
+                if path in ("/api/devices/ai/pass", "/api/devices/ai/holes") and (hardware := cloud.hardware_ids()):
+                    payload = {**(body or {}), "hardware": hardware}
+                return device.request("GET" if path == "/api/sync" else "POST", path, payload, before_send=before_send)
 
         if self.closed or self.stopped:
             raise Quiet("Booth pairing unavailable (not_paired)")
@@ -479,8 +483,7 @@ class CloudAI:
 
     async def _pass(self) -> None:
         try:
-            hardware = await asyncio.to_thread(cloud.hardware_id)
-            data = await self._issue("pass", None, {"hardware": hardware} if hardware else None)
+            data = await self._issue("pass", None)
         except Refusal as exc:
             if exc.code not in ("league_suspended", "ai_off") and not self._auth_failure(exc) and (
                     exc.action == "wait" or exc.code == "not_in_plan"):

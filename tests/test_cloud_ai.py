@@ -98,7 +98,7 @@ def proxy(tmp_path, monkeypatch):
     mock_http(monkeypatch, backend)
     prof = paired(backend)
     monkeypatch.setattr(cloud, "startup", prof)
-    monkeypatch.setattr(cloud, "hardware_id", lambda: None)
+    monkeypatch.setattr(cloud, "hardware_ids", lambda: [])
     monkeypatch.setattr(cloud_booth, "ai_issues", [])
     backend.hook = proxy.device
     proxy.backend = backend
@@ -122,14 +122,18 @@ def profile_config(**settings):
     return cloud.booth_config(Config.model_validate(settings), cloud.startup)
 
 
-@pytest.mark.parametrize("hardware", ["ab" * 32, None])
-async def test_pass_sends_hardware_when_available(proxy, ai, monkeypatch, hardware):
-    monkeypatch.setattr(cloud, "hardware_id", lambda: hardware)
-    await ai.post("line", {}, chat=True)
+@pytest.mark.parametrize("hardware", [["ab" * 32, "cd" * 32], []])
+async def test_first_ticket_and_pass_send_available_hardware(proxy, ai, monkeypatch, hardware):
+    monkeypatch.setattr(cloud, "hardware_ids", lambda: hardware)
+    ai.select("round", 1, 2)
+    await ai.admit()  # a fresh pairing can buy a ticket before its first pass
+    fields = {"hardware": hardware} if hardware else {}
+    assert not proxy.passes and proxy.tickets == [{"round_id": "round", "seq": 1, "players": 2, **fields}]
+    await ai.post("line", {})
     req, = proxy.pass_requests
     assert req.method == "POST"
     if hardware:
-        assert req.headers["content-type"] == "application/json" and json.loads(req.content) == {"hardware": hardware}
+        assert req.headers["content-type"] == "application/json" and json.loads(req.content) == fields
     else:
         assert req.content == b""
     assert req.headers["x-amz-content-sha256"] == hashlib.sha256(req.content).hexdigest()
