@@ -2,7 +2,7 @@ import json
 
 import numpy as np
 
-from ..cloud_ai import CloudAI
+from ..cloud_ai import CloudAI, Quiet, refusal_reason
 from ..config import TTSConfig
 from .base import Audio, TTS
 from .google_tts import PCM_SAMPLE_RATE, _pcm
@@ -39,14 +39,14 @@ class ShotcastTTS(TTS):
                             raise ValueError("Incomplete Shotcast PCM sample")
                         receipt = json.loads(payload)
                         if served is not None:
-                            served.update(billed_chars=receipt["chars"], cost_usd=receipt["cost_usd"])
+                            served.update(billed_chars=int(receipt["chars"]), cost_usd=float(receipt["cost_usd"]))
                         return
                     elif kind == "X":
                         error = json.loads(payload)
-                        raise RuntimeError(f"Shotcast speech: {error['message']} ({error['error']})")
+                        raise Quiet(refusal_reason(error["error"])) from None
                     else:
-                        raise ValueError(f"Unknown Shotcast speech frame {kind!r}")
-        raise ValueError("Shotcast speech stream ended without a terminal frame")
+                        raise ValueError
+        raise Quiet("Incomplete booth speech stream (incomplete_stream)")
 
     async def synthesize(self, text: str, voice: str, instructions: str | None = None) -> Audio:
         parts = [block async for block in self.stream(text, voice, instructions)]

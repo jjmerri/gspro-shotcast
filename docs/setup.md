@@ -35,9 +35,10 @@ code, run it from a clone:
    compares the options.
 
    **Paired with Shotcast Cloud:** skip the provider keys. The booth uses the account's models
-   and Google voices; install the `jev` extra for minimap reads when running from source (the
-   Windows app includes it). If the allowance runs out, check the tray for the reason; shots
-   still record. Pairing does not change the self-hosted configuration.
+   and Google voices; install the `jev` extra for Full-preset minimap reads when running from source
+   (the Windows app includes it). If a hole can't start, check the tray for the reason; shots still
+   record. If the account gains a booth, commentary can start without restarting the PC app.
+   Pairing does not change the self-hosted configuration.
 
 Your `config.yaml`, `.env`, `data/league.json` and `logs/` are gitignored, so `git pull` updates
 the code without touching your league or settings. When a pull changes `pyproject.toml` (new

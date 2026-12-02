@@ -1249,19 +1249,21 @@ class Cloud:
                 r = self._send("POST", "/api/devices/refresh",
                                {"refresh_token": refresh_token},
                           timeout=min(REFRESH_TIMEOUT_S, max(deadline - self.elapsed(), 1.0)))
-            except Unreachable as e:
-                problem = str(e)
+            except Unreachable:
+                problem = "Shotcast Cloud couldn't refresh this PC's pass (unreachable)"
             else:
                 # A 5xx can come from a proxy after the API rotated it, so it's retried like a lost answer.
                 if r.status_code < 500 and r.status_code != 429:
                     break
-                problem = f"Shotcast Cloud couldn't refresh this PC's pass: {_message(r)}"
+                problem = f"Shotcast Cloud couldn't refresh this PC's pass (http_{r.status_code})"
             attempt += 1
             wait = 2.0 * attempt
             if self.elapsed() + wait + 1.0 >= deadline:
                 raise Unreachable(problem)
             self.sleep(wait)
-        _too_old(r)
+        if r.status_code == 426:
+            minimum = r.headers.get(MIN_VERSION_HEADER, "")
+            raise TooOld(minimum if re.fullmatch(r"\d{1,4}(?:\.\d{1,4}){1,3}", minimum) else None)
         try:
             got = r.json()
         except ValueError:
@@ -1270,14 +1272,15 @@ class Cloud:
         # again; any other refusal (a proxy's 401, a code this app doesn't know) keeps it and is
         # tried again later.
         # (the whole refusal, as the API sends it: its code and that it means pairing again)
-        if r.status_code == 401 and isinstance(got, dict) and got.get("error") in REPAIR_CODES \
+        if r.status_code == 401 and isinstance(got, dict) and isinstance(got.get("error"), str) \
+                and got["error"] in REPAIR_CODES \
                 and got.get("action") == "repair" and isinstance(got.get("message"), str):
             refused = Refused(REPAIR)
             refused.code = got["error"]
             raise refused
         got = _tokens(got) if r.status_code == 200 else None
         if got is None or got["device_id"] != self.device.get("device_id"):
-            raise Unreachable(f"Shotcast Cloud didn't refresh this PC's pass (tried again later): {_message(r)}")
+            raise Unreachable("Shotcast Cloud didn't refresh this PC's pass (invalid_refresh)")
         return got
 
     def request(self, method: str, path: str, body: Any = None, headers: dict | None = None,

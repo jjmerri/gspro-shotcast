@@ -119,11 +119,16 @@ or model name, to the AI proxy on the pairing's own host. The account's preset c
 Minimap images travel together for each side read, and speech streams back as it is generated,
 using the booth's `tts.google_voices`. No local provider keys or voice fallbacks are used.
 
-The booth requests a ticket for each confirmed hole and adds places if players join. The opener
-waits for the first tee rather than charging for a setup that might be abandoned. An admitted
-hole can finish even if the allowance runs out. When admission is refused, the tray shows the
-reason and the booth goes quiet for that hole; capture continues. Without a booth allowance at
-startup, the PC starts recording only. Replays do not spend the account's allowance.
+The first shot on a hole confirms play and requests a ticket; a setup or a changed HUD banner
+alone never spends allowance. The ticket counts people playing from the round roster. A shared
+alternate-shot profile counts as one. If a newcomer can't be admitted, the tray says so and
+commentary continues on the existing ticket. If the hole itself is refused, or its call limit
+requires a long wait, the tray explains why the booth is quiet. Shots still record.
+
+If the PC can't check the booth at startup, it records and retries in the background. An account
+without a booth is checked again about every five minutes; commentary can start without a restart.
+Lite omits the Jev minimap, pre-shot vision and news calls. Preset changes take effect on the next
+pass. Replays do not spend the account's allowance.
 
 **Self-hosted (unpaired):** the booth itself always runs on the sim PC; the models and voices it calls can be cloud APIs
 (the default) or run on the PC itself. Everything swappable lives behind one config setting, so

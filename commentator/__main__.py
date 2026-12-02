@@ -41,31 +41,32 @@ def _overlay_wanted(cfg: Config) -> bool:
     return cfg.overlay.enabled and cfg.source.type != "replay"
 
 
-def _build_engine(cfg: Config):
-    if cfg.llm.live.provider == "shotcast":
-        from . import cloud, cloud_booth
-        from .cloud_ai import CloudAI
-        from .store import SeasonCopyFailed
+async def _open_paired_engine(cfg: Config):
+    from . import cloud, cloud_booth
+    from .cloud_ai import CloudAI, Quiet
+    from .store import SeasonCopyFailed
 
-        if cfg.source.type == "replay":
-            return _build_recording_engine(cfg, unavailable="Cloud allowances are for live holes, not replays")
-        if cfg.commentary.enabled or _overlay_wanted(cfg):
+    if cfg.source.type == "replay":
+        return _build_recording_engine(cfg, unavailable="Cloud allowances are for live holes, not replays")
+    if cfg.commentary.enabled or _overlay_wanted(cfg):
+        try:
+            ai = CloudAI(cloud.startup)
             try:
-                ai = CloudAI.open(cloud.startup)
-                cloud_booth.set_ai_issue(None)
-                try:
-                    return _build_paired_engine(cfg, ai)
-                except Exception:
-                    ai.device.http.close()
-                    raise
-            except SeasonCopyFailed:
+                return _build_paired_engine(cfg, ai)
+            except BaseException:
+                await ai.close()
                 raise
-            except Exception as exc:
-                reason = f"Shotcast booth unavailable: {exc}"
-                cloud_booth.set_ai_issue(reason)
-                logging.getLogger("commentator").warning("%s; recording only", reason)
-                return _build_recording_engine(cfg, unavailable=reason)
-        return _build_recording_engine(cfg)
+        except SeasonCopyFailed:
+            raise
+        except Exception as exc:
+            reason = str(exc) if isinstance(exc, Quiet) else "Shotcast booth unavailable (startup_failed)"
+            cloud_booth.set_ai_issue(reason)
+            logging.getLogger("commentator").warning("%s; recording only", reason)
+            return _build_recording_engine(cfg, unavailable=reason)
+    return _build_recording_engine(cfg)
+
+
+def _build_engine(cfg: Config):
     if cfg.source.type == "replay":
         return _build_live_engine(cfg) if cfg.commentary.enabled else _build_recording_engine(cfg)
     # Commentary on, or off but switchable on from the overlay: build the real clients. If they can't
@@ -119,20 +120,19 @@ def _build_recording_engine(cfg: Config, unavailable: str | None = None):
 
 def _build_paired_engine(cfg: Config, ai):
     from .cloud_ai import ROLES
-    from .engine.paired import PairedEngine
+    from .engine.paired import PairedEngine, PairedSpeech
     from .league import League
     from .llm import build_llm
     from .screen import Screen
     from .sources import build_source
-    from .speech import SpeechQueue
     from .tts import build_tts
 
     clients = {f"{role}_llm": build_llm(getattr(cfg.llm, role), ai=ai) for role in ROLES}
     return PairedEngine(
         ai=ai, cfg=cfg, league=League.load(cfg.league_file), source=build_source(cfg),
-        **clients, round_llm=clients["segment_llm"], speech=SpeechQueue(cfg, build_tts(cfg.tts, ai=ai)),
+        **clients, round_llm=clients["segment_llm"], speech=PairedSpeech(cfg, build_tts(cfg.tts, ai=ai)),
         screen=Screen(cfg.screen) if cfg.screen.ocr or cfg.screen.send_images else None,
-        store=_store(cfg), health=_health(cfg),
+        store=_store(cfg), health=_health(cfg), commentary_unavailable="Checking booth allowance",
     )
 
 
@@ -281,7 +281,7 @@ async def _run_booth(cfg: Config) -> None:
 
     tidy(cfg)   # (paired: the profile's old logs go; self-hosted or replaying, nothing)
     try:
-        engine = _build_engine(cfg)
+        engine = await _open_paired_engine(cfg) if cfg.llm.live.provider == "shotcast" else _build_engine(cfg)
     except SeasonCopyFailed as e:
         _booth_says(f"The booth didn't start: {e}", BOOTH_STOPPED)
         sys.exit(BOOTH_STOP_CODE)
