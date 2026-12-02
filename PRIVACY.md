@@ -32,6 +32,7 @@ key. When on, they send this:
 | Jev minimap reads (`minimap.provider: jev`) | TypeSafe, directly or through OpenRouter | A crop of GSPro's minimap |
 | Sharing the stats page (`publish`) and S3 backups (`backup.s3`) | Your own Amazon S3 bucket | The stats page, and copies of the season database |
 | The live stream (`live`) | Your own Amazon S3 bucket | What your OBS scene outputs (normally GSPro's screen and the PC's sound, the booth's voices too) while a round is on (or when started by hand from the tray), with each round's course and players, so the page can replay whole rounds. Ordinary replays are deleted after `live.keep_days` (7 by default; 0 deletes as it plays); league replays and highlights can be kept longer, up to the season. `live.local_keep_days` controls the copy on the PC. Its setup downloads OBS Studio from GitHub |
+| Live chat on the stats page | Your own Amazon DynamoDB table | Viewers' names and messages |
 | Phone alerts for viewers (the stats page's alerts) | The push service of each subscribed browser (Apple, Google, Mozilla) | Encrypted round notifications to the phones that subscribed |
 | Phone alerts (`notify`) | ntfy.sh (or your ntfy server) | Health messages (for example "screen read failing") |
 | Squabbit handicaps (`squabbit`) | Squabbit (Google Firebase) | Your Squabbit login; it reads your league's handicaps and, only if the players say yes on the sim, posts their league scores and closest-to-the-pin marks to the week's card |
