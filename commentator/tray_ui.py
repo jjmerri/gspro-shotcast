@@ -409,6 +409,8 @@ CONFIG_FIELDS: list[tuple[str, str, tuple[str, ...], str, str]] = [
     ("Booth", "Badge size", ("overlay", "scale"), "float", "1.0 is the standard size."),
     ("Booth", "Language", ("commentary", "language"), "choice:en|fr|es|de|it|pt|nl",
      "What the booth speaks: en English, fr French, es Spanish, de German, it Italian, pt Portuguese, nl Dutch."),
+    ("Booth", "Tone", ("commentary", "tone"), "choice:broadcast|roast|adults",
+     "Friendly broadcast, a roast of the golf, or late-night humor. Use adults only for adults-only leagues and venues."),
     ("Booth", "Play-by-play commentator", ("personas", "pbp", "name"), "text", ""),
     ("Booth", "Colour commentator", ("personas", "color", "name"), "text", ""),
     ("Booth", "Voices", ("tts", "provider"), "choice:openai|google|azure",

@@ -595,6 +595,7 @@ class CommentaryConfig(BaseModel):
     # language; the checks that read a line's words for mistakes only understand English, so in
     # another language they mostly let lines through. League-file pronunciations apply as written.
     language: Language = "en"
+    tone: Literal["broadcast", "roast", "adults"] = "broadcast"
     # News, trivia and score asides tell a whole story in one line, so they get more room; at 18
     # most lines ran over and were retried or dropped.
     aside_max_words: int = 30

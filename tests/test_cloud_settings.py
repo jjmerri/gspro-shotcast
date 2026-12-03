@@ -152,7 +152,8 @@ def test_the_chat_goes_with_the_stream_unless_the_document_turns_it_off(booth):
 
 
 @pytest.mark.parametrize("bad", [{"personas": {}}, {"tts": {"voices": {}}}, {"tts": {"openai_voices": {}}},
-                                 {"tts": {"google_voices": {}}}, {"tts": {"azure_voices": {}}}])
+                                 {"tts": {"google_voices": {}}}, {"tts": {"azure_voices": {}}},
+                                 {"commentary": {"tone": "unknown"}}])
 def test_a_document_the_booth_couldnt_run_is_refused_and_the_last_good_stays(booth, bad):
     prof, b = booth
     with pytest.raises(cloud_settings.Bad):
@@ -360,13 +361,15 @@ async def test_a_new_document_is_taken_up_as_the_next_round_is_picked_never_befo
     tts = e.cfg.tts
     _keep(tmp_path / "logs", 2, {"personas": {"pbp": {"name": "Ian", "style": "calm"},
                                               "color": {"name": "Rex", "style": "wry"}},
-                                 "commentary": {"language": "es"}, "tts": {"openai_voices": {"pbp": "sage"}},
+                                 "commentary": {"language": "es", "tone": "adults"}, "tts": {"openai_voices": {"pbp": "sage"}},
                                  "news": {"enabled": True, "per_nine": 1}}, BOUND)
     # (a sync kept it mid-round: nothing changes till the next round is picked)
     assert e.cfg.commentary.language == "fr" and "Rex" not in e._persona_names and e.news is None
+    assert "not a roast" in e._system_practice
     e._pick_round(["MikeD", "Sarah"], "Pebble Beach")
     assert e._web_settings["revision"] == 2
     assert e.cfg.commentary.language == "es" and e.speakers == ["pbp", "color"] and "Rex" in e._persona_names
+    assert "late-night clubhouse act" in e._system_practice
     assert "Rex" in e._system_practice and set(e.schema["properties"]["lines"]["items"]["properties"]["speaker"]["enum"]) \
         == {"pbp", "color"}
     assert e.cfg.tts is tts and tts.openai_voices == {"pbp": "sage"}   # (the voice reads the same object)

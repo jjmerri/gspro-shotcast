@@ -120,6 +120,37 @@ def test_tts_active_voices_follows_the_provider():
     assert TTSConfig(provider="google").active_instructions == {}
 
 
+def test_default_and_explicit_broadcast_keep_the_cached_system_prompt():
+    from hashlib import sha256
+    from commentator.prompts import system_prompt
+
+    league = League({})
+    prompt = system_prompt(Config(), league)
+    # Fingerprint of the full UTF-8 prompt before tone was configurable.
+    assert sha256(prompt.encode()).hexdigest() == "78b8d23cc223e25d388489b1ca629de1229692e88fba12f4c69fc9496c1c58af"
+    assert system_prompt(Config.model_validate({"commentary": {"tone": "broadcast"}}), league) == prompt
+
+
+@pytest.mark.parametrize(("tone", "style", "limit"), [
+    ("roast", "give good shots grudging respect", "never a person's body, looks, family or identity, and never swear"),
+    ("adults", "mild swearing (damn, hell, ass, crap)", "Nothing sexual about any real person"),
+])
+def test_booth_tone_replaces_the_broadcast_instruction(tone, style, limit):
+    from commentator.prompts import system_prompt
+
+    cfg = Config.model_validate({"commentary": {"tone": tone}})
+    prompt = system_prompt(cfg, League({}))
+    assert style in prompt and limit in prompt
+    assert "not a roast" not in prompt
+
+
+def test_unknown_commentary_tone_is_refused():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match=r"commentary\.tone"):
+        Config.model_validate({"commentary": {"tone": "unknown"}})
+
+
 def test_the_booth_speaks_the_configured_language():
     from commentator.engine import TREE_CALLS_BY_LANGUAGE
     from commentator.models import Line

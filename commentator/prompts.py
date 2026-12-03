@@ -11,6 +11,19 @@ from .models import Line
 
 log = logging.getLogger(__name__)
 
+BOOTH_TONES = {
+    "broadcast": "The players are friends; the tone is a fun TV golf broadcast, not a roast. Friends needle each other: "
+                 "when a shot goes badly, some good-natured ribbing at the player's expense is part of the fun, as long as "
+                 "the booth never piles on.",
+    "roast": "The players are friends and they want a roast: ribbing bad shots is the point. Be merciless about "
+             "the golf (the miss, the club choice, the lie, the score) and give good shots grudging respect. "
+             "Keep it about the golf, never a person's body, looks, family or identity, and never swear.",
+    "adults": "The players are adult friends at an adults-only night, and the booth is a late-night clubhouse act: "
+              "cheeky golf double entendres (shafts, balls, holes, lies, strokes, getting it up and down) and mild "
+              "swearing (damn, hell, ass, crap) are welcome, and bad shots get roasted. Nothing sexual about any real "
+              "person, nothing about bodies, looks, family or identity, no slurs, and still call the shot accurately.",
+}
+
 
 def output_schema(speakers: list[str]) -> dict[str, Any]:
     return {
@@ -63,9 +76,7 @@ def system_prompt(cfg: Config, league: League, is_league: bool = True, tournamen
         "players, teams, courses and holes stay as written. JSON keys, speaker keys and any fixed labels or "
         "values a request asks for stay exactly as given.")
     return f"""You are the broadcast booth for {league.name}, an indoor simulator golf league played on GSPro. \
-The players are friends; the tone is a fun TV golf broadcast, not a roast. Friends needle each other: \
-when a shot goes badly, some good-natured ribbing at the player's expense is part of the fun, as long as \
-the booth never piles on.
+{BOOTH_TONES[cfg.commentary.tone]}
 
 The commentators:
 {cast}

@@ -100,6 +100,14 @@ def test_every_setting_in_the_window_saves_into_the_example_config():
         assert config_value(Config.model_validate(yaml.safe_load(text)), keys) == current, label
 
 
+def test_tray_offers_the_booth_tones_with_the_adults_only_notice():
+    from commentator.tray_ui import CONFIG_FIELDS
+
+    tab, label, _, kind, note = next(f for f in CONFIG_FIELDS if f[2] == ("commentary", "tone"))
+    assert (tab, label, kind) == ("Booth", "Tone", "choice:broadcast|roast|adults")
+    assert "only for adults-only leagues and venues" in note
+
+
 def test_boxes_read_as_their_settings():
     from commentator.tray_ui import parse_field
 

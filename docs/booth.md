@@ -242,6 +242,15 @@ The log says which voice each round got, e.g. `Voice switched google -> azure fo
 ~54,000 chars: 18 holes x 2 players x 1500; free left: google 30,000 chars, azure 450,000 chars)`.
 Every provider listed needs its key in `.env`; the booth won't start without them.
 
+### Commentary tone
+
+Set `commentary.tone` in `config.yaml` or **Settings > Booth > Tone** in the tray.
+`broadcast` (the default) keeps the friendly TV booth. `roast` lets the commentators go after
+bad shots and club choices without swearing or making it personal. `adults` adds golf double
+entendres and mild swearing, only for adults-only leagues and venues. None of these changes
+chat moderation. A paired booth takes up a tone saved in its cloud settings at startup or
+between rounds, never mid-round.
+
 ### Languages
 
 `commentary.language` (the tray's Settings > Booth > Language) sets what the booth speaks: `en`
