@@ -388,6 +388,8 @@ def test_tournament_rounds_are_their_own_context(tmp_path):
     with stats_web.connect(path) as ro:
         s = stats_web.summary(ro)
         assert (s["has_league"], s["has_tournament"]) == (False, True)   # the filter shows, without League
+        assert [stats_web.player(ro, p, "tournament")["shots"] for p in ("Ann", "Bob")] == [0, 1]
+        assert [stats_web.player(ro, p, "practice")["shots"] for p in ("Ann", "Bob")] == [1, 0]
 
 
 def test_a_shot_left_out_drops_out_of_the_stats_but_stays_in_its_hole(tmp_path):
@@ -852,9 +854,6 @@ def test_only_local_round_edits_trigger_a_publish(tmp_path):
                                                              headers={"Content-Type": kind, **headers}))
     try:
         assert json.loads(urllib.request.urlopen(base + "/latest.json").read())["local"] is True
-        with pytest.raises(urllib.error.HTTPError) as e:
-            urllib.request.urlopen(base + "/api/shots")
-        assert e.value.code == 404
         with pytest.raises(urllib.error.HTTPError) as e:
             post({"left_out": False, "ts": 0}, url="/api/shots/1/left-out")
         assert e.value.code == 404

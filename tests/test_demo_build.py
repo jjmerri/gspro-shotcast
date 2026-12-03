@@ -3,6 +3,7 @@ names a player outside the made-up set isn't published."""
 import importlib.util
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -84,16 +85,54 @@ def test_a_case_variant_is_not_a_shown_name(build, tmp_path):
     assert build.unknown_players(one_table(tmp_path / "b.db", "rounds", "team", "MIKE AND TONY")) == {"MIKE AND TONY"}
 
 
-@pytest.mark.parametrize("where", ["data/0123456789abcdef0123.db", "v/20261201-000000.000000-abcdef/stats.db"])
-def test_upload_refuses_a_site_database_with_an_unknown_player(build, tmp_path, monkeypatch, where):
-    site = tmp_path / "site"
-    (site / where).parent.mkdir(parents=True)
-    season(site / where, build.SHOWN, "Yara Unlisted")
-    monkeypatch.setattr(build, "SITE", site)
-    monkeypatch.setattr(build, "SOURCE", tmp_path / "none.db")
+@pytest.fixture
+def standalone_upload(build, tmp_path, monkeypatch):
+    monkeypatch.setattr(build, "SITE", tmp_path / "site")
+    monkeypatch.setattr(build, "SOURCE", tmp_path / "absent.db")
+    monkeypatch.setattr(build, "stack_outputs", lambda: pytest.fail("guard did not stop the upload"))
+    return build.upload
 
-    def reached():
-        raise AssertionError("upload went on to the bucket")
-    monkeypatch.setattr(build, "stack_outputs", reached)
+
+def test_standalone_upload_refuses_names_in_an_exported_year_file(build, tmp_path, standalone_upload):
+    from commentator import stats_site
+    from commentator.store import Store
+
+    path, site = tmp_path / "season.db", build.SITE
+    with closing(Store(str(path))) as store, store.db as db:
+        db.execute("INSERT INTO rounds (session_id, ended_at, date, course, side, players, holes)"
+                   " VALUES (1, 100, '2026-10-01', 'Pebble', 'Round Unlisted', '[\"Round Unlisted\"]', 1)")
+        db.execute("INSERT INTO shots (session_id, ts, player, course, hole, shot_number, start_x, start_z, is_putt)"
+                   " VALUES (1, 90, 'Replay Unlisted', 'Pebble', 'Hole 1, par 4', 1, 0, 1, 0)")
+        shot = db.execute("INSERT INTO shots (session_id, ts, player, is_putt) VALUES (1, 200, 'Transcript Unlisted', 0)").lastrowid
+        db.execute("INSERT INTO lines (session_id, ts, shot_id, speaker, kind, text)"
+                   " VALUES (1, 200, ?, 'pbp', 'shot', 'Nice shot.')", (shot,))
+    stats_site.build(path, site, names={"pbp": "Announcer"})
+    [year] = json.loads((site / "latest.json").read_text())["data"]
+    assert build.unknown_players(site / year["file"]) == {"Replay Unlisted", "Transcript Unlisted", "Round Unlisted"}
     with pytest.raises(SystemExit, match="outside SHOWN_PLAYERS"):
-        build.upload()
+        standalone_upload()
+
+
+def test_standalone_upload_refuses_a_name_only_in_a_practice_record(build, tmp_path, standalone_upload):
+    from commentator import stats_site
+    from commentator.store import Store
+
+    path, site = tmp_path / "season.db", build.SITE
+    with closing(Store(str(path))) as store, store.db as db:
+        db.execute("INSERT INTO shots (session_id, ts, player, is_putt, club, shot_number, lie_before, total_yards)"
+                   " VALUES (1, 200, 'Practice Unlisted', 0, 'DR', 1, 'tee', 250)")
+    version = stats_site.build(path, site)
+    [year] = json.loads((site / "latest.json").read_text())["data"]
+    assert not build.unknown_players(site / year["file"])
+    assert build._unknown_summary_players(site / "v" / version / "summary-all.json") == {"Practice Unlisted"}
+    with pytest.raises(SystemExit, match="outside SHOWN_PLAYERS"):
+        standalone_upload()
+
+
+@pytest.mark.parametrize("where", ["data/0123456789abcdef0123.db", "v/20261201-000000.000000-abcdef/stats.db"])
+def test_upload_refuses_a_site_database_with_an_unknown_player(build, standalone_upload, where):
+    path = build.SITE / where
+    path.parent.mkdir(parents=True)
+    one_table(path, "pub_shot", "player", "Yara Unlisted")   # a published file from before the Shots tab was removed
+    with pytest.raises(SystemExit, match="outside SHOWN_PLAYERS"):
+        standalone_upload()

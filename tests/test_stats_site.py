@@ -43,10 +43,13 @@ def test_published_transcripts_match_the_live_queries(tmp_path):
     version = stats_site.build(path, tmp_path / "site", names)
     vdir = tmp_path / "site" / "v" / version
     assert json.loads((tmp_path / "site" / "latest.json").read_text())["version"] == version
-    for name in ("all", "league", "practice"):
+    for name in ("all", "league", "tournament", "practice"):
         body = json.loads((vdir / f"summary-{name}.json").read_text())
         assert body["context"] == name and body["db"]["name"] == "season.db"
+        assert "filters" not in body
     with closing(stats_web.connect(path)) as src, closing(sqlite3.connect(_data_file(tmp_path / "site"))) as pub:
+        tables = {t for (t,) in pub.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert tables.isdisjoint({"pub_shot", "pub_shot_json"})
         for sid in (1, 2):
             got = json.loads(pub.execute("SELECT json FROM pub_transcript WHERE session_id = ?", (sid,)).fetchone()[0])
             assert got == A.transcript(src, sid, names) and got[0]["name"] == "Nigel"
