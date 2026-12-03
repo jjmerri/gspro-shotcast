@@ -1,5 +1,5 @@
 """Season analytics for the stats page: strokes gained, gapping, typical miss, recovery, trends,
-course and hole difficulty, highlights, the shot log and broadcast transcript, and booth stats.
+course and hole difficulty, highlights, broadcast transcripts, and booth stats.
 
 Everything reads the booth's season database (store.py's schema) through a read-only connection.
 Shots are taken the way the booth's own stats take them: mulligans and unattributed strokes are left
@@ -14,7 +14,6 @@ from collections import Counter, defaultdict
 from typing import Any, Callable
 
 from . import night_totals as N
-from . import shot_shape
 from .round_record import reuse
 from .store import DRIVE_SQL
 
@@ -557,43 +556,6 @@ def _collect_phrases(db: sqlite3.Connection, ns: "N.Nights", on_air: set[str]) -
                 else:
                     got[0] += 1
                     got[1] = min(got[1], (r["id"], i))
-    return out
-
-
-def shot_log(db: sqlite3.Connection, context: str | None = None, *, player: str | None = None,
-             date: str | None = None, course: str | None = None, club: str | None = None,
-             lie: str | None = None, limit: int = 500, sessions: list[int] | None = None) -> list[dict]:
-    """Shots, newest first, each with what the booth said about it. `sessions`: only theirs."""
-    where, args = ["1=1"], []
-    if sessions is not None:
-        where.append("shots.session_id IN (SELECT value FROM json_each(?))")
-        args.append(json.dumps(list(sessions)))
-    for col, val in (("player", player), ("date", date), ("course", course), ("club", club), ("lie_before", lie)):
-        if val:
-            where.append(f"{'sessions.' if col == 'date' else 'shots.'}{col} = ?")
-            args.append(val)
-    rows = db.execute(
-        "SELECT shots.id, shots.ts, sessions.date, shots.session_id, shots.player, shots.course, shots.hole, shot_number, club,"
-        " is_putt, lie_before, lie_after, ROUND(to_pin_yards, 1) AS to_pin, ROUND(finish_yards, 1) AS finish,"
-        " ROUND(COALESCE(carry_raw_tile_yards, carry_raw)) AS carry, ROUND(total_yards) AS total, ball_speed,"
-        " club_speed, launch_angle, total_spin, spin_axis, start_direction, outcome, mulligan, left_out, fmt,"
-        " handed, COALESCE(carry_game_yards, carry_raw_tile_yards, carry_raw) AS flight"
-        " FROM shots JOIN sessions ON sessions.id = shots.session_id WHERE " + " AND ".join(where)
-        + _ctx(context, "shots") + " ORDER BY shots.ts DESC, shots.id DESC LIMIT ?",
-        (*args, limit)).fetchall()
-    out = [dict(r) for r in rows]
-    for r in out:
-        r["shape"] = shot_shape.shape(r["start_direction"], r["spin_axis"], r.pop("flight"), bool(r["is_putt"]), r.pop("handed"))
-    if out:
-        ids = [r["id"] for r in out]
-        said: dict[int, list] = defaultdict(list)
-        for chunk in range(0, len(ids), 500):
-            part = ids[chunk:chunk + 500]
-            for ln in db.execute(f"SELECT shot_id, speaker, kind, text FROM lines WHERE shot_id IN ({','.join('?' * len(part))})"
-                                 " ORDER BY ts, id", part):
-                said[ln["shot_id"]].append({"speaker": ln["speaker"], "kind": ln["kind"], "text": ln["text"]})
-        for r in out:
-            r["lines"] = said.get(r["id"], [])
     return out
 
 

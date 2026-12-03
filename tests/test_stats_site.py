@@ -37,7 +37,7 @@ def _data_file(site):
     return site / entry["file"]
 
 
-def test_published_shots_and_transcripts_match_the_live_queries(tmp_path):
+def test_published_transcripts_match_the_live_queries(tmp_path):
     path = _season(tmp_path)
     names = {"pbp": "Nigel"}
     version = stats_site.build(path, tmp_path / "site", names)
@@ -47,17 +47,6 @@ def test_published_shots_and_transcripts_match_the_live_queries(tmp_path):
         body = json.loads((vdir / f"summary-{name}.json").read_text())
         assert body["context"] == name and body["db"]["name"] == "season.db"
     with closing(stats_web.connect(path)) as src, closing(sqlite3.connect(_data_file(tmp_path / "site"))) as pub:
-        filters = [{}, {"club": "DR"}, {"player": "Bob", "lie": "tee"}, {"date": "2026-10-17", "course": "Riviera"},
-                   {"club": "nope"}]
-        for context, f in itertools.product((None, "league", "practice"), filters):
-            sql, args = stats_site.shot_query(context, f, limit=5)
-            got = [json.loads(r[0]) for r in pub.execute(sql, args)]
-            assert got == A.shot_log(src, context, limit=5, **f), (context, f)
-        everything = A.shot_log(src, None, limit=-1)
-        for lo, hi in (("2026-10-17", None), (None, "2026-10-16"), ("2026-10-17", "2026-10-17"), ("2027-01-01", None)):
-            sql, args = stats_site.shot_query(None, {"from": lo, "to": hi}, limit=-1)
-            want = [s["id"] for s in everything if (not lo or s["date"] >= lo) and (not hi or s["date"] <= hi)]
-            assert [json.loads(r[0])["id"] for r in pub.execute(sql, args)] == want, (lo, hi)
         for sid in (1, 2):
             got = json.loads(pub.execute("SELECT json FROM pub_transcript WHERE session_id = ?", (sid,)).fetchone()[0])
             assert got == A.transcript(src, sid, names) and got[0]["name"] == "Nigel"
@@ -319,11 +308,6 @@ def test_shots_are_put_in_the_round_that_ended_next_on_their_course(tmp_path):
         # Bob's side counts as his round even with no tracked shots; Ann's shots put her in both sides' rounds
         assert {r["id"]: r["players"] for r in stats_web.rounds(ro) if r["id"] != kapalua} == {ann: ["Ann"], bob: ["Ann", "Bob"], riviera: ["Ann"]}
     db.close()
-    site = tmp_path / "site"
-    stats_site.build(path, site)
-    with closing(sqlite3.connect(_data_file(site))) as pub:
-        sql, args = stats_site.shot_query(None, {"round": str(ann)})
-        assert sorted(json.loads(r[0])["id"] for r in pub.execute(sql, args)) == [before_restart, after_restart]
 
 
 def test_each_player_gets_a_file_of_just_their_courses_highlights_and_records(tmp_path):

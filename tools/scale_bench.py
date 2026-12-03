@@ -115,21 +115,18 @@ def _timed(label: str, fn) -> float:
 
 
 def _edit_a_round(db_path: Path) -> None:
-    """Leave a shot of the latest finished round out of the stats, as an edit from the page does."""
+    """Toggle the latest settled round's exclusion, as an edit from the page does."""
     with contextlib.closing(sqlite3.connect(db_path)) as db:
-        ids = [r[0] for r in db.execute(
-            "SELECT s.id FROM shots s JOIN round_records rr ON rr.uuid = s.record_uuid"
-            " WHERE rr.kind = 'round' AND rr.state = 'finished' AND s.excluded = 0 AND s.attributed = 1"
-            " AND s.mulligan = 0 AND s.left_out = 0"
-            " AND EXISTS (SELECT 1 FROM rounds r WHERE r.round_uuid = rr.uuid AND r.excluded = 0)"
-            " ORDER BY s.ts DESC LIMIT 2000")]
-    for sid in ids:
+        rounds = db.execute(
+            "SELECT MIN(id), MAX(ended_at), MAX(excluded) FROM rounds WHERE round_uuid IS NOT NULL"
+            " GROUP BY round_uuid HAVING MAX(excluded) != ? ORDER BY MAX(ended_at) DESC", (stats_web.DELETED,)).fetchall()
+    for rid, ended, excluded in rounds:
         try:
-            if stats_web.set_left_out(db_path, sid, True):
+            if stats_web.set_round_excluded(db_path, rid, ended, not excluded):
                 return
         except stats_web.RoundInPlay:
             continue
-    raise SystemExit("no shot could be left out")
+    raise SystemExit("no settled round could be edited")
 
 
 def run(db_in: str) -> None:

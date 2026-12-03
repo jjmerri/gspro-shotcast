@@ -79,18 +79,15 @@
   .grid2 > div { min-width:0; }
   .grid2 td:first-child { white-space:normal; text-align:left; }
   .hint { cursor:help; text-decoration:underline dotted; text-underline-offset:3px; }
-  .scorecard td, .scorecard th, .detail .scorecard td { text-align:center; padding:5px 6px; min-width:30px; }
-  .scorecard td:first-child, .scorecard th:first-child, .detail .scorecard td:first-child { text-align:left; }
+  .scorecard td, .scorecard th { text-align:center; padding:5px 6px; min-width:30px; }
+  .scorecard td:first-child, .scorecard th:first-child { text-align:left; }
   .s { display:inline-block; text-align:center; min-width:24px; padding:1px 4px; border-radius:4px; }
   .s.eagle { background:var(--eagle); color:#111; border-radius:50%; }
   .s.birdie { border:2px solid var(--birdie); border-radius:50%; }
   .s.bogey { border:2px solid var(--bogey); }
   .s.double { background:var(--double); color:#e6efe9; }
   .tag { font-size:11px; padding:1px 6px; border-radius:10px; border:1px solid var(--line); color:var(--dim); margin-left:6px; }
-  .detail td { background:var(--deep); padding:12px 14px; text-align:left; white-space:normal; }
   h3.rsum { font-size:13px; margin:16px 0 8px; color:var(--dim); text-transform:uppercase; letter-spacing:.6px; }
-  .detail .cards { grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:8px; }
-  .detail .card { padding:8px 10px; }
   .moments { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:8px 16px; margin:8px 0; }
   .reelmoments { margin:8px 0; padding-left:22px; } .reelmoments li { margin:4px 0; }
   .bar { height:8px; background:var(--line); border-radius:4px; overflow:hidden; min-width:80px; }
@@ -151,7 +148,6 @@
   .empty { color:var(--dim); padding:10px 0; }
   .controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:8px 0 14px; }
   select { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; }
-  input[type=date] { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 6px; font:inherit; color-scheme:dark; }
   button.link { background:none; border:none; color:var(--accent); cursor:pointer; font:inherit; padding:0; }
   .scorecard button.link.on { text-decoration:underline; font-weight:700; }
   .scorecard .nine { background:rgba(255,255,255,.04); font-weight:600; }
@@ -173,8 +169,6 @@
   .sv-side { flex:1 1 340px; min-width:0; }
   .sv-side svg { width:100%; height:auto; display:block; }
   .sv-slow { position:absolute; top:8px; left:10px; font-weight:700; font-size:13px; color:#ffd54a; text-shadow:0 1px 3px #000; pointer-events:none; }
-  .chip { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--accent); border-radius:999px; padding:4px 6px 4px 12px; background:var(--raised); }
-  .chip button { background:none; border:none; color:var(--dim); cursor:pointer; font:inherit; padding:0 4px; }
   .charts { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:12px; }
   .chart { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
   .chart svg { width:100%; height:auto; max-height:170px; display:block; }
@@ -221,7 +215,6 @@
   .home .card.go { cursor:pointer; } .home .card.go:hover { border-color:var(--accent); }
   .controls select { max-width:100%; }
   .more { margin:10px 0; }
-  .narrow { display:none; }
   @media (max-width: 800px) {
     /* The header scrolls away except its last row, the tabs: one row that swipes sideways, pinned at
        the top (--pin, set by pinTabs, is minus the height above the tabs). */
@@ -234,13 +227,7 @@
     header nav button { flex:none; }
     main { padding:10px 12px 40px; }
     table { display:block; overflow-x:auto; }
-    /* Phones: a table's secondary columns go (.wide); what they said is in the row's detail (.narrow). */
-    .wide { display:none; }
-    .narrow { display:block; }
     .rounds td.l { white-space:normal; min-width:84px; }
-    .shots td.l { white-space:normal; }
-    .shots td:first-child { min-width:150px; }
-    .shots th, .shots td { padding:7px 5px; }
     th, td { padding:7px 7px; }
     .grid2 { grid-template-columns:1fr; }
     .line { grid-template-columns:80px 1fr; }
@@ -258,7 +245,7 @@
     <button data-ctx="tournament">Tournament</button>
     <button data-ctx="practice">Practice</button>
   </div>
-  <select id="me" data-me title="Show one player's rounds, shots and stats (remembered on this device)"></select>
+  <select id="me" data-me title="Show one player's rounds and stats (remembered on this device)"></select>
   <button id="appbtn" hidden></button>
   <div class="meta" id="meta"></div>
 </header>
@@ -269,10 +256,10 @@
 <script>
 // The page's views, in five sections (the header's tabs); a section with more than one view has its
 // own row of tabs. A round's page and a player's page sit in Rounds and Players, reached from a row.
-const SECTIONS = [["home", "Home", ["home"]], ["rounds", "Rounds", ["rounds", "courses", "shots"]],
+const SECTIONS = [["home", "Home", ["home"]], ["rounds", "Rounds", ["rounds", "courses"]],
                   ["players", "Players", ["players", "versus", "highlights"]], ["watch", "Watch", ["live", "vods"]],
                   ["shed", document.querySelector('meta[name="more-tab"]').content, ["schedule", "broadcasts", "booth"]]];
-const VIEWS = { home: "Home", rounds: "Rounds", courses: "Courses", shots: "Shots", round: "Round", players: "Players",
+const VIEWS = { home: "Home", rounds: "Rounds", courses: "Courses", round: "Round", players: "Players",
                 player: "Player", versus: "Head-to-head", highlights: "Records", live: "Live", vods: "Round replays",
                 schedule: "Schedule", broadcasts: "Broadcasts", booth: "Booth" };
 const PAGES = { round: "rounds", player: "players" };
@@ -280,16 +267,14 @@ const sectionOf = v => PAGES[v] || SECTIONS.find(s => s[2].includes(v))[0];
 const PERIODS = [["3m", "3 months"], ["6m", "6 months"], ["9m", "9 months"], ["1y", "1 year"], ["all", "All time"]];
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
                 set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
-// The shots filter in a link; `who` is the Shots tab's own player filter, not the picked player.
-const SHOT_LINK_KEYS = ["round", "from", "to", "course", "club", "lie", "who"];
 const state = { tab: "home", ctx: "", data: null, player: null, me: "", mine: null, lastView: {},
                 seen: Number(store.get("shotcast.seen")) || 0, hcpClean: store.get("shotcast.hcpclean") === "1",
-                round: null, roundGroup: null, sort: {}, more: {}, course: null, versus: [null, null], shotFilter: {}, shots: null, shotOpen: null,
+                round: null, roundGroup: null, sort: {}, more: {}, course: null, versus: [null, null],
                 session: null, transcript: null, transcriptFor: null, replays: {}, details: {}, readFrom: null, replayHole: null, replayOnly: false, shotView: null,
                 vods: undefined, vodsAll: null, clips: undefined, vod: null, schedule: undefined, period: null };
 
-// A link holds the view: #view?player=…&ctx=… and the view's own keys (hashFor): a shots filter and an
-// open shot, a round and hole, a course, a head-to-head pair, a player, a session, a video and a time
+// A link holds the view: #view?player=…&ctx=… and the view's own keys (hashFor): a round and hole,
+// a course, a head-to-head pair, a player, a session, a video and a time
 // in it. Read when the page opens and again on Back/Forward; true when the data needs loading again.
 function applyHash() {
   const [view, query] = location.hash.slice(1).split("?");
@@ -303,17 +288,6 @@ function applyHash() {
   // Older links: a round opened on Rounds, a profile under Players.
   if (view === "rounds" && num("round")) state.tab = "round";
   if (view === "players" && q.get("show") && !state.me) state.tab = "player";
-  if (state.tab === "shots") {
-    const f = {};
-    for (const k of SHOT_LINK_KEYS) if (q.get(k)) f[k] = q.get(k);
-    if (JSON.stringify(f) !== JSON.stringify(state.shotFilter)) { state.shotFilter = f; state.shots = null; }
-    state.shotOpen = num("shot");
-    if (state.shotOpen) {
-      state.scrollTo = { sel: `tr[data-shot="${state.shotOpen}"]`, until: Date.now() + 20000 };
-      // A shot on its own: the page looks up its round (loadShots) and lists that round's shots.
-      if (!Object.keys(f).length) { state.shotLink = state.shotOpen; state.shots = null; }
-    }
-  }
   if (state.tab === "round") {
     state.round = num("round") || num("id");
     state.roundGroup = state.round ? null : num("r");
@@ -359,10 +333,10 @@ async function getJSON(url, opts) {
 
 // The site (stats_site.py): latest.json names the version; its summary-<context>.json holds the
 // season stats, and its data files (latest.json's "data", one per year of play, newest first) the
-// shots, transcripts and hole replays, read a few pages at a time. A site from before data files has
+// swing times, round details, transcripts and hole replays, read a few pages at a time. A site from before data files has
 // one, v/<version>/stats.db.
 const LIB = "vendor/sql.js-httpvfs-0.8.12/";
-const PAGE_FORMAT = 3;   // the summaries' shape this page reads (stats_site.PAGE_FORMAT; latest.json's "page")
+const PAGE_FORMAT = 4;   // the summaries' shape this page reads (stats_site.PAGE_FORMAT; latest.json's "page")
 // Reload the page for `why`, once a tab: true when it's reloading.
 function reloadOnce(why) {
   try {
@@ -376,20 +350,12 @@ let site = null;   // { version, data }
 const siteOf = latest => ({ version: latest.version, data: latest.data || [{ file: `v/${latest.version}/stats.db` }] });
 const workers = new Map();   // a data file's URL -> its database: a file a new version keeps is read on
 
-// The data files a query can find rows in (`w`: a date, a from/to date range, a round, a shot id, a
-// session, a span of times [lo, hi], or any shots), newest first. A file's year and its ranges of each say; one
-// without them (a site from before data files) may hold anything, and a null range holds none.
+// The files that may hold a round, session or span of swing times [lo, hi], newest first.
+// An older file without ranges may hold anything; a null range holds none.
 function pickFiles(data, w) {
   const meets = (r, lo, hi) => r === undefined || (r !== null && r[0] <= hi && lo <= r[1]);
   return data.filter(e => {
-    if (e.year !== undefined) {
-      if (w.date && w.date.slice(0, 4) !== e.year) return false;
-      if (w.from && e.year < w.from.slice(0, 4)) return false;
-      if (w.to && e.year > w.to.slice(0, 4)) return false;
-    }
-    if (w.shots && e.ids === null) return false;
     if (w.round != null && !meets(e.rounds, w.round, w.round)) return false;
-    if (w.id != null && !meets(e.ids, w.id, w.id)) return false;
     if (w.session != null && !meets(e.sessions, w.session, w.session)) return false;
     if (w.ts && !meets(e.ts, w.ts[0], w.ts[1])) return false;
     return true;
@@ -432,29 +398,6 @@ const firstRow = (w, sql, args) => onSite(async data => {
   }
   return undefined;
 });
-
-// The same SQL as stats_site.shot_query: newest first, up to 500. Each file's newest 500, merged in
-// order, from every file that could hold a shot newer than the 500th so far (a file's times say).
-const SHOT_FILTERS = ["date", "player", "course", "club", "lie", "round"];
-const SHOT_RANGE = { from: ">=", to: "<=" };
-async function queryShots(ctx, f) {
-  const where = [], args = [];
-  if (["league", "tournament", "practice"].includes(ctx)) { where.push("s.kind = ?"); args.push(ctx); }
-  for (const key of SHOT_FILTERS) if (f[key]) { where.push(`s.${key} = ?`); args.push(key === "round" ? Number(f[key]) : f[key]); }
-  for (const [key, op] of Object.entries(SHOT_RANGE)) if (f[key]) { where.push(`s.date ${op} ?`); args.push(f[key]); }
-  const sql = "SELECT j.json FROM pub_shot s JOIN pub_shot_json j ON j.ord = s.ord"
-    + (where.length ? " WHERE " + where.join(" AND ") : "") + " ORDER BY s.ord LIMIT ";
-  const w = { shots: true, date: f.date, from: f.from, to: f.to, round: f.round ? Number(f.round) : null };
-  return onSite(async data => {
-    let out = [];
-    for (const e of pickFiles(data, w)) {
-      if (out.length >= 500 && e.ts && e.ts[1] < out[499].ts) continue;
-      for (const r of await runQuery(e.file, sql + 500, args)) out.push(JSON.parse(r.json));
-      out = out.sort((a, b) => b.ts - a.ts || b.id - a.id).slice(0, 500);
-    }
-    return out;
-  });
-}
 
 // A round's details (stats_site.ROUND_DETAILS: its scorecard, summary and the rest only its own page
 // and share card read), from its year's data file: each side's by row id. "loading", then the sides
@@ -561,7 +504,7 @@ async function load() {
   try {
     const latest = await getJSON("latest.json", { cache: "no-store" });
     if (mine !== loading) return;
-    state.local = !!latest.local;   // served by the booth's own stats server, which can leave shots out
+    state.local = !!latest.local;   // served by the booth's own stats server, which can edit rounds
     if (state.local && !pubPoll) pubWatch();
     // A publish that changed the summaries' shape (PAGE_FORMAT): this page reads them the old way, so it
     // reloads (once: a page still served stale stays and tries its best).
@@ -574,7 +517,6 @@ async function load() {
     state.data = body;
     state.vods = shownVods();
     useHcp();
-    state.shots = null;
     // The tabs read from their own files may not have loaded yet: they settle it themselves.
     if (!tabs().includes(state.tab) && !EXTRA_TABS.includes(state.tab)) state.tab = "home";
     showTabs();
@@ -604,8 +546,6 @@ function showMe() {
 function setMe(name) {
   state.me = name;
   store.set("shotcast.me", name || null);
-  delete state.shotFilter.who;
-  state.shots = null;
   state.session = null;
   if (name) { state.player = name; state.versus[0] = name; if (state.versus[1] === name) state.versus[1] = null; }
   load();
@@ -650,7 +590,6 @@ function hashFor(tab = state.tab, v = null) {
   if (state.ctx) q.set("ctx", state.ctx);
   const set = (k, x) => { if (x !== null && x !== undefined && x !== "") q.set(k, String(x)); };
   if (v) for (const [k, x] of Object.entries(v)) k === "player" ? q.set(k, x) : set(k, x);
-  else if (tab === "shots") { for (const k of SHOT_LINK_KEYS) set(k, state.shotFilter[k]); set("shot", state.shotOpen); }
   else if (tab === "round") { set("id", state.round); set("r", state.roundGroup); set("hole", state.replayHole); }
   else if (tab === "courses") set("course", state.course);
   else if (tab === "versus") { set("a", state.versus[0]); set("b", state.versus[1]); }
@@ -671,7 +610,7 @@ function writeHash() {
   shownHash = location.hash;
 }
 
-// Into a round, a player, a round's shots, a video: a history entry first, so Back comes out of it to
+// Into a round, a player, a video: a history entry first, so Back comes out of it to
 // where the page was (and how far down). The caller sets the view and draws it, which writes its link.
 function openVideo({ reel, clip, session, at }) {
   // From another view: a history entry to come back to.
@@ -764,15 +703,13 @@ function watchBtn(ts, label = "▶ Watch", id = null) {
   const w = shotVideo(id, ts);
   return w ? `<button class="link" ${w.clip ? `data-clip="${esc(w.clip)}"` : `data-vod="${esc(w.session)}"`} data-vodat="${w.at}" title="${w.clip ? "Watch the record shot" : "Watch it on the round's video"}">${label}</button>` : "";
 }
-// A shot's share button links straight to it on video (nobody wants the shot's page); none once the
-// video's gone. The link is for everyone: the picked player may not be the one who hit it.
-function shotShare(x, title = "this shot") {
-  const w = x && shotVideo(x.id, x.ts);
-  return w ? shareBtn(hashFor("vods", { ...(w.clip ? { clip: w.clip } : { vod: w.session }), at: w.at, player: "" }), title) : "";
+// Watch and share the video while it's kept, even if the picked player isn't the one who hit it.
+function shotActions(x) {
+  const w = x && x.id && shotVideo(x.id, x.ts);
+  if (!w) return "";
+  const link = hashFor("vods", { ...(w.clip ? { clip: w.clip } : { vod: w.session }), at: w.at, player: "" });
+  return ` <span class="acts">${watchBtn(x.ts, "▶", x.id)}${shareBtn(link, "this shot")}</span>`;
 }
-// A shot's (or a highlight's) links: the shot in its round's list, and while the video's kept, watch and share.
-const shotActions = (x, title = "this shot") => x && x.id
-  ? ` <span class="acts"><a class="link" href="${esc(hashFor("shots", { shot: x.id }))}" title="The shot in its round: launch numbers and what the booth said">View shot</a>${watchBtn(x.ts, "▶", x.id)}${shotShare(x, title)}</span>` : "";
 
 // Rounds that ended after this device's last visit are tagged new; the mark moves on once seen.
 function markSeen() {
@@ -797,9 +734,7 @@ function sortable(id, rows, cols, rowHtml, opts = {}) {
     });
   }
   const head = cols.map(c => `<th class="${c.cls || ""}" data-sort="${id}:${c.key}" title="${esc(c.title || "")}">${c.label}${s.key === c.key ? (s.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("");
-  // opts.page: draw that many rows, then a button for more; enough to include the row opts.keep picks.
-  let n = sorted.length;
-  if (opts.page) n = Math.max(state.more[id] || opts.page, opts.keep ? sorted.findIndex(opts.keep) + 1 : 0);
+  const n = state.more[id] || opts.page || sorted.length;
   const more = n < sorted.length ? `<p class="more"><button class="link" data-more="${id}" data-moreat="${n + opts.page}">Show ${Math.min(opts.page, sorted.length - n)} more</button>
     <span class="sub">${n} of ${sorted.length}</span></p>` : "";
   return `<table class="${opts.cls || ""}"><thead><tr>${head}</tr></thead><tbody>${sorted.slice(0, n).map(rowHtml).join("") || `<tr><td colspan="${cols.length}" class="empty">${opts.empty || "Nothing here yet."}</td></tr>`}</tbody></table>${more}`;
@@ -1362,10 +1297,7 @@ function renderPlayer(p) {
   const only = state.me ? "" : `<button class="link" data-onlyme="${esc(p.name)}" title="Narrow every tab to ${esc(p.name)} (the picker at the top; remembered on this device)">Show only ${esc(p.name)} on every tab</button>`;
   const others = state.data.players.filter(x => x.name !== p.name);
   const links = [only,
-    others.length ? `<a class="link" href="${esc(hashFor("versus", { a: p.name, b: state.versus[1] && state.versus[1] !== p.name ? state.versus[1] : others[0].name }))}">Head-to-head</a>` : "",
-    // (the picked player narrows the Shots tab to theirs, so another's shots aren't a link from there)
-    !state.me ? `<a class="link" href="${esc(hashFor("shots", { who: p.name }))}">Their shots</a>`
-      : state.me === p.name ? `<a class="link" href="${esc(hashFor("shots", {}))}">Their shots</a>` : ""].filter(Boolean).join(" · ");
+    others.length ? `<a class="link" href="${esc(hashFor("versus", { a: p.name, b: state.versus[1] && state.versus[1] !== p.name ? state.versus[1] : others[0].name }))}">Head-to-head</a>` : ""].filter(Boolean).join(" · ");
   return `<h2 id="profile">${esc(p.name)}</h2><p class="sub">${links}</p>
   <div class="cards">
     <div class="card"><div class="k">Scoring / 9</div><div class="v">${toPar(p.avg_to_par_9)}</div><div class="sub">best ${toPar(p.best_to_par_9)} · ${p.rounds} round${p.rounds === 1 ? "" : "s"} · ${p.holes} holes</div></div>
@@ -1786,20 +1718,17 @@ function renderRounds() {
       <td>${dash(r.gross)}</td><td>${toPar(r.to_par)}</td>${net ? `<td>${r.net_to_par == null ? "–" : toPar(r.net_to_par)}</td>` : ""}
       <td class="l">${esc(r.format.replace("_", " "))}${roundTags(r)}</td><td>${r.played}${r.played !== r.holes ? `/${r.holes}` : ""}</td>
       <td>${frac(r.fir)}</td><td>${frac(r.gir)}</td><td>${dash(r.putts)}</td>${manage(r)}</tr>`;
-  return `<h2>${meTitle("Rounds")}</h2><p class="sub">Tap a round for its page: the scorecard, hole replays, shots and video.${state.me ? " Includes team rounds they played in." : ""}</p>`
+  return `<h2>${meTitle("Rounds")}</h2><p class="sub">Tap a round for its page: the scorecard, hole replays and video.${state.me ? " Includes team rounds they played in." : ""}</p>`
     + sortable("rounds", rows, cols, row, { empty: "No rounds in this view.", cls: "rounds", page: 50 }) + excludedRounds();
 }
 
 // A round can be edited once the booth is done with it: its record closed and a few minutes past its end
-// (a putt conceded late, the closer). A shot can be left out once its round can (a practice shot any
-// time). `unsettled` and `unsettled_shots` map each that can't yet to when it can (null while its round
-// is still open). The server checks too.
-const settledBy = (key, id) => {
-  const at = ((state.data && state.data[key]) || {})[id];
+// (a putt conceded late, the closer). `unsettled` maps each round to when it can be edited (null
+// while still open). The server checks too.
+const settled = round => {
+  const at = state.data?.unsettled?.[round];
   return at === undefined || (at !== null && Date.now() / 1000 >= at);
 };
-const settled = round => settledBy("unsettled", round);
-const shotSettled = s => settledBy("unsettled_shots", s.id);
 
 const roundError = r => r.status === 409 ? "the round just ended: try again in a few minutes" : `HTTP ${r.status}`;
 
@@ -1864,7 +1793,7 @@ function renderRound() {
         `<button class="link" data-leagueround="${r.round}" data-ended="${r.round_end}" data-kind="${k}" title="Which stats it counts in: League, Tournament or Practice">Make it a ${k} round</button>`),
       `<button class="link" data-exclround="${r.round}" data-ended="${r.round_end}" data-on="1" title="Keep it listed on this PC, but out of every stat (and off the published site)">Exclude from stats</button>`,
       `<button class="link danger" data-delround="${r.round}" data-ended="${r.round_end}" title="Remove the round and its shots for good">Delete round</button>`].join("")}</div></details>` : "";
-  const acts = group("Watch", [reelBtn(r.round), `<button class="link" data-roundshots="${r.round}">Every shot</button>`, watchBtn(r.started, "▶ Watch the round"), said])
+  const acts = group("Watch", [reelBtn(r.round), watchBtn(r.started, "▶ Watch the round"), said])
     + group("Share", [full && `<button class="link" data-sharecard="${r.id}" title="An image of this round to post or send">Share card</button>`,
                       shareBtn(hashFor("round", { id: r.id }), "this round", "Share link")])
     + manage;
@@ -1930,91 +1859,7 @@ function coursesView(cs, field) {
       ? (field ? `${esc(state.me)}'s cards on this course (a team format's is the team's), against everyone's.` : "Every card on this course (a team format's is the team's).")
       : (field ? `${esc(state.me)}'s individual-ball cards on this course, against everyone's.` : "Every individual-ball card on this course.")} ${c.best ? `Best nine: ${esc(c.best.player)}, ${toPar(c.best.to_par)} over ${c.best.holes} holes on ${esc(c.best.date)}.` : ""}</p>
     <h2>${esc(c.course)}: rounds</h2>${rounds}
-    <p class="sub">Tap a round for its page. <a class="link" href="${esc(hashFor("shots", { course: (state.data.filters.courses.find(same) || c.course) }))}">Every shot here</a></p>`;
-}
-
-async function loadShots() {
-  state.shots = "loading";
-  render();
-  if (state.shotLink) {   // a link to one shot: list the round it's in (or its day)
-    const id = state.shotLink;
-    state.shotLink = null;
-    try {
-      const s = await firstRow({ id: Number(id) }, "SELECT round, date FROM pub_shot WHERE id = ?", [Number(id)]);
-      if (s) state.shotFilter = s.round ? { round: String(s.round) } : { from: s.date, to: s.date };
-    } catch (e) {}
-  }
-  const f = state.shotFilter;
-  delete state.more.shots;
-  try { state.shots = await queryShots(state.ctx, { ...f, player: state.me || f.who }); } catch (e) { state.shots = { error: e.message }; }
-  render();
-}
-
-function renderShots() {
-  const d = state.data, f = state.shotFilter;
-  const sel = (key, label, values) => `<select data-shotf="${key}"><option value="">${label}: all</option>${values.map(v =>
-    `<option${f[key] === v ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
-  const dates = d.filters.dates, lo = dates[dates.length - 1] || "", hi = dates[0] || "";
-  const day = (key, label) => `<label class="sub">${label} <input type="date" data-shotf="${key}" value="${esc(f[key] || "")}" min="${lo}" max="${hi}"></label>`;
-  const chip = f.round ? `<span class="chip">Round: ${esc(roundLabel(+f.round))}${state.data.rounds.some(r => r.round === +f.round)
-    ? ` <a class="link" href="${esc(hashFor("round", { r: f.round }))}" title="The round's scorecard and replays">Scorecard</a>` : ""} <button data-unround title="Show all rounds">✕</button></span>` : "";
-  const any = Object.keys(f).length ? '<button class="link" data-clearshots>Clear filters</button>' : "";
-  // Picked at the top: every view is theirs. Else a filter for this tab alone.
-  const who = state.me ? "" : sel("who", "Player", d.players.map(p => p.name));
-  const controls = `<div class="controls">${chip}${who}
-    ${sel("course", "Course", d.filters.courses)}${sel("club", "Club", d.filters.clubs)}${sel("lie", "Lie", d.filters.lies)}
-    ${day("from", "From")}${day("to", "to")}${any}</div>`;
-  if (state.shots === null) { loadShots(); return `<h2>${meTitle("Shots")}</h2>${controls}<p class="sub">Loading…</p>`; }
-  if (state.shots === "loading") return `<h2>${meTitle("Shots")}</h2>${controls}<p class="sub">Loading…</p>`;
-  if (state.shots.error) return `<h2>${meTitle("Shots")}</h2>${controls}<div class="err">${esc(state.shots.error)}</div>`;
-  const yd = v => v === null || v === undefined ? "–" : v + " yd";
-  const ft = v => v === null || v === undefined ? "–" : Math.round(v * 3) + " ft";
-  const row = s => {
-    const putt = s.is_putt, open = state.shotOpen === s.id;
-    const result = s.outcome ? s.outcome : s.lie_after ? `to the ${s.lie_after}` : "";
-    const left = putt ? "" : s.finish !== null ? ` · ${s.lie_after === "green" ? ft(s.finish) : yd(s.finish)} left` : "";
-    const head = `<tr class="click${open ? " sel" : ""}" data-shot="${s.id}"><td class="wide">${esc(s.date)}</td><td class="l">${esc(s.player)}<span class="sub narrow">${esc(s.course)} · ${esc(holeName(s.hole))} · ${esc(s.date)}</span></td>
-      <td class="l wide">${esc(s.course)} <span class="sub">${esc(holeName(s.hole))}</span></td><td class="wide">${dash(s.shot_number)}</td><td>${esc(s.club || (s.outcome === "gimme" ? "gimme" : "–"))}</td>
-      <td class="l wide">${esc(s.lie_before || "–")}</td><td class="wide">${putt ? ft(s.to_pin) : yd(s.to_pin)}</td>
-      <td class="wide">${putt || !s.carry ? "–" : s.carry + " yd"}</td><td class="l wide">${esc(s.shape || "")}</td><td class="l">${esc(result)}${left}${s.mulligan ? '<span class="tag">mulligan</span>' : ""}${s.left_out ? '<span class="tag" title="Left out of the stats by hand">left out</span>' : ""}</td>
-      <td class="wide">${s.lines.length ? `💬 ${s.lines.length}` : ""}</td>
-      <td>${watchBtn(s.ts, "▶", s.id)}</td><td>${shotShare(s)}</td></tr>`;
-    if (!open) return head;
-    const brief = `<p class="sub narrow">${[s.shot_number ? `Stroke ${s.shot_number}` : "", s.lie_before ? `from the ${esc(s.lie_before)}` : "",
-      s.to_pin != null ? `${putt ? ft(s.to_pin) : yd(s.to_pin)} to the pin` : "", !putt && s.carry ? `${s.carry} yd carry` : "", esc(s.shape || "")].filter(Boolean).join(" · ")}</p>`;
-    const launch = putt ? "" : `<p class="sub">Ball ${dash(s.ball_speed && s.ball_speed.toFixed(1), " mph")} · club ${dash(s.club_speed && s.club_speed.toFixed(1), " mph")} ·
-      launch ${dash(s.launch_angle && s.launch_angle.toFixed(1), "°")} · spin ${dash(s.total_spin && Math.round(s.total_spin), " rpm")} ·
-      axis ${dash(s.spin_axis && s.spin_axis.toFixed(1), "°")} · start ${dash(s.start_direction && s.start_direction.toFixed(1), "°")} · total ${yd(s.total)}</p>`;
-    const said = s.lines.length ? s.lines.map(l => `<div class="line"><div class="who ${COLOR_KEYS.has(l.speaker) ? "color" : ""}">${esc(nameOf(l.speaker))}</div><div>${esc(l.text)} <span class="tag">${esc(l.kind)}</span></div></div>`).join("")
-      : '<p class="empty">The booth said nothing tied to this shot.</p>';
-    const leave = state.local && !s.mulligan && shotSettled(s) ? `<p><button class="link" data-leaveout="${s.id}" data-ts="${s.ts}" data-on="${s.left_out ? 0 : 1}">${s.left_out ? "Count this shot in the stats again" : "Leave this shot out of the stats"}</button>
-      <span class="sub">A bad read or a practice swing: it stays on the card and in the replay, but out of every average, record and strokes gained.</span></p>` : "";
-    return head + `<tr class="detail"><td colspan="13">${brief}${launch}${said}${leave}</td></tr>`;
-  };
-  const table = sortable("shots", state.shots.map((s, i) => ({ ...s, order: i })), [
-    { key: "order", label: "Night", cls: "wide", title: "Newest first" }, { key: "player", label: "Player", cls: "l" },
-    { key: "course", label: "Course / hole", cls: "l wide", val: s => `${s.course} ${s.hole}` }, { key: "shot_number", label: "#", cls: "wide" },
-    { key: "club", label: "Club" }, { key: "lie_before", label: "From", cls: "l wide" },
-    { key: "to_pin", label: "To pin", cls: "wide" },
-    { key: "carry", label: "Carry", cls: "wide", val: s => s.is_putt ? null : s.carry },
-    { key: "shape", label: "Shape", cls: "l wide", title: "A right-hander's shot shape, from the start direction and spin axis" }, { key: "result", label: "Result", cls: "l", val: s => s.outcome || s.lie_after },
-    { key: "said", label: "💬", cls: "wide", val: s => s.lines.length },
-    { key: "watch", label: "Watch", title: "Watch the shot on the round's video", val: s => shotVideo(s.id, s.ts) ? 1 : null },
-    { key: "share", label: "Share", title: "A link to the shot on the round's video", val: s => shotVideo(s.id, s.ts) ? 1 : null }],
-    row, { key: "order", dir: f.round ? -1 : 1, empty: "No shots match.", cls: "shots", page: 100, keep: s => s.id === state.shotOpen });
-  return `<h2>${meTitle("Shots")}</h2>${controls}
-    <p class="sub">${f.round ? "In the order they were played" : "Newest first, up to 500"}. Tap a shot for its launch numbers and what the booth said; tap a column to sort.</p>${table}`;
-}
-
-function roundLabel(id) {
-  const sides = state.data.rounds.filter(r => r.round === id);
-  if (!sides.length) return "not in this view";
-  return `${sides[0].date} · ${sides[0].course} · ${[...new Set(sides.map(sideName))].join(", ")}`;
-}
-
-function nameOf(key) {
-  const p = state.data.booth.commentators.find(c => c.key === key);
-  return p ? p.name : key;
+    <p class="sub">Tap a round for its page.</p>`;
 }
 
 async function loadTranscript(id) {
@@ -2610,8 +2455,8 @@ async function pollExtras() {
   const shown = state.tab;
   if ((state.tab === "vods" && !tabs().includes("vods")) || (state.tab === "schedule" && !schedule)) state.tab = "home";
   showTabs();
-  // The watch buttons on rounds, shots and records need the streams too, and Home the next booking.
-  if ([...EXTRA_TABS, "home", "round", "player", "rounds", "shots", "highlights"].includes(shown)) render();
+  // The watch buttons on rounds and records need the streams too, and Home the next booking.
+  if ([...EXTRA_TABS, "home", "round", "player", "rounds", "highlights"].includes(shown)) render();
 }
 
 const hm = secs => { const m = Math.round(secs / 60); return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m` : `${m} min`; };
@@ -2844,7 +2689,7 @@ function vodsBody() {
   const vods = state.vods || [], clips = Object.entries(state.clips || {});
   const clip = state.vod && state.vod.clip && state.clips && state.clips[state.vod.clip];
   const clipHtml = clip ? `<h2>Record shot <span class="sub">${esc(clipName(clip))}</span></h2><div id="liveslot"></div>
-    <p class="sub">Kept for as long as it holds a record. <a class="link" href="${esc(hashFor("shots", { shot: state.vod.clip }))}">View shot</a>
+    <p class="sub">Kept for as long as it holds a record.
     ${shareBtn(hashFor("vods", { clip: state.vod.clip, at: state.vod.at || 0, player: "" }), "this shot")}</p>` : "";
   const clipList = clips.length ? `<h2>Record shots <span class="sub">kept while they hold a record</span></h2><table>${clips.map(([id, c]) =>
     `<tr class="${state.vod && state.vod.clip === id ? "sel" : ""}"><td class="l"><button class="link" data-clip="${esc(id)}" data-vodat="${c.at}">${esc(clipName(c))}</button></td></tr>`).join("")}</table>` : "";
@@ -2886,7 +2731,7 @@ function renderSchedule() {
 
 const RENDER = { home: renderHome, live: renderLive, vods: renderVods, schedule: renderSchedule, players: renderPlayers, player: renderPlayerPage,
                  versus: renderVersus, rounds: renderRounds, round: renderRound, courses: renderCourses,
-                 shots: renderShots, broadcasts: renderBroadcasts, highlights: renderHighlights, booth: renderBooth };
+                 broadcasts: renderBroadcasts, highlights: renderHighlights, booth: renderBooth };
 // Redrawing takes the player out of the page for a moment, and that ends full screen. The polls redraw
 // the Live tab every minute (the recording's length grows), so wait until the viewer leaves full screen.
 function playerFullscreen() {
@@ -2914,7 +2759,7 @@ function render() {
   if (state.watch && state.watch.ts) watchNow(state.watch.ts, state.watch.id);
   cancelAnimationFrame(shotClock.raf);
   shotViewTick();
-  // A link to a round, hole or shot: bring it into view once it's drawn (replays and shots load later).
+  // Bring the linked item into view once it's drawn (replays load later).
   const go = state.scrollTo;
   if (go) {
     const el = Date.now() < go.until && document.querySelector(go.sel);
@@ -2956,8 +2801,8 @@ function subTabs() {
 // The header's All/League/Tournament/Practice and player picker, on the views they narrow: the booth's are about
 // every session (Broadcasts can still pick a player's); the video and the schedule are the sim's. A
 // round is the round whatever's picked; a player's page is theirs (in the context picked).
-const CTX_TABS = ["home", "players", "player", "versus", "rounds", "courses", "shots", "highlights"];
-const ME_TABS = ["home", "players", "versus", "rounds", "courses", "shots", "highlights", "broadcasts"];
+const CTX_TABS = ["home", "players", "player", "versus", "rounds", "courses", "highlights"];
+const ME_TABS = ["home", "players", "versus", "rounds", "courses", "highlights", "broadcasts"];
 function showScope() {
   const d = state.data;
   $("#ctx").style.display = d && (d.has_league || d.has_tournament) && CTX_TABS.includes(state.tab) ? "" : "none";
@@ -3005,8 +2850,8 @@ document.addEventListener("click", (e) => {
     route();
     return;
   }
-  const t = e.target.closest("[data-tab],[data-section],[data-ctx],[data-sort],[data-player],[data-round],[data-course],[data-shot],"
-                             + "[data-roundshots],[data-unround],[data-clearshots],[data-share],[data-replay],[data-replayagain],[data-replayonly],[data-shotview],[data-leaveout],[data-exclround],[data-delround],[data-delvod],[data-leagueround],[data-sharecard],[data-retryround],[data-period],[data-vod],[data-clip],[data-reel],[data-link],[data-more],[data-onlyme],[data-hcpclean],[data-dispclub],[data-recap]");
+  const t = e.target.closest("[data-tab],[data-section],[data-ctx],[data-sort],[data-player],[data-round],[data-course],"
+                             + "[data-share],[data-replay],[data-replayagain],[data-replayonly],[data-shotview],[data-exclround],[data-delround],[data-delvod],[data-leagueround],[data-sharecard],[data-retryround],[data-period],[data-vod],[data-clip],[data-reel],[data-link],[data-more],[data-onlyme],[data-hcpclean],[data-dispclub],[data-recap]");
   if (!t) return;
   if ("dispclub" in t.dataset) {
     state.dispClub = t.dataset.dispclub || null;
@@ -3061,15 +2906,6 @@ document.addEventListener("click", (e) => {
   if (t.dataset.sharecard) {
     const r = state.data.rounds.find(r => r.id === +t.dataset.sharecard), x = r && withDetails(r);
     if (x) shareRound(x, t);
-    return;
-  }
-  if (t.dataset.leaveout) {
-    t.disabled = true;
-    t.textContent = "Saving…";
-    fetch(`api/shots/${t.dataset.leaveout}/left-out`, { method: "POST", headers: { "Content-Type": "application/json" },
-                                                       body: JSON.stringify({ left_out: t.dataset.on === "1", ts: +t.dataset.ts }) })
-      .then(r => { if (!r.ok) throw new Error(roundError(r)); load(); pubWatch(); })
-      .catch(e => { t.textContent = `Couldn't save (${e.message})`; });
     return;
   }
   if (t.dataset.leagueround) {
@@ -3129,19 +2965,6 @@ document.addEventListener("click", (e) => {
     state.shotView = null;
     state.replayHole = state.replayHole === +t.dataset.replay ? null : +t.dataset.replay;
     render();
-  } else if (t.dataset.roundshots) {   // drill into a round: just its shots, with Back to the scorecard
-    remember();
-    state.shotFilter = { round: t.dataset.roundshots };
-    state.shotOpen = null;
-    delete state.sort.shots;
-    state.tab = "shots";
-    showTabs();
-    loadShots();
-    window.scrollTo(0, 0);
-  } else if (t.dataset.unround !== undefined || t.dataset.clearshots !== undefined) {
-    if (t.dataset.unround !== undefined) delete state.shotFilter.round; else state.shotFilter = {};
-    delete state.sort.shots;
-    loadShots();
   } else if (t.dataset.tab || t.dataset.section) {
     switchTab(t.dataset.tab || sectionView(t.dataset.section));
   } else if (t.dataset.ctx !== undefined) {
@@ -3167,9 +2990,6 @@ document.addEventListener("click", (e) => {
     state.course = t.dataset.course;
     state.scrollTo = { sel: "#coursedetail", block: "start", until: Date.now() + 2000 };
     render();
-  } else if (t.dataset.shot) {
-    state.shotOpen = state.shotOpen === +t.dataset.shot ? null : +t.dataset.shot;
-    render();
   }
 });
 
@@ -3180,9 +3000,6 @@ document.addEventListener("change", (e) => {
   } else if (t.dataset.versus !== undefined) {
     state.versus[+t.dataset.versus] = t.value;
     render();
-  } else if (t.dataset.shotf) {
-    if (t.value) state.shotFilter[t.dataset.shotf] = t.value; else delete state.shotFilter[t.dataset.shotf];
-    loadShots();
   } else if (t.dataset.session !== undefined) {
     loadTranscript(+t.value);
   }

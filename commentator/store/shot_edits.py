@@ -150,13 +150,6 @@ class ShotEditsMixin:
             self.db.execute("UPDATE shots SET mulligan = 1 WHERE id = ?", (shot_id,))
             self.db.commit()
 
-    def set_left_out(self, shot_id: int, left_out: bool) -> bool:
-        """Leave a shot out of the stats (or put it back), by hand. It stays a stroke on the card and in
-        the replay. False when there's no such shot."""
-        cur = self.db.execute("UPDATE shots SET left_out = ? WHERE id = ?", (int(left_out), shot_id))
-        self.db.commit()
-        return cur.rowcount > 0
-
     def record_course_tees(self, course: str, card: Any) -> None:
         """A course's tees (course_card.CourseCard): rating, slope, yards and par, for our own handicap
         index. Replaces what was kept for the course, so a corrected course file wins."""
