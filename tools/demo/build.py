@@ -272,6 +272,8 @@ def unknown_players(path: Path) -> set:
             # The replay calls an unattributed ball "unknown".
             players.update(p["name"] for p in replay["players"] if p["name"] != "unknown")
         for transcript in json_rows("pub_transcript"):
+            if any(_NAME_RE.search(line["text"]) for line in transcript):
+                raise SystemExit(f"{path} contains a known real name in transcript text; it isn't published.")
             players.update(line["player"] for line in transcript if line["player"])
         for rnd in json_rows("pub_round"):
             for detail in (rnd, *rnd.get("ctx", {}).values()):
@@ -285,6 +287,8 @@ def _unknown_summary_players(path: Path) -> set:
     from commentator.stats_web import record_shots
 
     summary = json.loads(path.read_text(encoding="utf-8"))
+    if "excluded_rounds" in summary:
+        raise SystemExit(f"{path} is a local summary (excluded_rounds present); it isn't published.")
     players = {p["name"] for p in summary["players"]}
     for session in summary["broadcasts"]:
         players.update(session["players"])

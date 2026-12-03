@@ -129,6 +129,34 @@ def test_standalone_upload_refuses_a_name_only_in_a_practice_record(build, tmp_p
         standalone_upload()
 
 
+def test_standalone_upload_refuses_a_known_name_in_transcript_text(build, tmp_path, standalone_upload):
+    from commentator import stats_site
+    from commentator.store import Store
+
+    path = tmp_path / "season.db"
+    with closing(Store(str(path))) as store, store.db as db:
+        db.execute("INSERT INTO lines (session_id, ts, speaker, kind, text)"
+                   " VALUES (?, 100, 'pbp', 'opener', 'Welcome back, Zed Quill!')", (store.session_id,))
+    stats_site.build(path, build.SITE)
+    with pytest.raises(SystemExit, match="known real name in transcript text"):
+        standalone_upload()
+
+
+@pytest.mark.parametrize("with_excluded_round", [False, True])
+def test_standalone_upload_refuses_local_summaries(build, tmp_path, standalone_upload, with_excluded_round):
+    from commentator import stats_site
+    from commentator.store import Store
+
+    path = tmp_path / "season.db"
+    with closing(Store(str(path))) as store, store.db as db:
+        if with_excluded_round:
+            db.execute("INSERT INTO rounds (session_id, ended_at, date, side, holes, excluded)"
+                       " VALUES (?, 100, '2026-10-01', 'Round Unlisted', 9, 1)", (store.session_id,))
+    stats_site.build(path, build.SITE, local=True)
+    with pytest.raises(SystemExit, match="excluded_rounds present"):
+        standalone_upload()
+
+
 @pytest.mark.parametrize("where", ["data/0123456789abcdef0123.db", "v/20261201-000000.000000-abcdef/stats.db"])
 def test_upload_refuses_a_site_database_with_an_unknown_player(build, standalone_upload, where):
     path = build.SITE / where
