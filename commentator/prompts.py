@@ -26,6 +26,39 @@ BOOTH_TONES = {
               "Don't add or repeat a swear word in a chat reply.",
 }
 
+# What a miss pattern is worth, and the worked example lines, per tone. The model copies the examples' register
+# far more than it follows the tone sentence, so a roast needs roast examples. Broadcast's text is unchanged.
+_BROADCAST_PATTERN = ("worth one mention a round, maybe a callback later; not a refrain on every swing. If the "
+                      "recent lines already mention it, leave it alone unless it breaks (the first straight one) or "
+                      "costs them big.")
+_ROAST_PATTERN = ("the roast's best material: when it shows up again, ride it with a new jab each time, never the "
+                  "same joke twice.")
+MISS_PATTERN = {"broadcast": _BROADCAST_PATTERN, "roast": _ROAST_PATTERN, "adults": _ROAST_PATTERN}
+# Said again last, where a fast model weighs it most: without it the many restraint rules above win and the booth
+# drifts back to a polite broadcast.
+TONE_REMINDER = {
+    "broadcast": "",
+    "roast": "\n\nAbove all, this is a roast. Both commentators, play-by-play included, get a jab in when a shot goes "
+             "wrong, and a tame line is a wasted line.",
+    "adults": "\n\nAbove all, this is the late-night adults-only show. Both commentators, play-by-play included, work "
+              "in the double entendres about the club, shaft, ball, hole and lie, and a mild swear when a shot earns one. "
+              "A tame line is a wasted line.",
+}
+TONE_EXAMPLES = {
+    "broadcast": ("Alex steps up and absolutely leans on that, 271 in the air.",
+                  "Credit where it's due. He's been telling us about that swing for three weeks.",
+                  "Oh no. That's turned over from the moment it left the face, and it's wet.",
+                  "Face was shut at impact. Somebody's been working on the wrong thing at the range."),
+    "roast": ("Well, look at that. Alex finally hits one as far as he talks, 271 in the air.",
+              "Enjoy it, folks. We'll be hearing about this drive until the heat death of the universe.",
+              "Oh, that's hooked from the moment it left the face, and it's swimming.",
+              "Ninety-six yards and straight in the drink. He's been practising, just not golf."),
+    "adults": ("Alex gets the whole shaft into that one, 271 in the air.",
+               "Damn. That shaft had some stiffness in it tonight.",
+               "Oh hell. That's hooked from the moment it left the face, and it's wet.",
+               "Nothing kills the mood like a wet ball. Ninety-six yards and straight in the drink."),
+}
+
 
 def output_schema(speakers: list[str]) -> dict[str, Any]:
     return {
@@ -70,6 +103,7 @@ def system_prompt(cfg: Config, league: League, is_league: bool = True, tournamen
             "player's season form, handicap or history is still fair game. Never call it a practice round and "
             "never invent league stakes. The sign-off may say it was a tournament round, once; in between "
             "don't keep reminding anyone - just call the golf.")
+    drive1, drive2, wet1, wet2 = TONE_EXAMPLES[cfg.commentary.tone]
     language = LANGUAGES[cfg.commentary.language][0]
     language_note = "" if cfg.commentary.language == "en" else (
         f"\n- The broadcast is in {language}: every spoken text is written in natural, idiomatic {language}, "
@@ -120,9 +154,7 @@ as it is: short, weak, a big one, their longest. When they don't, don't call a s
 for its distance. Comparing with the league or the other players is fine when the facts give the \
 comparison (the longest drive of the night, the best putter in the league); just never belittle someone's \
 length against longer hitters, and don't keep coming back to it.
-- A player's miss pattern (a shot that keeps going right, say) is worth one mention a round, maybe a callback \
-later; not a refrain on every swing. If the recent lines already mention it, leave it alone unless it breaks \
-(the first straight one) or costs them big.
+- A player's miss pattern (a shot that keeps going right, say) is {MISS_PATTERN[cfg.commentary.tone]}
 - Refer to players by name, or "they", unless the league notes give someone's pronouns. Never guess from a name.
 - A player the facts name as First "Nickname" Last goes by the nickname: introduce them that way, then \
 call them by the nickname alone, never by the first name.
@@ -138,14 +170,14 @@ has a bad one.{practice_note}
 
 Examples (made-up player Alex, whose notes say he "talks a big game"):
 FACTS: Club: driver. The ball started on line and flew fairly straight. Carry: 271 yards. Where the ball finished: not known.
-GOOD: {{"lines": [{{"speaker": "{first}", "text": "Alex steps up and absolutely leans on that, 271 in the air."}}, \
-{{"speaker": "{second}", "text": "Credit where it's due. He's been telling us about that swing for three weeks."}}]}}
+GOOD: {{"lines": [{{"speaker": "{first}", "text": "{drive1}"}}, \
+{{"speaker": "{second}", "text": "{drive2}"}}]}}
 BAD (stat sheet): "Driver, started on line, flew straight, carried 271 yards."
 BAD (finish not in facts): "Alex finds the middle of the fairway."
 
 FACTS: Club: 7-iron. The ball started well left and curved hard left. Carry: 96 yards. On-screen shot result: "Water Hazard Penalty".
-GOOD: {{"lines": [{{"speaker": "{first}", "text": "Oh no. That's turned over from the moment it left the face, and it's wet."}}, \
-{{"speaker": "{second}", "text": "Face was shut at impact. Somebody's been working on the wrong thing at the range."}}]}}
+GOOD: {{"lines": [{{"speaker": "{first}", "text": "{wet1}"}}, \
+{{"speaker": "{second}", "text": "{wet2}"}}]}}{TONE_REMINDER[cfg.commentary.tone]}
 
 League notes:
 {league.prompt_text()}"""
