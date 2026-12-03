@@ -1,11 +1,27 @@
+import asyncio
 import json
 
+import httpx
 import numpy as np
 
 from ..cloud_ai import CloudAI, Quiet, refusal_reason
 from ..config import TTSConfig
 from .base import Audio, TTS
 from .google_tts import PCM_SAMPLE_RATE, _pcm
+
+
+DRAIN_S = 1.0
+
+
+async def _drain(chunks) -> None:
+    """Read the rest of the response so its connection goes back to the pool for the next shot. The clip is already
+    whole and paid for, so a slow or broken tail is dropped rather than failing it."""
+    try:
+        async with asyncio.timeout(DRAIN_S):
+            async for _ in chunks:
+                pass
+    except (TimeoutError, httpx.HTTPError):
+        pass
 
 
 class ShotcastTTS(TTS):
@@ -20,10 +36,8 @@ class ShotcastTTS(TTS):
         async with self.ai.stream("speak", body) as response:
             buf = bytearray()
             carry = b""
-            done = False
-            async for chunk in response.aiter_bytes():
-                if done:  # read to the end of the response, so the connection goes back to the pool for the next shot
-                    continue
+            chunks = response.aiter_bytes()
+            async for chunk in chunks:
                 buf.extend(chunk)
                 while len(buf) >= 5:
                     end = 5 + int.from_bytes(buf[1:5], "big")
@@ -43,15 +57,13 @@ class ShotcastTTS(TTS):
                         receipt = json.loads(payload)
                         if served is not None:
                             served.update(billed_chars=int(receipt["chars"]), cost_usd=float(receipt["cost_usd"]))
-                        done = True
-                        break
+                        await _drain(chunks)
+                        return
                     elif kind == "X":
                         error = json.loads(payload)
                         raise Quiet(refusal_reason(error["error"])) from None
                     else:
                         raise ValueError
-            if done:
-                return
         raise Quiet("Incomplete booth speech stream (incomplete_stream)")
 
     async def synthesize(self, text: str, voice: str, instructions: str | None = None) -> Audio:
