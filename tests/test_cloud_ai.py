@@ -7,7 +7,7 @@ import threading
 import httpx
 import pytest
 
-from commentator import cloud, cloud_booth
+from commentator import cloud, cloud_ai, cloud_booth
 from commentator.__main__ import _open_paired_engine
 from commentator.cloud_ai import CloudAI, Quiet
 from commentator.config import Config
@@ -1167,3 +1167,14 @@ async def test_late_opening_admission_and_resuming_the_same_round(proxy, resume_
     finally:
         await booth.ai.close()
         booth.store.db.close()
+
+
+async def test_the_proxy_connection_stays_open_between_shots(proxy, monkeypatch):
+    built = []
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: built.append(kw) or real(**kw))
+    session = CloudAI(cloud.startup)
+    try:
+        assert built[0]["limits"].keepalive_expiry == cloud_ai.KEEPALIVE_S == 60
+    finally:
+        await session.close()
