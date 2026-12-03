@@ -28,7 +28,7 @@ from . import changelog, handicap_index
 from . import night_totals as N
 from . import season_analytics as A
 from .round_record import (_late_gimmes, in_play, player_round_of, recorded, reuse, round_groups, round_rows,
-                           round_shots, shot_in_play, shot_rounds, unsettled)
+                           round_shots, shot_rounds, unsettled)
 from .store import DRIVE_SQL
 
 log = logging.getLogger(__name__)
@@ -186,25 +186,6 @@ def file_stamp(path: str | Path) -> tuple:
 def modified(path: str | Path) -> float:
     """When the database last changed (the file or its WAL log), in seconds."""
     return max(ns for ns, _ in filter(None, file_stamp(path))) / 1e9
-
-
-def set_left_out(db_path: str | Path, shot_id: int, left_out: bool, ts: float | None = None) -> bool:
-    """Leave a shot out of the stats, or put it back (the local page's toggle). False when there's no such
-    shot, or (with `ts`, its time on the page) it isn't the one the page showed. Raises RoundInPlay for a
-    shot of a round not settled yet."""
-    from contextlib import closing
-
-    with closing(sqlite3.connect(db_path, timeout=10)) as db:
-        if "left_out" not in {r[1] for r in db.execute("PRAGMA table_info(shots)")}:
-            db.execute("ALTER TABLE shots ADD COLUMN left_out INTEGER NOT NULL DEFAULT 0")
-        db.execute("BEGIN IMMEDIATE")   # the shot checked is the shot changed
-        if shot_in_play(db, shot_id, time.time()):
-            db.rollback()
-            raise RoundInPlay(shot_id)
-        cur = db.execute("UPDATE shots SET left_out = ? WHERE id = ? AND (? IS NULL OR ABS(ts - ?) <= 0.001)",
-                         (int(left_out), shot_id, ts, ts))
-        db.commit()
-        return cur.rowcount > 0
 
 
 _ROUND_TABLES = ("rounds", "player_rounds", "shots", "lines")
@@ -366,11 +347,8 @@ def excluded_rounds(db: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def _editing(db: sqlite3.Connection) -> dict[str, Any]:
-    """What the local page needs to offer edits: the excluded rounds, and the rounds (by page number)
-    and shots not settled yet, each with when it will be, null while its record is open
-    (round_record.unsettled)."""
-    rounds, shots = unsettled(db, time.time())
-    return {"excluded_rounds": excluded_rounds(db), "unsettled": rounds, "unsettled_shots": shots}
+    """The excluded rounds and the rounds not yet settled enough to edit."""
+    return {"excluded_rounds": excluded_rounds(db), "unsettled": unsettled(db, time.time())}
 
 
 def _ctx(context: str | None) -> str:
@@ -1138,50 +1116,21 @@ def _usual(db: sqlite3.Connection) -> float | None:
     return usual_gimme(db, reuse(db, ("round_gimmes",), lambda: round_gimmes(db)))
 
 
-def _filters(db: sqlite3.Connection) -> tuple[dict[str, list], bool, bool]:
-    """The page's filters (the nights with shots, newest first, and the courses, clubs and lies played)
-    and whether there are any league rounds, and any tournament ones. With no league rounds at all (no
-    league file, or the season hasn't started) the page drops the League filter, and with no tournament
-    rounds either, the filter and tags, since every round would be practice."""
-    def run() -> tuple[dict[str, list], bool, bool]:
-        dates, seen, league, tournament = [], {"courses": set(), "clubs": set(), "lies": set()}, False, False
-        for d, night in N.per_night(db, "filters", lambda ns: _collect_filters(db, ns), memo=False).items():
-            if night["shots"]:
-                dates.append(d)
-            for k in seen:
-                seen[k].update(night[k])
-            league = league or night["league"]
-            tournament = tournament or night["tournament"]
-        return {"dates": dates[::-1], **{k: sorted(v, key=_sql_order) for k, v in seen.items()}}, league, tournament
-    filters, league, tournament = reuse(db, ("filters",), run)
-    return {k: list(v) for k, v in filters.items()}, league, tournament
+def _round_kinds(db: sqlite3.Connection) -> tuple[bool, bool]:
+    """Whether league and tournament should be offered in the site's context picker."""
+    def collect(ns: N.Nights) -> dict[str, set[str]]:
+        out = {d: set() for d in ns.dates}
+        for table in ("rounds", "shots"):
+            for sid, league in db.execute(
+                    f"SELECT DISTINCT session_id, is_league FROM {table}"
+                    " WHERE (is_league = 1 OR (is_league = 0 AND is_tournament = 1))" + ns.where):
+                out[ns.date[sid]].add("league" if league == 1 else "tournament")
+        return out
 
-
-def _sql_order(v: Any) -> tuple:
-    """SQLite's ORDER BY for a column's values: numbers before text, text by its bytes (code points)."""
-    return (isinstance(v, str), v)
-
-
-def _collect_filters(db: sqlite3.Connection, ns: "N.Nights") -> dict[str, dict[str, Any]]:
-    out = {d: {"shots": False, "courses": [], "clubs": [], "lies": [], "league": False, "tournament": False}
-           for d in ns.dates}
-    for sid, course, club, lie, league, tournament in db.execute(
-            "SELECT DISTINCT session_id, course, club, lie_before, is_league = 1, is_league = 0 AND is_tournament = 1"
-            " FROM shots WHERE 1=1" + ns.where):
-        night = out[ns.date[sid]]
-        night["shots"] = True
-        for k, v in (("courses", course), ("clubs", club), ("lies", lie)):
-            if v is not None and v not in night[k]:
-                night[k].append(v)
-        night["league"] = night["league"] or league == 1
-        night["tournament"] = night["tournament"] or tournament == 1
-    for sid, league, tournament in db.execute(
-            "SELECT DISTINCT session_id, is_league = 1, is_league = 0 AND is_tournament = 1 FROM rounds WHERE 1=1"
-            + ns.where):
-        night = out[ns.date[sid]]
-        night["league"] = night["league"] or league == 1
-        night["tournament"] = night["tournament"] or tournament == 1
-    return out
+    def run() -> tuple[bool, bool]:
+        kinds = set().union(*N.per_night(db, "round_kinds", collect, memo=False).values())
+        return "league" in kinds, "tournament" in kinds
+    return reuse(db, ("round_kinds",), run)
 
 
 def _booth(db: sqlite3.Connection, names: dict[str, str] | None) -> dict[str, Any]:
@@ -1320,7 +1269,7 @@ def summary(db: sqlite3.Connection, context: str | None = None,
         p["gapping"] = A.gapping(db, p["name"], context, finish, year)
         p["recovery"] = rec.get(p["name"], [])
         p["trend"] = trend.get(p["name"], [])
-    filters, has_league, has_tournament = _filters(db)
+    has_league, has_tournament = _round_kinds(db)
     rounds_ = rounds(db, context, gimmes)
     add_round_summaries(db, rounds_, fam["rounds"], people)
     return {"context": context or "all", "last_session": last, "has_league": has_league,
@@ -1329,7 +1278,7 @@ def summary(db: sqlite3.Connection, context: str | None = None,
             "rounds": rounds_, **(_editing(db) if local else {}), **highlights_by_period(db, context, season=season),
             "season_from": season_start(season), "predictions": predictions(db, names),
             "courses": A.courses(db, context),
-            "booth": _booth(db, names), "broadcasts": A.broadcasts(db), "filters": filters,
+            "booth": _booth(db, names), "broadcasts": A.broadcasts(db),
             "vod_rounds": [[s, e, int(st > 0)] for s, e, st in round_spans(db)],
             "news": changelog.site()}
 
@@ -1409,18 +1358,13 @@ def make_server(db_path: str | Path, port: int = 8765, names: dict[str, str] | N
             path = urlparse(self.path).path
             if m := re.fullmatch(r"/api/recordings/([^/]+)/delete", path):
                 return self._delete_video(m.group(1))
-            routes = ((r"/api/shots/(\d+)/left-out", "left_out"), (r"/api/rounds/(\d+)/excluded", "excluded"),
-                      (r"/api/rounds/(\d+)/delete", "delete"), (r"/api/rounds/(\d+)/league", "league"))
-            m, key = next(((m, key) for pat, key in routes if (m := re.fullmatch(pat, path))), (None, None))
-            if not m:
+            if not (m := re.fullmatch(r"/api/rounds/(\d+)/(excluded|delete|league)", path)):
                 return self._send(404, b"not found", "text/plain")
             try:
                 body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1024)) or b"{}")
                 ident = int(m.group(1))
-                if key == "left_out":
-                    value = bool(body["left_out"])
-                    found = set_left_out(db_path, ident, value, float(body["ts"]))
-                elif key == "league":
+                key = m.group(2)
+                if key == "league":
                     value = bool(body["league"])
                     found = set_round_league(db_path, ident, float(body["ended"]), value,
                                              bool(body.get("tournament")))
@@ -1435,7 +1379,7 @@ def make_server(db_path: str | Path, port: int = 8765, names: dict[str, str] | N
                     if found:
                         self._drop_videos()
                 if not found:
-                    return self._send(404, b"no such shot" if key == "left_out" else b"no such round", "text/plain")
+                    return self._send(404, b"no such round", "text/plain")
                 refresh()
             except RoundInPlay:
                 return self._send(409, json.dumps({"error": "the round just ended: try again in a few minutes"}).encode(),
@@ -1533,7 +1477,7 @@ def make_server(db_path: str | Path, port: int = 8765, names: dict[str, str] | N
             if not path.is_file() or site.resolve() not in path.parents:
                 return self._send(404, b"not found", "text/plain", head)
             data = path.read_bytes()
-            if rel == "latest.json":   # served from here, the page may leave shots out of the stats
+            if rel == "latest.json":   # served from here, the page may edit rounds
                 data = json.dumps({**json.loads(data), "local": True}).encode()
             self._range(data, stats_site.CONTENT_TYPES.get(path.suffix, "application/octet-stream"), head)
 

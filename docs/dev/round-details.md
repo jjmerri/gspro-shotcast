@@ -28,7 +28,7 @@ bulk of the page.
 ## The split
 
 A rounds entry (`stats_web.rounds`, around line 529) keeps what the lists, the home page, the
-course and player pages, the shots filter and the alerts read:
+course and player pages, and the alerts read:
 
     id round session ended date started round_end course players format side side_players team
     holes played complete league tournament gross to_par net_to_par fir gir putts gimme_ft
@@ -49,7 +49,7 @@ records' own, not the round's.
   (`id` is the rounds entry's id), indexed on `round`.
 - A round's sides go in the year that holds its hole replays (its first hole's year), so
   `pickFiles(data, { round })` finds them the way `loadReplays` finds the replays. The file's
-  `rounds` range in `data.json` takes in `pub_round` as well as `pub_shot` and `pub_replay`. A round
+  `rounds` range in `data.json` takes in `pub_round` and `pub_replay`. A round
   without shots or replays still gets a row and a range.
 - Most of the details are the same in every context: `card` and the rest depend only on the round
   and its own gimme radius. The summary doesn't:
@@ -131,8 +131,7 @@ to reload: `latest.json` holds only the version and its data files. So:
 
 ## Paging
 
-The Rounds list shows 50 rows a page (`sortable`'s `page` option, as the shots and course lists
-already do), so a long list doesn't draw every row at once.
+The Rounds list shows 50 rows a page (`sortable`'s `page` option), so a long list doesn't draw every row at once.
 
 ## Time filters (option 3, later)
 
@@ -140,7 +139,6 @@ The page already has time filters, but none on the rounds list:
 
 - Records/highlights: `PERIODS` (3m, 6m, 9m, 1y, All time, and "This season" when a season start is
   set).
-- Shots: from/to date pickers.
 - Gapping: the last 12 months, worked out in the build.
 
 If the list itself ever needs to shrink, the Rounds, course and player pages could reuse `PERIODS`

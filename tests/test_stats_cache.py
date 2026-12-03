@@ -397,7 +397,7 @@ def test_courses_are_kept_per_night_and_merged_with_the_first_cards_par_and_the_
     assert got == fresh and counts == (1, 1) and got[0]["holes"][0]["birdie_pct"] == 33
 
 
-def test_broadcasts_and_filters_are_kept_per_night_and_an_edit_works_out_only_its_night_again(tmp_path):
+def test_broadcasts_and_round_kinds_are_kept_per_night_and_an_edit_works_out_only_its_night_again(tmp_path):
     path = tmp_path / "season.db"
     _season(path)
     with closing(sqlite3.connect(path)) as db, db:
@@ -409,22 +409,21 @@ def test_broadcasts_and_filters_are_kept_per_night_and_an_edit_works_out_only_it
 
     def build():
         with closing(stats_web.connect(path)) as db:
-            fresh = A.broadcasts(db), stats_web._filters(db)
+            fresh = A.broadcasts(db), stats_web._round_kinds(db)
             with stats_cache.opened(db, path) as c:
-                got = A.broadcasts(db), stats_web._filters(db)
+                got = A.broadcasts(db), stats_web._round_kinds(db)
                 return got, fresh, (c.hits, c.misses)
 
     got, fresh, counts = build()
     assert got == fresh and counts == (0, 4)
-    (casts, (filters, league, tournament)) = got
+    casts, kinds = got
     assert [b["id"] for b in casts] == sids[::-1] and casts[0]["players"] == ["Ann", "Bo"]
-    assert filters["dates"] == ["2023-11-15", "2023-11-14"] and filters["clubs"] == ["Dr", "PT"]
-    assert filters["lies"] == ["Green", "Tee"] and league and not tournament   # (rounds are league ones by default)
+    assert kinds == (True, False)   # rounds are league ones by default
     assert build()[2] == (4, 0)
-    with closing(sqlite3.connect(path)) as db, db:   # the second night's drives were with a 3-wood
-        db.execute("UPDATE shots SET club = '3W' WHERE club = 'Dr' AND session_id = ?", (sids[1],))
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE shots SET is_league = 0, is_tournament = 1 WHERE session_id = ?", (sids[1],))
     got, fresh, counts = build()
-    assert got == fresh and counts == (2, 2) and got[1][0]["clubs"] == ["3W", "Dr", "PT"]
+    assert got == fresh and counts == (2, 2) and got[1] == (True, True)
     with closing(sqlite3.connect(path)) as db, db:   # the first session's start set later: it's the newest
         db.execute("UPDATE sessions SET started_at = ? WHERE id = ?", (T0 + 9, sids[0]))
     got, fresh, counts = build()
@@ -460,10 +459,10 @@ def test_the_pages_data_files_are_kept_per_year_and_an_edit_builds_only_its_year
     with closing(sqlite3.connect(path)) as db, db:   # the first year's drive left out
         db.execute("UPDATE shots SET left_out = 1 WHERE id = ?", (shots[0],))
     after = build()
-    assert built == ["2022"] and after[0] == first[0] and after[1]["file"] != first[1]["file"]
+    assert built == ["2022"] and after == first   # still the same strokes in the hole replay
     assert sorted(p.name for p in (site / "data").iterdir()) == sorted({e["file"][5:] for e in first + after})
     with closing(sqlite3.connect(path)) as db, db:   # the second year's practice shot (no round, no replay)
-        db.execute("UPDATE shots SET club = '3W' WHERE id = ?", (shots[-1] + 1,))
+        db.execute("UPDATE shots SET ts = ts + 1 WHERE id = ?", (shots[-1] + 1,))
     last = build()
     assert built == ["2023"] and last[1] == after[1] and last[0]["file"] != after[0]["file"]
     stats_cache.clear(path)   # the same files as a build that works every year out

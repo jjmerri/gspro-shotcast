@@ -37,7 +37,7 @@ them.
 - Rows change long after capture: finishes and rests (`fill_finish`, `set_shot_rest`), lies,
   mulligans, renames (`rename_shots`), format changes (`set_format`), league and tournament marks
   (`mark_league`, `mark_tournament` by `id > after_id`), the log backfill (`log_backfill.py`,
-  `fill_log_totals`), repair migrations, and the stats page's edits (`stats_web.py`: `set_left_out`,
+  `fill_log_totals`), repair migrations, and the stats page's edits (`stats_web.py`:
   `set_round_league`/tournament/practice, `set_round_excluded`, `delete_round`). The page's edits
   overwrite the same columns the capture paths write.
 - Only two indexes (`shots(player)`, `shots(lie_before)`).
@@ -189,7 +189,7 @@ included:
 
 ### Edits wait till a round is settled
 
-The page's edits (leave a shot out; make a round league, tournament or practice; exclude or delete a
+The page's edits (make a round league, tournament or practice; exclude or delete a
 round) write the columns directly, as they always have. No edit log, no second copy of what was
 captured: the edit *is* the source of truth. That's safe because of one rule: **a round is edited
 only once it's settled**, meaning its record isn't `in_progress` and it ended at least
@@ -197,18 +197,14 @@ only once it's settled**, meaning its record isn't `in_progress` and it ended at
 
 - **Nothing writes those columns after that.** The only other writers of `is_league` and
   `is_tournament` (`mark_league`, `mark_tournament`, `set_shot_round_class`) run while the round is
-  being played or as it ends. Only the page writes `excluded` and `left_out`. The later writers (log
+  being played or as it ends. Only the page writes `excluded`. The later writers (log
   totals, hole layouts, the log backfill, repairs) change other columns of the round's shots.
 - **What arrives late** (a putt conceded after the last shot, the closer's lines) lands inside the
   window, so it's there before any edit can be made.
 - **A booth that stopped mid-round** leaves its record `in_progress` till it next starts (which
   continues or abandons it). Till then the round isn't editable.
-- **Shots too.** Leaving a shot out goes by its round record the same way (`shot_in_play`). A
-  practice shot can always be left out. A shot with no record yet (an older version wrote it) goes
-  by its own time.
 - **On the page**, the summary sends `unsettled` (each unsettled round, with when it settles, or
-  null while its record is open) and `unsettled_shots` (the same for each shot held back, by its
-  record: a round being played isn't on the page yet). The Manage actions and the shot's "Leave out" don't show till then, and the server
+  null while its record is open). The Manage actions don't show till then, and the server
   refuses an edit anyway (`RoundInPlay`, HTTP 409: "the round just ended: try again in a few
   minutes"), for a page left open. Undo is the existing toggle back.
 - **Not covered:** a downgrade. An older version can edit any round and doesn't know the rule. Its

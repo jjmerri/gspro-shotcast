@@ -243,8 +243,8 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   newest 200 kept; a problem report takes the newest few), as GSPro overwrites it next round.
 - **`log_backfill.py`** `backfill-log`: matches a saved GSPro log's shots to stored ones in order
   and fills their positions, aims and the hole layouts.
-- **`stats_site.py`** builds the stats page as a static site (per-context summary JSON plus a small
-  `stats.db` of shots and transcripts that the page queries in the browser with the vendored
+- **`stats_site.py`** builds the stats page as a static site (per-context summary JSON plus yearly
+  SQLite files of swing times, round details, replays and transcripts that the page queries with the vendored
   sql.js-httpvfs over HTTP range requests) and uploads it to S3 (`publish`; the booth runs it in a
   subprocess after each round). `stats-web` serves the same site locally.
   `tools/aws/stats-site.yaml` is the S3 + CloudFront + password stack.

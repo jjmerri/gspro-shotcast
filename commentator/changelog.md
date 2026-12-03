@@ -4,6 +4,11 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.183
+
+### Stats page
+- The Shots tab and the per-shot "leave this shot out" button are gone: a round's shots are on its round page and hole replays, and a whole round can still be left out of the stats. Shots you left out before stay left out.
+
 ## 0.1.180
 
 ### Booth

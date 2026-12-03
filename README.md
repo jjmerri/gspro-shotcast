@@ -24,9 +24,9 @@ Use the tracking on its own, or turn the booth on for the full broadcast.
 page, with no password, so you can click around everything a league sees; a short guided tour
 offers itself on the first visit (and the **Tour** button runs it again). The rounds, shots,
 round replays and booth commentary are real, from the author's sim, with the players' names
-changed. Every shot links to its moment in the round's recording: for example,
-[watch this birdie putt on 8 at Premonition](https://demo.shotcastgolf.com/#vods?player=Josh+Mercer&vod=20261104-133911-67149a&at=1504),
-or find the ▶ on any shot under **Rounds → Shots**. The league is made up from those rounds: a
+changed. For a moment from a recorded round,
+[watch this birdie putt on 8 at Premonition](https://demo.shotcastgolf.com/#vods?player=Josh+Mercer&vod=20261104-133911-67149a&at=1504).
+The league is made up from those rounds: a
 finished week, its standings, and the booth's recap video of it. The **Live** tab loops one
 recorded hole as if it were on now, and its chat is scripted: what you type there shows only to
 you, and no booth reads it out (the real one does). The demo is built and hosted separately
@@ -45,7 +45,8 @@ a mulligan, and the hole wrap-up.*
 | | |
 |---|---|
 | ![Rounds: hole-by-hole scorecards](docs/screenshots/rounds.png) | ![Highlights: season records and top shots](docs/screenshots/highlights.png) |
-| ![Shots: every shot, filterable](docs/screenshots/shots.png) | ![Broadcasts: a night's commentary, shot by shot](docs/screenshots/broadcasts.png) |
+
+![Broadcasts: a night's commentary, shot by shot](docs/screenshots/broadcasts.png)
 
 **Hole replays.** Click a hole on any scorecard to watch the group play it again: every shot
 drawn over GSPro's minimap of the hole, with the club and where it finished, and penalty
@@ -56,10 +57,9 @@ one to watch it from the side and overhead (apex, carry, hang time, landing angl
 
 Every swing goes into `logs/season.db` with its launch data,
 where it finished and what it scored, plus each round's card and stats. The stats page shows
-strokes gained, club gapping, approach and putting by distance, scorecards, every shot, and
+strokes gained, club gapping, approach and putting by distance, scorecards, and
 season highlights, plus each player's handicap index. Records run over the past year, or from
-your league's season start if you set one (Settings → League, like `10-01`). A misread or practice swing can be left
-out of the stats with a click, and on the sim PC a whole round can be excluded, deleted or moved
+your league's season start if you set one (Settings → League, like `10-01`). On the sim PC a whole round can be excluded, deleted or moved
 between league, tournament and practice. On GSPro's driving range or in its practice mode the booth
 stays quiet and records nothing. Works with any launch monitor GSPro supports; see
 [what's recorded with yours](docs/tracking.md#launch-monitors). Lefties who use GSPro's mirrored
@@ -67,8 +67,8 @@ HUD are read too: the layout is detected per player, shot by shot.
 
 **Share it with your league.** The booth can publish the stats page as a password-protected
 website (your own AWS account: S3 behind CloudFront, pennies a month or free) and update it on its
-own after every round. Each player can pick themselves to see just their rounds, shots and records,
-and send a link to exactly what they're looking at: a round, a hole, a shot, a record. It can live on your own domain if you have
+own after every round. Each player can pick themselves to see just their rounds and records,
+and send a link to a round, a hole replay, or a record shot on video. It can live on your own domain if you have
 one. Setup is one CloudFormation stack; see
 [Sharing the stats page](docs/tracking.md#sharing-the-stats-page).
 
@@ -93,9 +93,8 @@ needs no setup. Publishing it puts the same page online and adds the rest:
 
 | | Local page (sim PC) | Published page |
 |---|:---:|:---:|
-| Home; Rounds, Courses, Shots; Players, Head-to-head, Records; Broadcasts, Booth; round and player pages | ✅ | ✅ |
+| Home; Rounds, Courses; Players, Head-to-head, Records; Broadcasts, Booth; round and player pages | ✅ | ✅ |
 | Hole replays, round summaries, Share card | ✅ | ✅ |
-| Leave a shot out of the stats | ✅ | shows the tag only |
 | Exclude, delete or re-tag a round (league, tournament, practice) | ✅ | |
 | Updated | whenever the database changes | after every round |
 | Open from a phone or anywhere, behind a password | | ✅ |

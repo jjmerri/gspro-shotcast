@@ -327,7 +327,7 @@ def test_highlights_point_at_their_stroke_for_links_and_video(db):
     assert h["putts"][0]["id"] == putt
 
 
-def test_booth_phrases_shot_log_and_transcript(db):
+def test_booth_phrases_and_transcript(db):
     sid = shot(db, hole="Hole 1, par 4, 400 yards", shot_number=1, club="DR", lie_before="tee", to_pin_yards=400)
     lines = [("pbp", "shot", "Onto the green, Duke, onto the green.", sid),
              ("color", "shot", "What a strike, Nigel! What a strike.", sid),
@@ -344,9 +344,6 @@ def test_booth_phrases_shot_log_and_transcript(db):
     assert pbp["name"] == "Nigel" and pbp["lines"] == 2 and pbp["kinds"] == {"shot": 1, "opener": 1}
     assert "onto the green" in pbp["phrases"] and not any("duke" in p for p in pbp["phrases"])
     assert b["calls"][0]["who"] == "Duke"
-    (s,) = A.shot_log(db, player="Ann")
-    assert [ln["speaker"] for ln in s["lines"]] == ["pbp", "color"]
-    assert A.shot_log(db, club="PW") == []
     t = A.transcript(db, 1, names)
     assert [(x["name"], x["kind"]) for x in t] == [("Nigel", "opener"), ("Nigel", "shot"), ("Duke", "shot")]
     assert [x["id"] for x in A.broadcasts(db)] == [1]
@@ -380,7 +377,7 @@ def test_broadcasts_list_each_sessions_courses_and_players_in_order(db):
         (1, 1, ["Pebble", "Augusta"], ["Bo", "Ann"])]
 
 
-def test_published_site_has_the_summary_shots_and_transcripts(db, tmp_path):
+def test_published_site_has_the_summary_and_transcripts(db, tmp_path):
     from commentator import stats_site
 
     player_round(db, "Ann", {1: 4})   # listed under Players: she has a round
@@ -390,13 +387,11 @@ def test_published_site_has_the_summary_shots_and_transcripts(db, tmp_path):
     vdir = tmp_path / "site" / "v" / stats_site.build(db.path, tmp_path / "site", {"pbp": "Nigel"})
     [data] = json.loads((vdir / "data.json").read_text())
     pub = sqlite3.connect(tmp_path / "site" / data["file"])
-    sql, args = stats_site.shot_query(None, {"player": "Ann", "club": "DR"})
-    assert [json.loads(r[0])["club"] for r in pub.execute(sql, args)] == ["DR"]
     t = json.loads(pub.execute("SELECT json FROM pub_transcript WHERE session_id = 1").fetchone()[0])
     assert t[0]["name"] == "Nigel"
     pub.close()
     body = json.loads((vdir / "summary-all.json").read_text())
-    assert {"courses", "highlights", "booth", "broadcasts", "filters"} <= set(body)
+    assert {"courses", "highlights", "booth", "broadcasts"} <= set(body)
     assert body["players"][0]["gapping"] is not None and "trend" in body["players"][0]
 
 

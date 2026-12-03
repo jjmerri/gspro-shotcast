@@ -465,7 +465,7 @@ class Booth:
 
 class AutoPublisher:
     """Publishes the stats site PUBLISH_AFTER_EDIT_S after the last edit on the local page (an
-    exclude, a delete, a league/practice switch, a shot left out), so a run of edits goes up once.
+    exclude, a delete, a league/practice switch), so a run of edits goes up once.
     The publish is the booth's own command (stats_site.publish_command) in its own process, which
     takes stats_site.site_lock, so it never overlaps the booth's after-round publish. `command()`
     is asked when it runs, so a change in Settings counts; None means publishing is off."""

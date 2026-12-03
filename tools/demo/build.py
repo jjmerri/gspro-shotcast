@@ -113,7 +113,7 @@ SHOWN_TEAMS = frozenset(TEAMS) | {
     "Tony & Mike", "Owen and Ryan", "Kevin and Luke", "Ben L and Pete S",
 }
 # Where a database names its players: table -> columns (rounds.players is a JSON list), the season's and
-# the published site's (pub_shot). And where it names a player or a team (a team round's side is the team).
+# older published sites' (pub_shot). And where it names a player or a team (a team round's side is the team).
 PLAYER_COLUMNS = {"shots": ["player"], "player_rounds": ["player"], "rounds": ["players"],
                   "form_mentions": ["player"], "news_heard": ["player"], "pub_shot": ["player"],
                   "round_slots": ["name", "player"]}
@@ -237,8 +237,8 @@ def _check(out: Path) -> None:
 
 
 def _check_players(path: Path) -> None:
-    """Refuse a database that names a player or team outside SHOWN_PLAYERS / SHOWN_TEAMS."""
-    unknown = unknown_players(path)
+    """Refuse a database or published summary that names an unlisted player or team."""
+    unknown = _unknown_summary_players(path) if path.suffix == ".json" else unknown_players(path)
     if unknown:
         raise SystemExit(f"{path} names {len(unknown)} player(s) or team(s) outside SHOWN_PLAYERS / SHOWN_TEAMS, "
                          "so it isn't published. Give each a made-up name in NAMES (or the local names file, for a "
@@ -261,8 +261,51 @@ def unknown_players(path: Path) -> set:
                     for (v,) in db.execute(f"SELECT DISTINCT {col} FROM {table} WHERE {col} IS NOT NULL AND {col} != ''"):
                         names.update(json.loads(v) if col == "players" else [v])
             return names
-        return ({n for n in values(PLAYER_COLUMNS) if n not in SHOWN_PLAYERS}
-                | {n for n in values(SIDE_COLUMNS) if n not in SHOWN_PLAYERS | SHOWN_TEAMS})
+
+        def json_rows(table: str):
+            if table in tables:
+                for (body,) in db.execute(f"SELECT json FROM {table}"):
+                    yield json.loads(body)
+
+        players, sides = values(PLAYER_COLUMNS), values(SIDE_COLUMNS)
+        for replay in json_rows("pub_replay"):
+            # The replay calls an unattributed ball "unknown".
+            players.update(p["name"] for p in replay["players"] if p["name"] != "unknown")
+        for transcript in json_rows("pub_transcript"):
+            if any(_NAME_RE.search(line["text"]) for line in transcript):
+                raise SystemExit(f"{path} contains a known real name in transcript text; it isn't published.")
+            players.update(line["player"] for line in transcript if line["player"])
+        for rnd in json_rows("pub_round"):
+            for detail in (rnd, *rnd.get("ctx", {}).values()):
+                # Keyed by player, or by the side if its players weren't recorded.
+                sides.update(detail.get("mulligans", {}))
+        return (players - SHOWN_PLAYERS) | (sides - SHOWN_PLAYERS - SHOWN_TEAMS)
+
+
+def _unknown_summary_players(path: Path) -> set:
+    """A player can appear only in the summary, e.g. a practice drive with no replay or commentary."""
+    from commentator.stats_web import record_shots
+
+    summary = json.loads(path.read_text(encoding="utf-8"))
+    if "excluded_rounds" in summary:
+        raise SystemExit(f"{path} is a local summary (excluded_rounds present); it isn't published.")
+    players = {p["name"] for p in summary["players"]}
+    for session in summary["broadcasts"]:
+        players.update(session["players"])
+    for records in summary["records"].values():
+        players.update(s["player"] for s in record_shots(records))
+    for highlights in summary["highlights"].values():
+        for entries in highlights.values():
+            players.update(e["player"] for e in entries)
+    sides = set()
+    for rnd in summary["rounds"]:
+        players.update(rnd["side_players"] or [])
+        sides.update([rnd["side"], rnd["team"], *rnd["players"]])
+    for course in summary["courses"]:
+        sides.update(course["players"])   # a league team's card can name its side instead
+        if course["best"]:
+            sides.add(course["best"]["player"])
+    return (players - SHOWN_PLAYERS) | (sides - {None, ""} - SHOWN_PLAYERS - SHOWN_TEAMS)
 
 
 def _leaks(path: Path, word: str) -> bool:
@@ -529,9 +572,9 @@ def mute() -> None:
 # ---- the upload -----------------------------------------------------------------------------------
 
 def upload() -> None:
-    for db in [*SITE.rglob("*.db"), SOURCE]:   # data/*.db, v/<version>/stats.db, anything else it uploads
-        if db.exists():
-            _check_players(db)
+    for path in [*SITE.rglob("*.db"), SOURCE, *SITE.glob("v/*/summary-*.json")]:
+        if path.exists():
+            _check_players(path)
 
     import boto3
     from commentator import stats_site

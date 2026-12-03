@@ -381,10 +381,6 @@ def test_summary_says_whether_there_are_league_rounds(tmp_path):
 
 
 def test_tournament_rounds_are_their_own_context(tmp_path):
-    from contextlib import closing
-
-    from commentator import season_analytics as A, stats_site
-
     path, db = _db(tmp_path)
     _shot(db, "Ann")
     _shot(db, "Bob", is_tournament=1)
@@ -392,14 +388,8 @@ def test_tournament_rounds_are_their_own_context(tmp_path):
     with stats_web.connect(path) as ro:
         s = stats_web.summary(ro)
         assert (s["has_league"], s["has_tournament"]) == (False, True)   # the filter shows, without League
-        assert [r["player"] for r in A.shot_log(ro, "tournament")] == ["Bob"]
-        assert [r["player"] for r in A.shot_log(ro, "practice")] == ["Ann"]
-    out = tmp_path / "data.db"
-    with stats_web.connect(path) as ro:
-        stats_site.build_data_db(ro, out)
-    sql, args = stats_site.shot_query("tournament", {})
-    with closing(sqlite3.connect(out)) as pub:
-        assert [json.loads(j)["player"] for (j,) in pub.execute(sql, args)] == ["Bob"]
+        assert [stats_web.player(ro, p, "tournament")["shots"] for p in ("Ann", "Bob")] == [0, 1]
+        assert [stats_web.player(ro, p, "practice")["shots"] for p in ("Ann", "Bob")] == [1, 0]
 
 
 def test_a_shot_left_out_drops_out_of_the_stats_but_stays_in_its_hole(tmp_path):
@@ -419,15 +409,11 @@ def test_a_shot_left_out_drops_out_of_the_stats_but_stays_in_its_hole(tmp_path):
         assert [s["shot_number"] for s in holes[0]["strokes"]] == [1, 2, 3]
         # The left-out stroke still ends the drive (no penalty jump), but gains nothing itself.
         assert [s["shot_id"] for s in A.strokes_gained(holes)] == [1, 3]
-        assert [s["left_out"] for s in A.shot_log(ro)] == [0, 1, 0]
     # A database from before leaving shots out reads as none left out.
     db.execute("ALTER TABLE shots DROP COLUMN left_out")
     db.commit()
     with stats_web.connect(path) as ro:
         assert stats_web.player(ro, "Ann")["shots"] == 3
-    # The local page's toggle adds the column to such a database.
-    assert stats_web.set_left_out(path, 1, True)
-    assert db.execute("SELECT left_out FROM shots WHERE id = 1").fetchone() == (1,)
 
 
 def test_a_round_left_out_drive_is_not_its_longest(tmp_path):
@@ -852,10 +838,9 @@ def test_the_booth_round_sheet_drops_a_left_out_drive():
     assert list(store.shot_lengths([1, 2]).values()) == [250]
 
 
-def test_the_local_page_can_leave_a_shot_out(tmp_path):
+def test_only_local_round_edits_trigger_a_publish(tmp_path):
     path, db = _db(tmp_path)
-    _shot(db, "Ann", club="DR", shot_number=1, lie_before="tee", total_yards=330)
-    _shot(db, "Ann", club="DR", shot_number=1, lie_before="tee", total_yards=250)
+    _shot(db, "Ann", left_out=1)
     db.execute("INSERT INTO rounds (session_id, ended_at, date, side, holes, is_league) VALUES (1, 10, '2026-10-01', 'Ann', 9, 0)")
     db.commit()
     changes = []
@@ -864,24 +849,20 @@ def test_the_local_page_can_leave_a_shot_out(tmp_path):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
 
-    def post(body, kind="application/json", url="/api/shots/1/left-out", **headers):
+    def post(body, kind="application/json", url="/api/rounds/1/excluded", **headers):
         return urllib.request.urlopen(urllib.request.Request(base + url, data=json.dumps(body).encode(),
                                                              headers={"Content-Type": kind, **headers}))
     try:
         assert json.loads(urllib.request.urlopen(base + "/latest.json").read())["local"] is True
-        with pytest.raises(urllib.error.HTTPError) as e:   # not the shot the page showed
-            post({"left_out": True, "ts": 5})
+        with pytest.raises(urllib.error.HTTPError) as e:
+            post({"left_out": False, "ts": 0}, url="/api/shots/1/left-out")
         assert e.value.code == 404
-        assert json.loads(post({"left_out": True, "ts": 0}).read()) == {"id": 1, "left_out": True}
-        assert db.execute("SELECT left_out FROM shots WHERE id = 1").fetchone()[0] == 1
-        version = json.loads(urllib.request.urlopen(base + "/latest.json").read())["version"]
-        summary = json.loads(urllib.request.urlopen(f"{base}/v/{version}/summary-all.json").read())
-        assert summary["players"][0]["longest_drive"] == 250
-        for bad, code in (({"kind": "text/plain"}, 403), ({"Origin": "http://evil.example"}, 403),
-                          ({"url": "/api/shots/99/left-out"}, 404)):
+        body = {"excluded": True, "ended": 10}
+        for bad in ({"kind": "text/plain"}, {"Origin": "http://evil.example"}):
             with pytest.raises(urllib.error.HTTPError) as e:
-                post({"left_out": False, "ts": 0}, **bad)
-            assert e.value.code == code
+                post(body, **bad)
+            assert e.value.code == 403
+        assert json.loads(post(body).read()) == {"id": 1, "excluded": True}
         assert db.execute("SELECT left_out FROM shots WHERE id = 1").fetchone()[0] == 1
         assert changes == [1]   # only the edit that saved: the tray publishes after it
         status = json.loads(urllib.request.urlopen(base + "/api/publish-status").read())
@@ -1604,21 +1585,16 @@ def test_the_page_reads_only_the_data_files_a_query_can_find_rows_in_newest_year
         pytest.skip("needs node")
     page = (Path(__file__).parent.parent / "commentator" / "stats_web.html").read_text(encoding="utf-8")
     fns = re.search(r"\nlet site = null;.*?\nlet loading = 0;", page, re.S).group(0)
-    new = {"year": "2026", "file": "data/new.db", "ts": [1000, 2000], "sessions": [5, 9], "rounds": [10, 20], "ids": [100, 400]}
-    old = {"year": "2025", "file": "data/old.db", "ts": [0, 999], "sessions": [1, 5], "rounds": [1, 10], "ids": [1, 99]}
-    empty = {"year": "2024", "file": "data/empty.db", "ts": None, "sessions": None, "rounds": None, "ids": None}
+    new = {"year": "2026", "file": "data/new.db", "ts": [1000, 2000], "sessions": [5, 9], "rounds": [10, 20]}
+    old = {"year": "2025", "file": "data/old.db", "ts": [0, 999], "sessions": [1, 5], "rounds": [1, 10]}
+    empty = {"year": "2024", "file": "data/empty.db", "ts": None, "sessions": None, "rounds": None}
     script = fns + """
 const asked = [];
 let gone = null;
-// each file's shots, newest first: [count, the newest's time]
-let rows = { "data/new.db": [300, 2000], "data/old.db": [300, 999], "data/next.db": [1, 3000] };
 async function runQuery(file, sql, args) {
-  asked.push(file + " " + (sql.match(/LIMIT (\\d+)/) || [])[1]);
+  asked.push(file);
   if (file === gone) throw new Error("404");
-  if (sql.includes("pub_transcript")) return file === "data/old.db" ? [{ json: "[1]" }] : [];
-  const [n, top] = rows[file] || [0, 0];
-  return Array.from({ length: Math.min(n, Number(sql.match(/LIMIT (\\d+)/)[1])) },
-                    (_, i) => ({ json: JSON.stringify({ id: `${file}:${i}`, ts: top - i }) }));
+  return file === "data/new.db" ? [] : [{ json: "[1]" }];
 }
 let latest = null;
 const getJSON = async () => latest;
@@ -1627,36 +1603,19 @@ const out = {};
   const data = %s;
   site = siteOf({ version: "v1", data });
   const pick = w => pickFiles(data, w).map(e => e.year);
-  out.pick = [pick({}), pick({ date: "2025-06-01" }), pick({ from: "2025-01-01", to: "2025-12-31" }), pick({ from: "2026-01-01" }),
-              pick({ round: 10 }), pick({ id: 150 }), pick({ session: 7 }), pick({ ts: [990, 1001] }), pick({ ts: [5000, 6000] })];
-  const ids = shots => shots.map(s => s.id);
-  let shots = ids(await queryShots(null, {}));
-  out.shots = [shots.length, shots[299], shots[300], asked.splice(0)];
-  out.lastYear = [(await queryShots(null, { to: "2025-12-31" })).length, asked.splice(0)];
-  rows["data/new.db"] = [600, 2000];   // a full year: the year before has nothing newer
-  shots = ids(await queryShots(null, {}));
-  out.full = [shots.length, shots[499], asked.splice(0)];
-  data[1].ts = [0, 2500];   // ...unless its times reach past the 500th
-  rows["data/old.db"] = [300, 2500];
-  shots = ids(await queryShots(null, {}));
-  out.overlap = [shots.length, shots[0], shots[1], shots[499], asked.splice(0)];
+  out.pick = [pick({ round: 10 }), pick({ session: 7 }), pick({ ts: [990, 1001] }), pick({ ts: [5000, 6000] })];
   out.transcript = [await queryTranscript(5), asked.splice(0)];
   gone = "data/new.db";   // open across a publish that dropped it
-  latest = { version: "v2", data: [{ year: "2026", file: "data/next.db", ids: [100, 500] }] };
-  out.moved = [ids(await queryShots(null, {})), site.version, asked.splice(0)];
+  latest = { version: "v2", data: [{ year: "2026", file: "data/next.db", sessions: [5, 10] }] };
+  out.moved = [await queryTranscript(5), site.version, asked.splice(0)];
   out.legacy = siteOf({ version: "v0" }).data;
   console.log(JSON.stringify(out));
 })();
 """ % json.dumps([new, old, empty])
     got = json.loads(subprocess.run([node], input=script, capture_output=True, encoding="utf-8", check=True).stdout)
-    assert got["pick"] == [["2026", "2025", "2024"], ["2025"], ["2025"], ["2026"], ["2026", "2025"], ["2026"], ["2026"],
-                           ["2026", "2025"], []]
-    assert got["shots"] == [500, "data/new.db:299", "data/old.db:0", ["data/new.db 500", "data/old.db 500"]]
-    assert got["lastYear"] == [300, ["data/old.db 500"]]
-    assert got["full"] == [500, "data/new.db:499", ["data/new.db 500"]]
-    assert got["overlap"] == [500, "data/old.db:0", "data/old.db:1", "data/new.db:199", ["data/new.db 500", "data/old.db 500"]]
-    assert got["transcript"] == [[1], ["data/new.db undefined", "data/old.db undefined"]]
-    assert got["moved"] == [["data/next.db:0"], "v2", ["data/new.db 500", "data/next.db 500"]]
+    assert got["pick"] == [["2026", "2025"], ["2026"], ["2026", "2025"], []]
+    assert got["transcript"] == [[1], ["data/new.db", "data/old.db"]]
+    assert got["moved"] == [[1], "v2", ["data/new.db", "data/next.db"]]
     assert got["legacy"] == [{"file": "v/v0/stats.db"}]
 
 

@@ -1,7 +1,7 @@
 """The stats page as a static site: build it from the season database, and publish it to S3.
 
 The heavy stats (season tables, strokes gained, scorecards, highlights) are computed here, once per
-publish, into one JSON file per context. Shots and broadcast transcripts go into SQLite files (one
+publish, into one JSON file per context. Round details, replays and broadcast transcripts go into SQLite files (one
 per year, below) that the page queries in the browser with sql.js-httpvfs, which reads only the pages a
 query needs over HTTP range requests, so the page stays fast however long the season gets.
 
@@ -10,14 +10,14 @@ query needs over HTTP range requests, so the page stays fast however long the se
     v/<version>/summary-<ctx>.json  ctx: all, league, tournament, practice
     v/<version>/player/<ctx>/<key>.json   one player's courses, highlights and records
     v/<version>/data.json           the version's data files (below)
-    data/<hash>.db                  a year's shots, transcripts, hole replays and rounds' details
+    data/<hash>.db                  a year's swing times, transcripts, hole replays and rounds' details
     latest.json                     {"version": ..., "data": ..., "page": ...}: which v/ the page reads
     manifest.webmanifest, sw.js, icons/   the home-screen app and its alerts (docs/tracking.md#alerts)
 
 Each build is a new version, and latest.json is written last, so a page that's open while a new
 round is published keeps reading the old files until it's refreshed.
 
-The shots and transcripts are one file per year of play (data/<hash of the file>.db), listed newest
+The data files are one per year of play (data/<hash of the file>.db), listed newest
 first in the version's data.json (and in latest.json, as "data"), each with the ranges of the rows in
 it so the page only reads the files a query can find rows in. A year's file is built again only when
 something in it changes (stats_cache, per year), and named by its content, so a publish uploads only
@@ -57,8 +57,6 @@ SITE_NAME, MORE_TAB = "Shotcast", "More"   # publish.site_name, publish.more_tab
 VENDOR = Path(__file__).with_name("stats_vendor")
 APP = Path(__file__).with_name("stats_app")   # the service worker and icons, at the site's root
 CONTEXTS = {"all": None, "league": "league", "tournament": "tournament", "practice": "practice"}
-SHOT_FILTERS = ("date", "player", "course", "club", "lie", "round")   # the page's exact-match filters
-SHOT_RANGE = {"from": ">=", "to": "<="}                               # and its date range (YYYY-MM-DD)
 PAGE_SIZE = 1024   # small pages: a lookup fetches little more than the rows it needs
 APP_FILES = ("manifest.webmanifest", "sw.js")
 KEEP_VERSIONS = 2  # the newest, plus the one before for pages opened just before a publish
@@ -67,7 +65,7 @@ DATA_FILE = re.compile(r"[0-9a-f]{20}\.db")   # a data file's name: its content'
 ROUND_DETAILS = ("card", "summary", "tee", "tee_yards", "course_yards", "course_holes", "mulligans",
                  "putt_split", "scramble", "sand", "penalties", "longest_drive")
 # latest.json's "page": the summaries' shape. A page open across a publish that changes it reloads.
-PAGE_FORMAT = 3
+PAGE_FORMAT = 4
 
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".json": "application/json", ".wasm": "application/wasm",
@@ -97,7 +95,7 @@ def new_version() -> str:
 def build_data_db(src: sqlite3.Connection, out: Path, names: dict[str, str] | None = None,
                   part: tuple[list[int], list[int]] | None = None,
                   rounds: list[tuple[int, int, str]] | None = None) -> None:
-    """Shots (newest first, as the page lists them), their times, each session's transcript and each
+    """Swing times, each session's transcript and each
     round's hole replays. `part`: only those of these sessions and rounds (page_parts' year). `rounds`:
     the rounds' details (id, round, JSON) that go in this file (round_details_rows)."""
     tmp, packed = out.with_name(out.name + ".tmp"), out.with_name(out.name + ".packed")
@@ -106,19 +104,12 @@ def build_data_db(src: sqlite3.Connection, out: Path, names: dict[str, str] | No
     mine, args = "", ()
     if part is not None:
         mine, args = " AND session_id IN (SELECT value FROM json_each(?))", (json.dumps(list(part[0])),)
-    shots = A.shot_log(src, None, limit=-1, sessions=None if part is None else part[0])
-    kind = {r[0]: "league" if r[1] else "tournament" if r[2] else "practice"
-            for r in src.execute("SELECT id, is_league, is_tournament FROM shots WHERE 1=1" + mine, args)}
-    round_of = stats_web.shot_rounds(src)
     sessions = [r[0] for r in src.execute("SELECT DISTINCT session_id FROM lines WHERE session_id IS NOT NULL"
                                           + mine + " ORDER BY session_id", args)]
     with closing(sqlite3.connect(tmp)) as db:
         db.execute(f"PRAGMA page_size = {PAGE_SIZE}")
         db.execute("PRAGMA journal_mode = DELETE")
         db.executescript("""
-            CREATE TABLE pub_shot (ord INTEGER PRIMARY KEY, id INTEGER, kind TEXT, date TEXT,
-                                   player TEXT, course TEXT, club TEXT, lie TEXT, round INTEGER);
-            CREATE TABLE pub_shot_json (ord INTEGER PRIMARY KEY, json TEXT NOT NULL);
             CREATE TABLE pub_transcript (session_id INTEGER PRIMARY KEY, json TEXT NOT NULL);
             CREATE TABLE pub_replay (round INTEGER, hole INTEGER, json TEXT NOT NULL, PRIMARY KEY (round, hole));
             CREATE TABLE pub_hole_image (id INTEGER PRIMARY KEY, src TEXT NOT NULL);
@@ -131,11 +122,6 @@ def build_data_db(src: sqlite3.Connection, out: Path, names: dict[str, str] | No
         # Next shot button.
         db.executemany("INSERT OR IGNORE INTO pub_shot_ts VALUES (?)", src.execute(
             "SELECT ts FROM shots WHERE ts IS NOT NULL AND COALESCE(outcome, '') != 'gimme'" + mine, args))
-        db.executemany("INSERT INTO pub_shot VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                       [(i, s["id"], kind.get(s["id"]), s["date"], s["player"], s["course"], s["club"],
-                         s["lie_before"], round_of.get(s["id"])) for i, s in enumerate(shots)])
-        db.executemany("INSERT INTO pub_shot_json VALUES (?, ?)",
-                       [(i, json.dumps(s, separators=(",", ":"))) for i, s in enumerate(shots)])
         db.executemany("INSERT INTO pub_transcript VALUES (?, ?)",
                        [(sid, json.dumps(A.transcript(src, sid, names), separators=(",", ":")))
                         for sid in sessions])
@@ -145,11 +131,6 @@ def build_data_db(src: sqlite3.Connection, out: Path, names: dict[str, str] | No
         # Each hole's minimap once, however many rounds' replays draw on it.
         db.executemany("INSERT INTO pub_hole_image VALUES (?, ?)", hole_replay.hole_image_sources(
             src, {rp["map"]["id"] for rp in replays.values() if "map" in rp}).items())
-        # Each filter walks its own index in the page's order, so the newest matches come first.
-        for col in (*SHOT_FILTERS, "kind"):
-            db.execute(f"CREATE INDEX pub_shot_{col} ON pub_shot ({col}, ord)")
-        db.execute("CREATE INDEX pub_shot_id ON pub_shot (id)")   # a link to one shot finds its round
-        db.execute("ANALYZE")   # lets SQLite pick the most selective filter's index
         db.commit()
         # Packed into a new file (each table's pages together, for the page's range reads): as VACUUM
         # does, without its copy back into this one.
@@ -230,20 +211,15 @@ def _year_file(src: sqlite3.Connection, site: Path, year: str, part: tuple[list[
         def span(sql: str) -> list | None:
             lo, hi = db.execute(sql).fetchone()
             return None if lo is None else [lo, hi]
-        # (its swings' times, and its shots': newest first, so the first and last)
-        ts = [t for t in (span("SELECT MIN(ts), MAX(ts) FROM pub_shot_ts"), span(
-            "SELECT MIN(t), MAX(t) FROM (SELECT json_extract(json, '$.ts') AS t FROM pub_shot_json"
-            " WHERE ord IN (0, (SELECT MAX(ord) FROM pub_shot_json)))")) if t]
-        ts = [min(t[0] for t in ts), max(t[1] for t in ts)] if ts else None
-        ids = span("SELECT MIN(id), MAX(id) FROM pub_shot")
-        got = [x for x in (span(f"SELECT MIN(round), MAX(round) FROM {t}") for t in ("pub_shot", "pub_replay", "pub_round")) if x]
+        ts = span("SELECT MIN(ts), MAX(ts) FROM pub_shot_ts")
+        got = [x for x in (span(f"SELECT MIN(round), MAX(round) FROM {t}") for t in ("pub_replay", "pub_round")) if x]
         rounds = [min(x[0] for x in got), max(x[1] for x in got)] if got else None
     sessions = [part[0][0], part[0][-1]] if part[0] else None
     if (site / file).exists():
         tmp.unlink()
     else:
         tmp.replace(site / file)
-    return {"year": year, "file": file, "ts": ts, "sessions": sessions, "rounds": rounds, "ids": ids}
+    return {"year": year, "file": file, "ts": ts, "sessions": sessions, "rounds": rounds}
 
 
 def split_rounds(name: str, body: dict[str, Any], details: dict[int, dict[str, Any]]) -> None:
@@ -338,25 +314,6 @@ def _referenced(site: Path, versions: list[str]) -> set[str] | None:
             if not (site / "v" / v / "stats.db").exists():
                 return None
     return out
-
-
-def shot_query(context: str | None, filters: dict[str, str], limit: int = 500) -> tuple[str, list]:
-    """The page's shot query (stats_web.html builds the same SQL): newest first, up to `limit`."""
-    where, args = [], []
-    if context in ("league", "tournament", "practice"):
-        where.append("s.kind = ?")
-        args.append(context)
-    for key in SHOT_FILTERS:
-        if filters.get(key):
-            where.append(f"s.{key} = ?")
-            args.append(int(filters[key]) if key == "round" else filters[key])
-    for key, op in SHOT_RANGE.items():
-        if filters.get(key):
-            where.append(f"s.date {op} ?")
-            args.append(filters[key])
-    sql = ("SELECT j.json FROM pub_shot s JOIN pub_shot_json j ON j.ord = s.ord"
-           + (" WHERE " + " AND ".join(where) if where else "") + f" ORDER BY s.ord LIMIT {int(limit)}")
-    return sql, args
 
 
 def _note_records(out: dict[int, dict], by_period: dict[str, dict]) -> None:
