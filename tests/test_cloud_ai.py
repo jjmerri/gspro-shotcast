@@ -2,6 +2,7 @@ import asyncio
 import base64
 import hashlib
 import json
+from types import SimpleNamespace
 import threading
 
 import httpx
@@ -1167,3 +1168,42 @@ async def test_late_opening_admission_and_resuming_the_same_round(proxy, resume_
     finally:
         await booth.ai.close()
         booth.store.db.close()
+
+
+async def test_the_proxy_client_keeps_idle_connections_for_60s(proxy, monkeypatch):
+    built = []
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: built.append(kw) or real(**kw))
+    session = CloudAI(cloud.startup)
+    try:
+        limits = built[0]["limits"]
+        assert (limits.keepalive_expiry, limits.max_connections, limits.max_keepalive_connections) == (60, 100, 20)
+    finally:
+        await session.close()
+
+
+class _Body(httpx.AsyncByteStream):
+    def __init__(self, data, tail=None):
+        self.data, self.tail, self.ended = data, tail, False
+
+    async def __aiter__(self):
+        yield self.data
+        if self.tail == "broken":
+            raise httpx.ReadError("connection lost")
+        if self.tail == "stalled":
+            await asyncio.sleep(60)
+        self.ended = True
+
+
+@pytest.mark.parametrize("tail", [None, "broken", "stalled"])
+async def test_speech_reads_its_response_to_the_end_so_the_connection_is_kept(proxy, ai, monkeypatch, tail):
+    from commentator.tts import shotcast_tts
+    monkeypatch.setattr(shotcast_tts, "DRAIN_S", 0.05)
+    ai.select("round", 1, 1)
+    body = _Body(frame("A", b"\0\0") + frame("E", {"chars": 1, "cost_usd": .001}), tail)
+    proxy.responses.append(httpx.Response(200, stream=body))
+    served = {}
+    tts = shotcast_tts.ShotcastTTS(SimpleNamespace(google_speaking_rate=1), ai)
+    blocks = [b async for b in tts.stream("X", "v", served=served)]
+    # the clip survives a broken or stalled tail: it's whole and already paid for
+    assert len(blocks) == 1 and served["billed_chars"] == 1 and body.ended == (tail is None)
