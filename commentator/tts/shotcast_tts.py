@@ -10,7 +10,7 @@ from .base import Audio, TTS
 from .google_tts import PCM_SAMPLE_RATE, _pcm
 
 
-DRAIN_S = 1.0
+DRAIN_S = 0.25  # the end of the body normally rides in the same write as the receipt
 
 
 async def _drain(chunks) -> None:
