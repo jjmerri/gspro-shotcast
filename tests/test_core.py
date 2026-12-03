@@ -120,20 +120,44 @@ def test_tts_active_voices_follows_the_provider():
     assert TTSConfig(provider="google").active_instructions == {}
 
 
-def test_default_and_explicit_broadcast_keep_the_cached_system_prompt():
+# Full UTF-8 prompt fingerprints from origin/main (979ee05), with the default cast and no league notes.
+@pytest.mark.parametrize(("language", "variant", "digest"), [
+    ("en", "league", "78b8d23cc223e25d388489b1ca629de1229692e88fba12f4c69fc9496c1c58af"),
+    ("en", "practice", "510ec7c4260ff299991aa4f8b643bc8c86acfdaa1e0206588080c259f00aa1c0"),
+    ("en", "tournament", "b7b55cf5ebeffccad6e0d9857121e5f593d0ee629f6c669c2f5587059c44ae78"),
+    ("fr", "league", "b2d0442fa88cca698253ac7d3cbd41bb0f466e89cf11215ad0f3f462b6d63189"),
+    ("fr", "practice", "d51107728ab675ba6ca683323f3e7710c6e7062c0b8f29802d1d15144ac8ace1"),
+    ("fr", "tournament", "a8d39e2e38d994c3a61bab79c446477f9fba27976ee26f253092dbab134fba30"),
+    ("es", "league", "ac7cb31de3055005d90c04ba78369428bbf6e534f1df901350e73bc3d8545159"),
+    ("es", "practice", "3907b7659242fc2887c023ce1090aad63a95b53d0f818e2a3b6833e150002799"),
+    ("es", "tournament", "5afddce0b435267196bac9642c7f869d82d77c396ae2bcff10df6c2424ee74fd"),
+    ("de", "league", "b0a3a6a54f60ac0d4a46f16ea67b7c77ea8864d88d4054a84c669c04323904dc"),
+    ("de", "practice", "b8a6a7dc4ee70c83da046038c463ac68cde6faf17e3c46b4801d6c8654ed5acb"),
+    ("de", "tournament", "a1dff537e9f56f99bd51fbc0389c105d60f1e6c51ac75c3bac742835f0844a18"),
+    ("it", "league", "45742cd461a5b91e65b478f81b17317e7c4c0d58901ddbe28c25be2e532b34b1"),
+    ("it", "practice", "c7629159b06662c09d8f20af57965caa950e998434449274e0fa8ce757373975"),
+    ("it", "tournament", "e1f6995f254067b25cf5de2a14eed39e13e2b321bfdef33eede4b236066ce3e5"),
+    ("pt", "league", "6c87aa5863c45ff0490e47a977dc454b6578337f53126af9b7cc91b686c0a204"),
+    ("pt", "practice", "a286bc27064ad4d6964cf70dd46b714e644b4a21b5b7b35424b6652f3a64701d"),
+    ("pt", "tournament", "479de53884a683aa225ddc9dc0b22db90d1dfc0756767e1a9ee58693d73fdd5f"),
+    ("nl", "league", "c8c95c04307145d9204290ef41be3e75c7c6e9c66444d24973f2a4dea867ef19"),
+    ("nl", "practice", "650f83aba056f39536b810f745929f0187f5f5851f667fef3fb91a80bb7a1131"),
+    ("nl", "tournament", "70d03e7e1d39c74251d9758ec033a1cb2c8acbeac53e5b4d2a661695f32d83df"),
+])
+def test_default_and_explicit_broadcast_keep_the_cached_system_prompt(language, variant, digest):
     from hashlib import sha256
     from commentator.prompts import system_prompt
 
     league = League({})
-    prompt = system_prompt(Config(), league)
-    # Fingerprint of the full UTF-8 prompt before tone was configurable.
-    assert sha256(prompt.encode()).hexdigest() == "78b8d23cc223e25d388489b1ca629de1229692e88fba12f4c69fc9496c1c58af"
-    assert system_prompt(Config.model_validate({"commentary": {"tone": "broadcast"}}), league) == prompt
+    for settings in ({"language": language}, {"language": language, "tone": "broadcast"}):
+        cfg = Config.model_validate({"commentary": settings})
+        prompt = system_prompt(cfg, league, is_league=variant == "league", tournament=variant == "tournament")
+        assert sha256(prompt.encode()).hexdigest() == digest
 
 
 @pytest.mark.parametrize(("tone", "style", "limit"), [
     ("roast", "give good shots grudging respect", "never a person's body, looks, family or identity, and never swear"),
-    ("adults", "mild swearing (damn, hell, ass, crap)", "Nothing sexual about any real person"),
+    ("adults", "double entendres about the golf itself", "Never aim innuendo at a player or any other real person"),
 ])
 def test_booth_tone_replaces_the_broadcast_instruction(tone, style, limit):
     from commentator.prompts import system_prompt

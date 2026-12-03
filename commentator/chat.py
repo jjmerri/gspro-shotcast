@@ -141,6 +141,8 @@ _SWEAR = re.compile(r"\b(?:f[\W_]*[u*@][\W_]*[c*][\W_]*k(?:s|ed|er|ers|in|ing)?|
                     r"sh[i*!1]t(?:s|ty|ter|head|heads|show)?|c[u*]nts?|b[i*!1]tch(?:es|y|ing)?|ass[\W_]*holes?|"
                     r"dickheads?|puss(?:y|ies)(?![\W_]*willow)|bastards?|wank(?:s|er|ers|ing)?|twats?)(?![\w*])",
                     re.IGNORECASE)
+# Allowed in adults commentary, not in the booth's own moderated chat replies.
+_MILD_SWEAR = re.compile(r"\b(?:damn|hell|ass|crap)\b", re.IGNORECASE)
 
 
 def screened_out(text: str, moderation: str) -> str | None:
@@ -194,3 +196,12 @@ def chat_hazard_denial_problems(lines) -> list[str]:
         return ["don't say trouble a viewer mentioned isn't there or that they're watching the wrong side: the "
                 "booth's map only lists what it's sure of, and there may be more on the hole"]
     return []
+
+
+def chat_reply_problems(lines, moderation: str, language: str) -> list[str]:
+    problems = chat_lead_in_problems(lines) + chat_hazard_denial_problems(lines) if language == "en" else []
+    # The mild words are English; in German, for example, "Ass" is an ace.
+    if moderation != "off" and any(_SWEAR.search(line.text) or (language == "en" and _MILD_SWEAR.search(line.text))
+                                   for line in lines):
+        problems.append("don't add or repeat a swear word in a chat reply")
+    return problems

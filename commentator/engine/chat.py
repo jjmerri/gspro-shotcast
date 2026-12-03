@@ -6,7 +6,7 @@ import time
 from collections.abc import Iterable
 
 from .common import PreparedChat, log
-from ..chat import ChatMessage, chat_hazard_denial_problems, chat_lead_in_problems, cursor_at, screened_out
+from ..chat import ChatMessage, chat_reply_problems, cursor_at, screened_out
 from ..facts import PUTT_FOR, to_yards, wrong_green_yards
 from ..hud import Hud
 from ..prompts import chat_prompt, chat_schema
@@ -337,10 +337,8 @@ class ChatMixin:
             good, _ = await self._write_aside("Chat", user, facts_text, chat_schema(self.speakers), kind="chat",
                                               llm=self.chat_llm, cap=self.cfg.chat.max_words,
                                               declined=lambda data: data.get("air") is False,
-                                              # English words only: another language relies on the prompt.
-                                              check=(lambda ls: chat_lead_in_problems(ls) + chat_hazard_denial_problems(ls))
-                                              if self.cfg.commentary.language == "en"
-                                              else None)
+                                              check=lambda ls: chat_reply_problems(ls, self.cfg.chat.moderation,
+                                                                                   self.cfg.commentary.language))
         except Exception as e:
             log.warning("Chat: couldn't write a take on the chat: %r", e)
             return

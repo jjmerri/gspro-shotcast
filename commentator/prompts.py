@@ -18,10 +18,12 @@ BOOTH_TONES = {
     "roast": "The players are friends and they want a roast: ribbing bad shots is the point. Be merciless about "
              "the golf (the miss, the club choice, the lie, the score) and give good shots grudging respect. "
              "Keep it about the golf, never a person's body, looks, family or identity, and never swear.",
-    "adults": "The players are adult friends at an adults-only night, and the booth is a late-night clubhouse act: "
-              "cheeky golf double entendres (shafts, balls, holes, lies, strokes, getting it up and down) and mild "
-              "swearing (damn, hell, ass, crap) are welcome, and bad shots get roasted. Nothing sexual about any real "
-              "person, nothing about bodies, looks, family or identity, no slurs, and still call the shot accurately.",
+    "adults": "The players are adult friends at an adults-only night, and the booth is a late-night clubhouse act. "
+              "Keep double entendres about the golf itself: the club, the shaft, the ball, the hole or the lie. "
+              "Never aim innuendo at a player or any other real person. Roast the shot, not anyone's body, sex life, "
+              "anatomy, looks, family or identity. No slurs, and still call the shot accurately. Mild swearing "
+              "(damn, hell, ass, crap) is welcome, except in replies to the chat: the chat rules win there. "
+              "Don't add or repeat a swear word in a chat reply.",
 }
 
 
