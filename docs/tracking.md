@@ -203,15 +203,12 @@ so stats can be split league, tournament and practice. On an alternate-shot roun
 can't say which partner hit, so those shots are kept (`attributed = 0`) but left out of
 per-player stats. Replays and evals use an in-memory DB and never touch the file.
 
-**Leaving a shot out.** A bad read or a practice swing can be left out of the stats: open the
-shot on the Shots tab of the local stats page (the tray's Open stats) and click "Leave this shot
-out of the stats". It sets `shots.left_out = 1`: the stroke stays on the card, in the hole's score
-and in the replay, but drops out of every average, record, gapping table, highlight and strokes
-gained. Click again to count it. The published page is read-only and shows the tag. Only the local
-page accepts the change (from this PC, JSON requests only).
+**Previously excluded shots.** A stroke already marked `shots.left_out = 1` stays on the card,
+in the hole's score and in the replay, but does not count towards averages, records, club gapping,
+highlights or strokes gained. The stats page no longer changes this flag.
 
 **Edits go up on their own.** With publishing on (`publish.enabled` and a bucket), the tray publishes
-the site a minute after the last edit on the local page (a shot left out, a round excluded, deleted
+the site a minute after the last edit on the local page (a round excluded, deleted
 or switched between league, tournament and practice), so a run of edits goes up once. A note in the page's corner
 says when, and whether it worked. One publish runs at a time: the booth's after-round publish and the
 tray's wait for each other (`stats-site.lock` in the log folder). An edit made just before quitting
@@ -254,7 +251,7 @@ hole's map with the one on screen now: `python -m commentator snap-minimap --cou
 [--session N] [--image screenshot.png]` (run it on the sim PC's desktop session, not over SSH).
 
 Each full swing's **shape** (draw, fade, pull hook, push slice...) is worked out from its start
-direction and spin axis, and shown in the Shots tab and as the curve of its line in the replay.
+direction and spin axis, and shown as the curve of its line in the replay.
 Names follow the player's hand, which is stored with each shot (`shots.handed`, as GSPro has it set):
 a lefty's ball curving right is a draw. A shot with no hand stored is named as a right-hander's.
 
@@ -280,7 +277,7 @@ Back the file up (`logs/season.db`); it's the only copy of your rounds.
 ## Stats web page
 
 `python -m commentator stats-web` opens a local page (http://127.0.0.1:8765)
-for browsing the database. Its header reads **Shotcast** (`publish.site_name`), with the app's logo. Its tabs are five sections: **Home**, **Rounds** (Rounds, Courses, Shots),
+for browsing the database. Its header reads **Shotcast** (`publish.site_name`), with the app's logo. Its tabs are five sections: **Home**, **Rounds** (Rounds, Courses),
 **Players** (Players, Head-to-head, Records), **Watch** (Live, Round replays) and **More** (`publish.more_tab`: Schedule,
 Broadcasts, Booth). A section with more than one view has its own row of tabs at the top of the page.
 
@@ -297,8 +294,8 @@ Broadcasts, Booth). A section with more than one view has its own row of tabs at
   their counts pooled, so a player with more rounds counts for more; the handicap index is the mean)
   and their rank among players with a counted round. Head-to-head's second picker has **League average** too.
 - **Head-to-head**, **Rounds** (tapping a round opens its page: the side's score, fairways, greens and putts,
-  the round's other sides a tap away, links to the players and the course, hole-by-hole cards with Out and In for each nine, and a link to every
-  shot of the round; a practice round is listed under its players, a league round under its side; a hole
+  the round's other sides a tap away, links to the players and the course, and hole-by-hole cards with Out and In for each nine;
+  a practice round is listed under its players, a league round under its side; a hole
   number that's a link draws the hole from above, tee at the bottom: each player's shots from where
   GSPro had the ball, dashed lines to where they aimed, and the pin; when the round was quit before
   GSPro logged its tees and pins, they're taken from the course's GKD file (the pin day the shots'
@@ -308,12 +305,7 @@ Broadcasts, Booth). A section with more than one view has its own row of tabs at
   season, strokes gained by category, best and worst shot, best and worst hole; **Share card**
   saves the card as an image, or opens the phone's share sheet; **What the booth said** opens that night's
   broadcast), **Courses** (each hole's scoring average, hardest and easiest, best nine, the rounds played
-  there and a link to every shot on it).
-- **Shots**: every shot, filterable by player, course, club, lie and a date range (or one round,
-  from a round's page, with a link back to its scorecard), with its launch data and what the booth said about it; each row has its own
-  ▶ Watch and 🔗 share buttons. A shot's round is
-  the round that ended next after it on its course, so a round the booth restarted during keeps
-  all its shots; shots from a round that never ended (or was quit before a hole was done) have none.
+  there).
 - **Records**: records, aces, eagles, hole-outs, birdie streaks, bounce-backs, blow-ups, and
   top-five drives, approaches, chips and putts. An approach is a full shot from 51-250 yd that isn't
   a par-4/5 tee shot (a par-3 tee shot counts); a chip is from 50 yd and in, off the green. Pick the
@@ -321,8 +313,7 @@ Broadcasts, Booth). A section with more than one view has its own row of tabs at
   season start set (Settings → League, `publish.season_start`, like `10-01` for a season from October),
   there's **This season** too, from the latest such day, and it's the default (else the last year is).
   Closest approach has a card for each band (51-100, 100-150, 150-200 and 200-250 yd), since a
-  2 ft leave from 200 yd beats a 1 ft one from 80. Each has **View shot**, which lists its round's
-  shots with that one open.
+  2 ft leave from 200 yd beats a 1 ft one from 80.
 - **Broadcasts**: a night's full transcript, in order (the night picked is in the link).
 - **Booth**: lines and words per commentator, signature phrases, and putt-call accuracy by night.
 
@@ -389,21 +380,17 @@ the booth refreshes it every 30 minutes while it runs.
 
 The **player picker** at the top (Everyone, or one name) narrows every tab to that player:
 their numbers and rounds on Home, their row and page on Players, them on the left of Head-to-head, only rounds they played in (team rounds
-too), their own hole-by-hole averages on Courses next to everyone's, only their shots, only nights
-they were on air, and their own records and highlights. The browser remembers the pick. The Shots
-tab's own player filter (with Everyone picked) is just a filter: it doesn't change the pick. The
-address bar always holds the view (tab, player, league/tournament/practice, the Shots filters and open shot,
-the round and hole, the player, the course, the head-to-head pair, the broadcast, e.g.
-`#shots?player=Ann&club=DR`), so
-**Share link** gives a link that opens exactly that. Each round, hole replay and shot (on Rounds,
-Shots and Records) has its own share button (🔗, or **Share link**): a phone opens its share
-sheet, a computer copies the link. A link to one shot (`#shots?shot=1234`) lists the round it was
-in with that shot open; a link to a round (`#round?id=45&hole=3`) opens its page and that
+too), their own hole-by-hole averages on Courses next to everyone's, only nights
+they were on air, and their own records and highlights. The browser remembers the pick. The
+address bar holds the view (tab, player, league/tournament/practice, round and hole, course,
+head-to-head pair or broadcast), so **Share link** opens exactly that view.
+A share button opens the phone's share sheet or copies the link on a computer. A shot's share
+button links to its video when available. A round link like `#round?id=45&hole=3` opens its page and that
 hole's replay (older `#rounds?round=45` and `#players?show=Ann` links still work). Back and Forward
 move between the views opened, back to where the page was scrolled. While a round's stream is still kept (a week), its rounds, holes and shots also get
 **▶ Watch**, which opens **Round replays** about a second before that swing (the back button returns).
 A player can bookmark `#home?player=Their+Name`. Rounds that ended since this browser's last visit are tagged
-**new**, with a count in the header. On a phone, the sections are one row that swipes sideways and stays at the top of the screen, Rounds keeps the score next to the player, Shots drops its secondary columns (they're in a tapped shot's detail), and other wide tables scroll sideways. Shots lists 100 at a time, with a button for more. The All/League/Tournament/Practice and player pickers show only on the tabs they narrow: Booth covers every session and player, Broadcasts every session, and a round's page is that round whoever's picked. Tapping a course scrolls to its hole-by-hole.
+**new**, with a count in the header. On a phone, the sections are one row that swipes sideways and stays at the top of the screen, Rounds keeps the score next to the player, and wide tables scroll sideways. The All/League/Tournament/Practice and player pickers show only on the tabs they narrow: Booth covers every session and player, Broadcasts every session, and a round's page is that round whoever's picked. Tapping a course scrolls to its hole-by-hole.
 
 Strokes gained is measured against an approximate PGA Tour baseline (Broadie-style expected
 strokes by lie and distance), so negative numbers are normal; it's for comparing players and
@@ -467,20 +454,19 @@ to look at):
   highlights and booth stats, computed on the PC.
 - `v/<version>/player/<all|league|tournament|practice>/<key>.json`: one player's courses, highlights and
   records, fetched when they're picked (a few KB each).
-- `data/<hash>.db`: the shots, broadcast transcripts and hole replays, one file per year of play,
-  named by its content and listed in `v/<version>/data.json`. The Shots and Broadcasts tabs query
-  them in the browser, which reads only the files a query can find rows in, newest year first, and
-  only the parts of a file it needs, so a season of 90,000 shots (a 90 MB file) still opens the Shots
-  tab with about half a megabyte. A past year's file stays the same from publish to publish, so it's
+- `data/<hash>.db`: swing times, round details, broadcast transcripts and hole replays, one file per year of play,
+  named by its content and listed in `v/<version>/data.json`. The browser reads only the files a
+  query can find rows in, newest year first, and only the parts of a file it needs.
+  A past year's file stays the same from publish to publish, so it's
   uploaded once; files no kept version reads are deleted.
 - `manifest.webmanifest`, `sw.js` and `icons/`: the home-screen app and its [alerts](#alerts). These
   three are served without the password (they hold nothing from the league).
 - `latest.json`, uploaded last: which version the page reads. The two newest versions are kept, so
   a page that's open during a publish keeps working; one left open longer moves to the newest
-  version the next time it looks up shots or a broadcast (refresh for the newest season tables). A
+  version the next time it looks up a round or a broadcast (refresh for the newest season tables). A
   page left open from before data files (a site published by an older version) needs a refresh.
 
-It holds every player's shots, scores and the booth's lines, and nothing else from the PC (no
+It holds players' stats, replays, scores and the booth's lines, and nothing else from the PC (no
 config, keys or logs).
 
 ### Setting it up
@@ -519,7 +505,7 @@ folder and open a Command Prompt (or terminal) in that folder. Each command belo
    `region` in `config.yaml`, and `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in `.env`.)
 4. Publish once by hand to check it: in the tray's **More → Command prompt**, `shotcast publish`
    (from source: `.venv\Scripts\python.exe -m commentator publish`). Open the URL, sign in, and
-   click into the Shots and Broadcasts tabs.
+   open a round's scorecard and a broadcast transcript.
 
 From then on the booth publishes after each round as soon as the sign-off has aired (if it never
 finishes, `publish.delay_seconds`, 3 minutes, after the round ends instead), in its own process so

@@ -5,7 +5,6 @@
   const KEY = "shotcast.demo.tour";
   const NAME = "Josh Mercer", ME = "player=Josh+Mercer";
   const VOD = "20261104-133911-67149a";   // Premonition: the round with a recording
-  const PUTT = 4041;                      // its hole 8 birdie putt
   const COURSE = "Riviera";               // the round the card and replay show: Josh's latest there, tracked
   const HOLE = 10;                        // ball flights and all; its hole 10, and Josh's drive's shot view
   const DRIVE = `.replay [data-shotview="${NAME}"][data-n="1"]`;
@@ -50,14 +49,8 @@
         if (drive) drive.click();
         return false;
       } },
-    { hash: `#shots?${ME}&course=Premonition&shot=${PUTT}`, el: `tr[data-shot="${PUTT}"]`, title: "Every shot",
-      text: "Each shot's launch numbers, where it finished, and what the booth said about it. "
-          + "Here's a birdie putt on 8 at Premonition, a round that was recorded." },
-    { hash: `#shots?${ME}&course=Premonition&shot=${PUTT}`, el: `tr[data-shot="${PUTT}"] [data-vod]`, title: "Jump to the video",
-      text: "Rounds are recorded, and every shot links to its moment in the broadcast. Press ▶ (or Next) to watch this putt.",
-      click: `tr[data-shot="${PUTT}"] [data-vod]` },
     { hash: `#vods?${ME}&vod=${VOD}&at=1504`, el: "#liveslot", title: "Right to the moment",
-      text: "The round's replay, starting at the putt, with the booth's call. Every replay can be scrubbed and shared." },
+      text: "A birdie putt on 8 at Premonition, with the booth's call. Every replay can be scrubbed and shared." },
     { hash: "#live", el: "#liveslot", title: "Live",
       text: "While a round is on, it streams here live with the commentary. In the demo, hole 8 of that Premonition round plays on a loop." },
     { hash: "#live", el: "#chatslot", title: "Chat",
@@ -65,7 +58,7 @@
     { hash: `#player?${ME}&name=Josh+Mercer`, el: "#profile", title: "Players",
       text: "Each player's page: a handicap index worked out from their rounds, scoring trends, clubs and records." },
     { title: "That's the tour",
-      text: "Click around: try ▶ on any shot in Rounds → Shots. The Tour button at the bottom left runs this again." },
+      text: "Click around: try another hole replay from a scorecard. The Tour button at the bottom left runs this again." },
   ];
 
   const css = document.createElement("style");

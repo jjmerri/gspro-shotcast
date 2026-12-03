@@ -166,9 +166,8 @@ merged like any other, and its record is in both nights' signatures.
     new indexes land when it's done.
   - the usual gimme: `round_groups` (the rounds as played, which it and a dozen others read) is worked
     out once a build instead of 59 times; the usual gimme went from 0.84 s a build to 0.07 s on 3 years.
-  - broadcasts and the page's filters: per night, its sessions with lines (courses and players in
-    order of first appearance), and the courses, clubs and lies played and whether any round was a
-    league or tournament one. Each worked out once a build (broadcasts were four times).
+  - broadcasts and the page's context picker: per night, its sessions with lines (courses and players in
+    order of first appearance), and whether there was league or tournament play. Each worked out once a build.
   - Python's cycle collector runs rarely while a build runs (`stats_site.gc_paused`, process-wide,
     so the booth's thread too): a build makes next to no cycles (the same peak memory without it),
     but each full collection went over every object the build holds. Its thresholds go to
@@ -246,21 +245,19 @@ merged like any other, and its record is in both nights' signatures.
     read per player when first asked: see "Booth history reads" below.)
   - The booth tab's signature phrases go by the last 12 months (the 1y range's nights); its other
     numbers stay lifetime. Older nights' phrase partials are dropped from the cache.
-- **Page files (done for the shot log).** The page's `stats.db` is one file per calendar year of play
+- **Page files.** The page's SQLite data is one file per calendar year of play
   (`stats_site.page_files`):
-  - A session's shots, swing times and transcript go in its date's year; a round's hole replays in its
+  - A session's swing times and transcript go in its date's year; a round's hole replays in its
     first hole's year, with the minimaps they draw on. Rows of a session not on file go in the newest.
   - A year is built again only when its signature changes (stats cache, kind `page_year`, per site):
     its nights' signatures, the records of a line about a shot in another year, its rounds' replay
     signatures and the speakers' names. Otherwise the last build's file is kept.
   - Files are `data/<sha256[:20]>.db`, served immutable; `v/<version>/data.json` and `latest.json`'s
-    `data` list them newest first with their year and ranges (times, sessions, rounds, shot ids).
+    `data` list them newest first with their year and ranges (swing times, sessions, rounds).
     Building a year again from scratch gives the same bytes, so an unchanged year is never re-sent.
   - `stats_site.upload` sends only data files the bucket lacks, and deletes those no kept version
     reads (each one's `data.json`: the site's copy, else the bucket's; if one can't be read, none).
-  - The page picks the files a query can find rows in, takes each one's 500 newest, merges them by
-    time and keeps 500, skipping a file whose times are all older than the 500th kept; a worker per file, kept across versions. Same rows, same order as the single file
-    (checked on 1 and 3 years).
+  - The page picks the files a query can find rows in and keeps a worker per file across versions.
   - A page left open across the first publish with data files can't find `v/<version>/stats.db` and
     needs a refresh.
   - A version's JSON (summaries, player files, `data.json`) is stored gzipped in the bucket
@@ -395,8 +392,8 @@ new reads through the booth's writes, the page's, rollbacks, replaced rows and a
 ### 4. Stored totals instead of recomputing from every shot
 
 - A per-player-round contribution table (score, putts, fairways, greens, distances, bests, strokes
-  gained), written when a round is recorded and rewritten when it's edited (`set_left_out`,
-  `set_round_league`, `set_round_excluded`, `delete_round`, a log backfill). Same shape as the cloud's
+  gained), written when a round is recorded and rewritten after `set_round_league`,
+  `set_round_excluded`, `delete_round` or a log backfill. Same shape as the cloud's
   contribution rows, so both can be checked against the same fixtures.
 - **Shots outside any round count too.** `Store.season_stats`, `player_profile` and the highlights'
   bests all use shots that never belonged to a recorded round. Those get their own per-player, per-day
