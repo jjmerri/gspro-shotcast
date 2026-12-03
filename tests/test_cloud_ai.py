@@ -2,12 +2,13 @@ import asyncio
 import base64
 import hashlib
 import json
+from types import SimpleNamespace
 import threading
 
 import httpx
 import pytest
 
-from commentator import cloud, cloud_ai, cloud_booth
+from commentator import cloud, cloud_booth
 from commentator.__main__ import _open_paired_engine
 from commentator.cloud_ai import CloudAI, Quiet
 from commentator.config import Config
@@ -1169,12 +1170,32 @@ async def test_late_opening_admission_and_resuming_the_same_round(proxy, resume_
         booth.store.db.close()
 
 
-async def test_the_proxy_connection_stays_open_between_shots(proxy, monkeypatch):
+async def test_the_proxy_client_keeps_idle_connections_for_60s(proxy, monkeypatch):
     built = []
     real = httpx.AsyncClient
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: built.append(kw) or real(**kw))
     session = CloudAI(cloud.startup)
     try:
-        assert built[0]["limits"].keepalive_expiry == cloud_ai.KEEPALIVE_S == 60
+        limits = built[0]["limits"]
+        assert (limits.keepalive_expiry, limits.max_connections, limits.max_keepalive_connections) == (60, 100, 20)
     finally:
         await session.close()
+
+
+class _Body(httpx.AsyncByteStream):
+    def __init__(self, data):
+        self.data, self.ended = data, False
+
+    async def __aiter__(self):
+        yield self.data
+        self.ended = True
+
+
+async def test_speech_reads_its_response_to_the_end_so_the_connection_is_kept(proxy, ai):
+    from commentator.tts.shotcast_tts import ShotcastTTS
+    ai.select("round", 1, 1)
+    body = _Body(frame("A", b"\0\0") + frame("E", {"chars": 1, "cost_usd": .001}))
+    proxy.responses.append(httpx.Response(200, stream=body))
+    served = {}
+    blocks = [b async for b in ShotcastTTS(SimpleNamespace(google_speaking_rate=1), ai).stream("X", "v", served=served)]
+    assert len(blocks) == 1 and served["billed_chars"] == 1 and body.ended

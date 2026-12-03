@@ -20,7 +20,10 @@ class ShotcastTTS(TTS):
         async with self.ai.stream("speak", body) as response:
             buf = bytearray()
             carry = b""
+            done = False
             async for chunk in response.aiter_bytes():
+                if done:  # read to the end of the response, so the connection goes back to the pool for the next shot
+                    continue
                 buf.extend(chunk)
                 while len(buf) >= 5:
                     end = 5 + int.from_bytes(buf[1:5], "big")
@@ -40,12 +43,15 @@ class ShotcastTTS(TTS):
                         receipt = json.loads(payload)
                         if served is not None:
                             served.update(billed_chars=int(receipt["chars"]), cost_usd=float(receipt["cost_usd"]))
-                        return
+                        done = True
+                        break
                     elif kind == "X":
                         error = json.loads(payload)
                         raise Quiet(refusal_reason(error["error"])) from None
                     else:
                         raise ValueError
+            if done:
+                return
         raise Quiet("Incomplete booth speech stream (incomplete_stream)")
 
     async def synthesize(self, text: str, voice: str, instructions: str | None = None) -> Audio:

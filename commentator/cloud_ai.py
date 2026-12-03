@@ -21,8 +21,8 @@ FULL = frozenset((*ROLES, "minimap", "speak"))
 PRESETS = {"full": FULL, "lite": FULL - {"minimap", "news", "preshot"}}
 AUTH_PAUSED = "Booth authorization paused for 60 seconds (auth_paused)"
 # Keep the PC's connection to the booth proxy open between shots, so the first call of a shot skips a fresh TLS
-# handshake. CloudFront held an idle viewer connection open for 90 s or more when measured; 60 s stays under that,
-# so the pool drops the connection before CloudFront does. A connection it closes first is never reused anyway.
+# handshake. CloudFront reused an idle viewer connection after 150 s when measured; 60 s stays well under that.
+# httpx's default caps (100 connections, 20 idle) are kept.
 KEEPALIVE_S = 60
 # The cloud sends this exact message with not_in_plan when a free taste needs hardware IDs.
 _TASTE_UPDATE = "Update Shotcast to use the free taste"
@@ -157,7 +157,8 @@ class CloudAI:
         self.profile = profile
         self.device: cloud.Cloud | None = None
         self.http = httpx.AsyncClient(base_url=profile.origin, transport=transport, timeout=60,
-                                      limits=httpx.Limits(keepalive_expiry=KEEPALIVE_S))
+                                      limits=httpx.Limits(max_connections=100, max_keepalive_connections=20,
+                                                          keepalive_expiry=KEEPALIVE_S))
         self.clock = clock
         self.token = self.ticket = ""
         self.renew_at = self.ticket_until = 0.0
