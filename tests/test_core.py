@@ -168,6 +168,15 @@ def test_booth_tone_replaces_the_broadcast_instruction(tone, style, limit):
     assert "not a roast" not in prompt
 
 
+def test_adults_tone_defers_to_chat_rules_in_replies():
+    from commentator.prompts import system_prompt
+
+    cfg = Config.model_validate({"commentary": {"tone": "adults"}})
+    prompt = system_prompt(cfg, League({}))
+    assert "the chat rules win" in prompt
+    assert "Don't add or repeat a swear word in a chat reply." in prompt
+
+
 def test_unknown_commentary_tone_is_refused():
     from pydantic import ValidationError
 

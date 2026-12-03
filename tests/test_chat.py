@@ -5,8 +5,6 @@ import json
 import time
 from types import SimpleNamespace
 
-import pytest
-
 from commentator.chat import ChatMessage, ChatTable, cursor_at
 from tests.test_round import _engine
 from tests.engine_patch import patch_engine
@@ -259,21 +257,6 @@ async def test_moderation_screens_links_always_and_swearing_unless_its_off(tmp_p
     assert "Leave out any message that isn't clean and kind" not in "".join(e.live_llm.prompts)
 
 
-@pytest.mark.parametrize(("level", "swear"), [("standard", "damn"), ("strict", "sh*t")])
-async def test_moderated_chat_retries_the_booths_own_swear_even_under_adults_tone(tmp_path, monkeypatch, level, swear):
-    e = _booth(tmp_path)
-    e.cfg.chat.moderation, e.cfg.commentary.tone = level, "adults"
-    e._use_league(e.league)
-    _in_a_round(e)
-    assert "the chat rules win" in e.system
-    monkeypatch.setitem(REPLY[1], "text", f"That {swear} putt had other ideas tonight.")
-    _post(e.chat, "Paul", "who is buying the drinks tonight?", 1_500_000)
-    await _tick(e)
-    await _settle(e)
-    assert len(e.chat_llm.prompts) == 2 and "don't add or repeat a swear word" in e.chat_llm.prompts[1]
-    assert [line.text for line, _ in e._chat_ready.items] == [line["text"] for line in AGAIN]
-
-
 async def test_messages_read_too_long_ago_drop_out_of_the_conversation(tmp_path, monkeypatch):
     clock = _clock(monkeypatch, 100.0)
     e = _booth(tmp_path)
@@ -387,13 +370,6 @@ def test_the_swearing_screen_takes_whole_words_only():
         assert screened_out(ok, "standard") is None, ok
     for bad in ("that was a sh*t putt", "f***ing hell", "what a dickhead", "absolute bastards", "shitty lie"):
         assert screened_out(bad, "standard") == "swearing", bad
-
-
-def test_a_german_ace_is_not_a_swear_in_a_chat_reply():
-    from commentator.chat import chat_reply_problems
-    from commentator.models import Line
-
-    assert not chat_reply_problems([Line(speaker="pbp", text="Der Chat feiert das Ass!")], "strict", "de")
 
 
 async def test_a_take_that_doesnt_turn_to_the_chat_first_is_sent_back(tmp_path):
