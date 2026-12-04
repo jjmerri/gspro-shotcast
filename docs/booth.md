@@ -246,9 +246,8 @@ Every provider listed needs its key in `.env`; the booth won't start without the
 
 Set `commentary.tone` in `config.yaml` or **Settings > Booth > Tone** in the tray.
 `broadcast` (the default) keeps the friendly TV booth. `roast` lets the commentators go after
-bad shots and club choices without swearing or making it personal. `adults` adds golf double
-entendres and mild swearing, only for adults-only leagues and venues. None of these changes
-chat moderation. A paired booth takes up a tone saved in its cloud settings at startup or
+bad shots and club choices without swearing or making it personal. Neither changes chat
+moderation. A paired booth takes up a tone saved in its cloud settings at startup or
 between rounds, never mid-round.
 
 ### Languages

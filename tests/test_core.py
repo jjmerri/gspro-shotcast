@@ -155,33 +155,82 @@ def test_default_and_explicit_broadcast_keep_the_cached_system_prompt(language, 
         assert sha256(prompt.encode()).hexdigest() == digest
 
 
-@pytest.mark.parametrize(("tone", "style", "limit"), [
-    ("roast", "give good shots grudging respect", "never a person's body, looks, family or identity, and never swear"),
-    ("adults", "double entendres about the golf itself", "Never aim innuendo at a player or any other real person"),
-])
-def test_booth_tone_replaces_the_broadcast_instruction(tone, style, limit):
+def test_booth_tone_replaces_the_broadcast_instruction():
     from commentator.prompts import system_prompt
 
-    cfg = Config.model_validate({"commentary": {"tone": tone}})
+    cfg = Config.model_validate({"commentary": {"tone": "roast"}})
     prompt = system_prompt(cfg, League({}))
-    assert style in prompt and limit in prompt
+    assert "give good shots grudging respect" in prompt
+    assert "never a person's body, looks, family or identity, and never swear" in prompt
     assert "not a roast" not in prompt
 
 
-def test_adults_tone_defers_to_chat_rules_in_replies():
-    from commentator.prompts import system_prompt
-
-    cfg = Config.model_validate({"commentary": {"tone": "adults"}})
-    prompt = system_prompt(cfg, League({}))
-    assert "the chat rules win" in prompt
-    assert "Don't add or repeat a swear word in a chat reply." in prompt
-
-
-def test_unknown_commentary_tone_is_refused():
+@pytest.mark.parametrize("tone", ["unknown", "adults"])
+def test_unknown_commentary_tone_is_refused(tone):
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError, match=r"commentary\.tone"):
-        Config.model_validate({"commentary": {"tone": "unknown"}})
+        Config.model_validate({"commentary": {"tone": tone}})
+
+
+_PRESET = "Big voice, boundless energy."
+_PRESET_LINES = {"pbp": ["Oh, he has \"flushed\" it! Two seventy-one in the air!", "Oh no, no, no! That's wet!"],
+                 "color": ["Best swing I have seen all year!", "Shake it off! Drop it, reload!"]}
+
+
+def _preset(**overrides) -> Config:
+    personas = {key: {"name": name, "style": _PRESET, "examples": _PRESET_LINES[key]}
+                for key, name in (("pbp", "Nigel"), ("color", "Duke"))}
+    for key, persona in overrides.items():
+        personas[key] = persona
+    return Config.model_validate({"personas": personas})
+
+
+def test_a_preset_brings_its_own_example_lines_and_stays_in_character():
+    import json
+
+    from commentator.prompts import TONE_EXAMPLES, system_prompt, voice_note
+
+    prompt = system_prompt(_preset(), League({}))
+    examples = prompt.split("Examples", 1)[1].split("League notes:", 1)[0]
+    for line in TONE_EXAMPLES["broadcast"]:
+        assert line not in examples
+    goods = [json.loads(l.removeprefix("GOOD: ")) for l in examples.splitlines() if l.startswith("GOOD: ")]
+    assert [[(x["speaker"], x["text"]) for x in g["lines"]] for g in goods] == [
+        [("pbp", _PRESET_LINES["pbp"][0]), ("color", _PRESET_LINES["color"][0])],
+        [("pbp", _PRESET_LINES["pbp"][1]), ("color", _PRESET_LINES["color"][1])],
+    ]
+    assert "Above all, stay in character" in prompt and f'- "pbp" is Nigel: {_PRESET}' in prompt
+    assert voice_note(_preset()) == (f"Voice: Nigel and Duke are both this: {_PRESET} Say it the way only they "
+                                     "would; a line any booth could say is a wasted line.")
+
+
+def test_a_preset_on_one_commentator_keeps_the_other_on_the_tone_examples():
+    from commentator.prompts import TONE_EXAMPLES, system_prompt, voice_note
+
+    duke = {"name": "Duke", "style": "Opinionated analyst."}
+    cfg = _preset(color=duke)
+    prompt = system_prompt(cfg, League({}))
+    drive1, drive2, wet1, wet2 = TONE_EXAMPLES["broadcast"]
+    assert _PRESET_LINES["pbp"][1] in prompt and wet1 not in prompt
+    assert drive2 in prompt and wet2 in prompt
+    assert voice_note(cfg) == (f"Voice: Nigel: {_PRESET} Duke: Opinionated analyst. Say it the way only they "
+                               "would; a line any booth could say is a wasted line.")
+
+
+def test_without_preset_lines_the_booth_is_unchanged():
+    from commentator.prompts import system_prompt, voice_note
+
+    cfg = Config()
+    assert voice_note(cfg) == "" and "stay in character" not in system_prompt(cfg, League({}))
+
+
+@pytest.mark.parametrize("examples", [[], ["one"], ["one", "two", "three"], ["one", " "]])
+def test_preset_lines_come_in_twos(examples):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="two lines"):
+        Config.model_validate({"personas": {"pbp": {"name": "N", "style": "s", "examples": examples}}})
 
 
 def test_the_booth_speaks_the_configured_language():
@@ -8203,3 +8252,19 @@ async def test_a_shot_its_round_file_had_no_rest_for_gets_its_rest_from_gspros_l
     info["rest_at"] = impact - 1.0
     await engine._live_rest(7, impact, wait=0.3)   # an earlier shot's: nothing
     assert played == []
+
+
+async def test_every_call_ends_by_restating_a_presets_voice(tmp_path):
+    from commentator.prompts import voice_note
+
+    for cfg, restated in ((_preset(), True), (Config(), False)):
+        cfg.log_dir = str(tmp_path)
+        llm = FakeLLM(cfg.llm.live)
+        engine = Engine(cfg=cfg, league=League.load("data/league.example.json"), source=None, live_llm=llm,
+                        segment_llm=llm, speech=SpeechQueue(cfg, ConsoleTTS()), rng=random.Random(0))
+        await engine._complete("shot", llm, "React to this shot.", [])
+        await engine._complete("chat", llm, "Reply to the chat.", [])
+        if restated:
+            assert all(p.endswith("\n\n" + voice_note(cfg)) for p in llm.prompts)
+        else:
+            assert not any("Voice:" in p for p in llm.prompts)

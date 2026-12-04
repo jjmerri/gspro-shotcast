@@ -391,7 +391,7 @@ async def test_tone_synced_mid_round_first_reaches_the_model_on_the_next_round(t
     assert _sync(prof).settings == 1
     first = await _start(e, others=())
     assert first and not first.ended
-    b.save({"commentary": commentary | {"tone": "adults"}})
+    b.save({"commentary": commentary | {"tone": "roast"}})
     assert _sync(prof).settings == 2
 
     capture = AsyncMock(wraps=e.live_llm.complete_json)
@@ -408,7 +408,7 @@ async def test_tone_synced_mid_round_first_reaches_the_model_on_the_next_round(t
     await e.handle_round_end(RoundEndEvent(reason="quit early", abandoned=True))
     second = await _start(e, others=())
     assert first.ended and second.id != first.id
-    await drive("adults")
+    await drive("roast")
 
 
 async def test_only_what_the_document_changed_is_taken_up(tmp_path, monkeypatch):

@@ -18,12 +18,6 @@ BOOTH_TONES = {
     "roast": "The players are friends and they want a roast: ribbing bad shots is the point. Be merciless about "
              "the golf (the miss, the club choice, the lie, the score) and give good shots grudging respect. "
              "Keep it about the golf, never a person's body, looks, family or identity, and never swear.",
-    "adults": "The players are adult friends at an adults-only night, and the booth is a late-night clubhouse act. "
-              "Keep double entendres about the golf itself: the club, the shaft, the ball, the hole or the lie. "
-              "Never aim innuendo at a player or any other real person. Roast the shot, not anyone's body, sex life, "
-              "anatomy, looks, family or identity. No slurs, and still call the shot accurately. Mild swearing "
-              "(damn, hell, ass, crap) is welcome, except in replies to the chat: the chat rules win there. "
-              "Don't add or repeat a swear word in a chat reply.",
 }
 
 # What a miss pattern is worth, and the worked example lines, per tone. The model copies the examples' register
@@ -33,16 +27,13 @@ _BROADCAST_PATTERN = ("worth one mention a round, maybe a callback later; not a 
                       "costs them big.")
 _ROAST_PATTERN = ("the roast's best material: when it shows up again, ride it with a new jab each time, never the "
                   "same joke twice.")
-MISS_PATTERN = {"broadcast": _BROADCAST_PATTERN, "roast": _ROAST_PATTERN, "adults": _ROAST_PATTERN}
+MISS_PATTERN = {"broadcast": _BROADCAST_PATTERN, "roast": _ROAST_PATTERN}
 # Said again last, where a fast model weighs it most: without it the many restraint rules above win and the booth
 # drifts back to a polite broadcast.
 TONE_REMINDER = {
     "broadcast": "",
     "roast": "\n\nAbove all, this is a roast. Both commentators, play-by-play included, get a jab in when a shot goes "
              "wrong, and a tame line is a wasted line.",
-    "adults": "\n\nAbove all, this is the late-night adults-only show. Both commentators, play-by-play included, work "
-              "in the double entendres about the club, shaft, ball, hole and lie, and a mild swear when a shot earns one. "
-              "A tame line is a wasted line.",
 }
 TONE_EXAMPLES = {
     "broadcast": ("Alex steps up and absolutely leans on that, 271 in the air.",
@@ -53,11 +44,23 @@ TONE_EXAMPLES = {
               "Enjoy it, folks. We'll be hearing about this drive until the heat death of the universe.",
               "Oh, that's hooked from the moment it left the face, and it's swimming.",
               "Ninety-six yards and straight in the drink. He's been practising, just not golf."),
-    "adults": ("Alex gets the whole shaft into that one, 271 in the air.",
-               "Damn. That shaft had some stiffness in it tonight.",
-               "Oh hell. That's hooked from the moment it left the face, and it's wet.",
-               "Nothing kills the mood like a wet ball. Ninety-six yards and straight in the drink."),
 }
+
+
+def _cast(cfg: Config) -> str:
+    return "\n".join(f'- "{key}" is {p.name}: {p.style}' for key, p in cfg.personas.items())
+
+
+def voice_note(cfg: Config) -> str:
+    """Said at the end of every call when a commentator brings its own example lines (a personality preset):
+    a fast model weighs the end of the request most, and without it the house style wins back the booth."""
+    personas = list(cfg.personas.values())
+    if not any(p.examples for p in personas):
+        return ""
+    styles = {p.style for p in personas}
+    who = (f"{' and '.join(p.name for p in personas)} are both this: {personas[0].style}" if len(styles) == 1
+           else " ".join(f"{p.name}: {p.style}" for p in personas))
+    return f"Voice: {who} Say it the way only they would; a line any booth could say is a wasted line."
 
 
 def output_schema(speakers: list[str]) -> dict[str, Any]:
@@ -84,7 +87,7 @@ def output_schema(speakers: list[str]) -> dict[str, Any]:
 
 def system_prompt(cfg: Config, league: League, is_league: bool = True, tournament: bool = False) -> str:
     """Kept byte-identical across calls (per round type) so cloud providers can cache it."""
-    cast = "\n".join(f'- "{key}" is {p.name}: {p.style}' for key, p in cfg.personas.items())
+    cast = _cast(cfg)
     names = " and ".join(p.name for p in cfg.personas.values())
     first, second = list(cfg.personas)[:2] if len(cfg.personas) > 1 else (list(cfg.personas)[0],) * 2
     # A practice round has no stakes. The players are still league members (season form, handicaps and
@@ -104,6 +107,16 @@ def system_prompt(cfg: Config, league: League, is_league: bool = True, tournamen
             "never invent league stakes. The sign-off may say it was a tournament round, once; in between "
             "don't keep reminding anyone - just call the golf.")
     drive1, drive2, wet1, wet2 = TONE_EXAMPLES[cfg.commentary.tone]
+    lead, analyst = cfg.personas[first], cfg.personas[second]
+    if lead.examples:
+        drive1, wet1 = lead.examples
+    if analyst.examples:
+        drive2, wet2 = analyst.examples
+    # Into a JSON example: a preset's own quote marks mustn't break it.
+    drive1, drive2, wet1, wet2 = (json.dumps(x, ensure_ascii=False)[1:-1] for x in (drive1, drive2, wet1, wet2))
+    in_character = "" if not voice_note(cfg) else (
+        "\n\nAbove all, stay in character, play-by-play included:\n" + cast +
+        "\nEvery line should sound like this booth and no other. A line any booth could say is a wasted line.")
     language = LANGUAGES[cfg.commentary.language][0]
     language_note = "" if cfg.commentary.language == "en" else (
         f"\n- The broadcast is in {language}: every spoken text is written in natural, idiomatic {language}, "
@@ -177,7 +190,7 @@ BAD (finish not in facts): "Alex finds the middle of the fairway."
 
 FACTS: Club: 7-iron. The ball started well left and curved hard left. Carry: 96 yards. On-screen shot result: "Water Hazard Penalty".
 GOOD: {{"lines": [{{"speaker": "{first}", "text": "{wet1}"}}, \
-{{"speaker": "{second}", "text": "{wet2}"}}]}}{TONE_REMINDER[cfg.commentary.tone]}
+{{"speaker": "{second}", "text": "{wet2}"}}]}}{TONE_REMINDER[cfg.commentary.tone]}{in_character}
 
 League notes:
 {league.prompt_text()}"""

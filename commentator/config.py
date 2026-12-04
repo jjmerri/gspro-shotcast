@@ -198,6 +198,18 @@ NEW_UI_REGIONS = {
 class PersonaConfig(BaseModel):
     name: str
     style: str
+    # Two lines in this voice that stand in for the system prompt's worked examples: a great drive, then a
+    # 7-iron hooked 96 yards into the water. The model copies the examples' register far more than it
+    # follows a style sentence, so a personality preset brings its own. With them, every call also ends
+    # by restating the voice (prompts.voice_note). None: the tone's examples, and no restating.
+    examples: list[str] | None = None
+
+    @field_validator("examples")
+    @classmethod
+    def _two_examples(cls, v: list[str] | None) -> list[str] | None:
+        if v is not None and (len(v) != 2 or not all(isinstance(x, str) and x.strip() for x in v)):
+            raise ValueError("examples are two lines: a great drive, then a shot hooked into the water")
+        return v
 
 
 class LLMConfig(BaseModel):
@@ -595,7 +607,7 @@ class CommentaryConfig(BaseModel):
     # language; the checks that read a line's words for mistakes only understand English, so in
     # another language they mostly let lines through. League-file pronunciations apply as written.
     language: Language = "en"
-    tone: Literal["broadcast", "roast", "adults"] = "broadcast"
+    tone: Literal["broadcast", "roast"] = "broadcast"
     # News, trivia and score asides tell a whole story in one line, so they get more room; at 18
     # most lines ran over and were retried or dropped.
     aside_max_words: int = 30

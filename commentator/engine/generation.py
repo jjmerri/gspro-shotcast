@@ -19,7 +19,7 @@ from ..grounding import bare_acknowledgement, check_line, makes_call, meta_talk,
 from ..league import OnAir
 from ..llm import LLMClient
 from ..models import Line, if_dropped, when_aired
-from ..prompts import parse_lines, retry_prompt
+from ..prompts import parse_lines, retry_prompt, voice_note
 from ..round import Round
 
 
@@ -49,6 +49,8 @@ class GenerationMixin:
             if (on_air := _ON_AIR.get()) is None:
                 on_air = self._on_air()
             user = on_air.spoken(user)
+            if note := voice_note(self.cfg):
+                user = f"{user}\n\n{note}"
             result = await llm.complete_json(system, user, schema, images, **no_cache)
         except asyncio.CancelledError:
             # A deadline (the mid-flight call) or a newer shot gave up on it: still time it.
