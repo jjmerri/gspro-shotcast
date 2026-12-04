@@ -246,6 +246,7 @@
     <button data-ctx="practice">Practice</button>
   </div>
   <select id="me" data-me title="Show one player's rounds and stats (remembered on this device)"></select>
+  <select id="units" data-units title="Distances and speeds in yards or meters, mph or km/h (remembered on this device)"></select>
   <button id="appbtn" hidden></button>
   <div class="meta" id="meta"></div>
 </header>
@@ -320,6 +321,43 @@ const signed = (v, d = 2) => v === null || v === undefined ? "–" : (v > 0 ? "+
 const frac = (pair) => pair && pair[1] ? `${pair[0]}/${pair[1]}` : "–";
 const ordinal = (n) => n + (["th", "st", "nd", "rd"][(n % 100 - 20) % 10] || ["th", "st", "nd", "rd"][n % 100] || "th");
 const holeName = (label) => label ? label.replace(/, \d+ yards$/, "") : "";
+
+// ---- units ----
+// The units the viewer picked in the header (remembered on this device): yards or metres, mph or
+// km/h. The data stays in yards, feet and mph whatever GSPro was set to; only what's shown changes.
+// Short distances (putts, how close a ball finished) are feet, or metres to a tenth.
+const units = { m: store.get("shotcast.dist") === "m", kmh: store.get("shotcast.speed") === "kmh" };
+const YD_M = 0.9144, FT_M = 0.3048, MPH_KMH = 1.609344;
+const distUnit = () => units.m ? "m" : "yd";
+// Yards in the picked unit, as a number; and back.
+const toDist = y => units.m ? y * YD_M : y;
+const fromDist = v => units.m ? v / YD_M : v;
+// A distance in yards as shown: "152 yd" or "139 m". Without `d`, as many decimals as the yards had.
+const decimals = v => (String(v).split(".")[1] || "").length;
+const dist = (y, d) => y === null || y === undefined ? "–"
+  : (d === undefined ? (units.m ? (y * YD_M).toFixed(decimals(y)) : y) : toDist(y).toFixed(d)) + " " + distUnit();
+// A short distance in feet as shown: "12 ft", or "3.7 m" (a whole metre from 10 m).
+const feet = f => {
+  if (f === null || f === undefined) return "–";
+  if (!units.m) return Math.round(f) + " ft";
+  const m = f * FT_M;
+  return (m < 10 ? +m.toFixed(1) : Math.round(m)) + " m";
+};
+// A putting range the stats give in feet ("3-6 ft", "20+ ft") in the picked unit.
+const feetRange = s => units.m && / ft$/.test(s || "") ? s.replace(/[\d.]+/g, n => +(n * FT_M).toFixed(1)).replace(/ ft$/, " m") : s;
+// A speed in mph as shown: "2 mph" or "3 km/h".
+const speed = v => v === null || v === undefined ? "–" : units.kmh ? Math.round(v * MPH_KMH) + " km/h" : Math.round(v) + " mph";
+// The header's menu: both choices in one.
+const UNIT_CHOICES = [["yd,mph", "Yards · mph"], ["m,mph", "Meters · mph"], ["m,kmh", "Meters · km/h"], ["yd,kmh", "Yards · km/h"]];
+const unitsKey = () => `${units.m ? "m" : "yd"},${units.kmh ? "kmh" : "mph"}`;
+function setUnits(key) {
+  const [d, s] = key.split(",");
+  units.m = d === "m"; units.kmh = s === "kmh";
+  store.set("shotcast.dist", units.m ? "m" : null);
+  store.set("shotcast.speed", units.kmh ? "kmh" : null);
+}
+// ---- end units ----
+$("#units").innerHTML = UNIT_CHOICES.map(([k, label]) => `<option value="${k}"${k === unitsKey() ? " selected" : ""}>${label}</option>`).join("");
 const COLOR_KEYS = new Set(["color"]);
 const KIND_LABEL = { banter: "News banter", chat: "Viewer chat", closer: "Sign-off", flight: "Ball in flight", opener: "Opening", preshot: "Pre-shot",
                      reaction: "Reaction", segment: "Between shots", shot: "Shot call" };
@@ -844,7 +882,7 @@ function replaySvg(rp, animate = false, { colors = {}, only = null, focus = null
       const can = canShotView(s), picked = !!(view && can && view.player === pl.name && view.n === s.n);
       if (can) viewable.push([pl, s, c]);
       const dim = view && !picked ? ' opacity=".35"' : "";
-      const tip = esc(`${pl.name}${s.n != null ? ` · shot ${s.n}` : ""}${s.club ? " · " + s.club : ""}${s.lie ? " from the " + s.lie : ""}${s.to_pin != null ? ` · ${s.to_pin} yd to the pin` : ""}`);
+      const tip = esc(`${pl.name}${s.n != null ? ` · shot ${s.n}` : ""}${s.club ? " · " + s.club : ""}${s.lie ? " from the " + s.lie : ""}${s.to_pin != null ? ` · ${dist(s.to_pin)} to the pin` : ""}`);
       if (s.from && s.aim) { const [x1, y1] = P(s.from), [x2, y2] = P(s.aim);
         g += `<g${at("rp-in", s.n)}${dim}><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-opacity=".45" stroke-dasharray="3 3"/><circle data-fx="${x2},${y2}" cx="${x2}" cy="${y2}" r="2.5" fill="none" stroke="${c}" stroke-opacity=".6"><title>${tip} · aim</title></circle></g>`; }
       if (s.from && s.to) { const [x1, y1] = P(s.from), [x2, y2] = P(s.to);
@@ -868,10 +906,11 @@ function replaySvg(rp, animate = false, { colors = {}, only = null, focus = null
   if (!rp.pin) g += balls;
   if (rp.pin) { const [x, y] = P(rp.pin);
     g += `<g data-fx="${x},${y}"><line x1="${x}" y1="${y}" x2="${x}" y2="${y - 16}" stroke="#eee" stroke-width="1.5"/><path d="M${x},${y - 16} l10,4 l-10,4z" fill="#e53935"/><circle cx="${x}" cy="${y}" r="2.5" fill="#eee"><title>Pin${rp.pin_estimated ? " (estimated)" : ""}</title></circle></g>` + balls; }
-  // A scale bar: the round number of yards nearest a fifth of the drawing's length.
-  const yd = [10, 25, 50, 100, 150, 200].reduce((a, v) => Math.abs(v - h * 1.0936 / 5) < Math.abs(a - h * 1.0936 / 5) ? v : a);
-  const bar = yd / 1.0936 * k;
-  g += `<g class="rp-scale"><line x1="8" y1="${H - 8}" x2="${(8 + bar).toFixed(1)}" y2="${H - 8}" style="stroke:var(--dim)" stroke-width="2"/><text x="8" y="${H - 13}" style="fill:var(--dim)" font-size="10">${yd} yd</text></g>`;
+  // A scale bar: the round number of yards (or metres) nearest a fifth of the drawing's length.
+  const per = units.m ? 1 : 1.0936;   // the unit shown per world metre
+  const yd = [10, 25, 50, 100, 150, 200].reduce((a, v) => Math.abs(v - h * per / 5) < Math.abs(a - h * per / 5) ? v : a);
+  const bar = yd / per * k;
+  g += `<g class="rp-scale"><line x1="8" y1="${H - 8}" x2="${(8 + bar).toFixed(1)}" y2="${H - 8}" style="stroke:var(--dim)" stroke-width="2"/><text x="8" y="${H - 13}" style="fill:var(--dim)" font-size="10">${yd} ${distUnit()}</text></g>`;
   const legend = rp.players.map((pl, i) => `<span style="color:${color(pl, i)}${drawn.includes(pl) ? "" : ";opacity:.45"}">● ${esc(pl.name)}${pl.used != null ? ` · ${usedText(pl)}` : pl.strokes ? ` · ${pl.strokes}${pl.capped ? " (max)" : ""}${pl.gimmes ? ` (incl. ${pl.gimmes} gimme${pl.gimmes > 1 ? "s" : ""})` : ""}` : ""}</span>`).join(" &nbsp;");
   const notes = [rp.pin ? (rp.pin_estimated ? "Pin estimated from the shots' distances." : "") : "Pin position unknown.",
                  drawn.some(p => p.shots.some(s => s.aim)) ? "Dashed: where the player aimed." : "",
@@ -925,35 +964,38 @@ function shotViewData(s, P, k, W, H, color) {
 }
 
 // The side-on frame: yards along the bottom, feet up the side, both from where the ball was played,
-// with room under a ball that finished below it for the slope and its labels.
+// with room under a ball that finished below it for the slope and its labels. Its marks are in the
+// units picked (fd, fh: the shown unit per yard and per foot); X and Y take yards and feet.
 function sideScale(sv, w) {
-  const yds = sv.pts.map(p => p[2]), fts = sv.pts.map(p => p[3]);
+  const fd = units.m ? YD_M : 1, fh = units.m ? FT_M : 1;
+  const yds = sv.pts.map(p => p[2] * fd), fts = sv.pts.map(p => p[3] * fh);
   const far = Math.max(...yds), step = far > 150 ? 50 : far > 60 ? 25 : 10;
   const right = Math.ceil((far + step * 0.6) / step) * step;   // room for the labels past the ball
-  const hi = Math.max(...fts), lo = Math.min(0, ...fts), hStep = hi - lo > 120 ? 50 : hi - lo > 40 ? 25 : 10;
-  const top = Math.max(hStep, Math.ceil((hi + 1) / hStep) * hStep), bot = lo < 0 ? Math.floor((lo - hStep / 2) / hStep) * hStep : 0;
-  const X = d => 44 + d / right * (w - 64), Y = f => 190 - (f - bot) / (top - bot) * 160;
-  return { X, Y, right, step, top, bot, hStep, w };
+  const hi = Math.max(...fts), lo = Math.min(0, ...fts);
+  const hStep = units.m ? (hi - lo > 36 ? 15 : hi - lo > 12 ? 5 : 2) : hi - lo > 120 ? 50 : hi - lo > 40 ? 25 : 10;
+  const top = Math.max(hStep, Math.ceil((hi + fh) / hStep) * hStep), bot = lo < 0 ? Math.floor((lo - hStep / 2) / hStep) * hStep : 0;
+  const X = d => 44 + d * fd / right * (w - 64), Y = f => 190 - (f * fh - bot) / (top - bot) * 160;
+  return { X, Y, right, step, top, bot, hStep, w, fd, fh };
 }
 
 function sideView(sv) {
   // Narrower on a phone, so its writing isn't shrunk away.
-  const { X, Y, right, step, top, bot, hStep, w } = sideScale(sv, innerWidth < 600 ? 400 : 640), pts = sv.pts, L = pts[sv.land], E = pts[pts.length - 1];
+  const { X, Y, right, step, top, bot, hStep, w, fd, fh } = sideScale(sv, innerWidth < 600 ? 400 : 640), pts = sv.pts, L = pts[sv.land], E = pts[pts.length - 1];
   const apex = pts.slice(0, sv.land + 1).reduce((a, p) => p[3] > a[3] ? p : a);
-  const f = (x, d = 0) => x.toFixed(d);
+  const f = (x, d = 0) => x.toFixed(d), ht = v => units.m ? `${f(v * FT_M)} m` : `${f(v)} ft`;
   let g = `<rect x="0" y="190" width="${w}" height="40" fill="#2c5a3a"/>`;
-  for (let v = hStep; v <= top; v += hStep) g += `<line x1="44" y1="${f(Y(v), 1)}" x2="${w - 20}" y2="${f(Y(v), 1)}" stroke="#fff" stroke-opacity=".08"/><text x="38" y="${f(Y(v) + 4, 1)}" text-anchor="end" style="fill:var(--dim)" font-size="11">${v} ft</text>`;
+  for (let v = hStep; v <= top; v += hStep) g += `<line x1="44" y1="${f(Y(v / fh), 1)}" x2="${w - 20}" y2="${f(Y(v / fh), 1)}" stroke="#fff" stroke-opacity=".08"/><text x="38" y="${f(Y(v / fh) + 4, 1)}" text-anchor="end" style="fill:var(--dim)" font-size="11">${v} ${units.m ? "m" : "ft"}</text>`;
   // The ground: GSPro has its height only where the ball was played, landed and stopped, so straight
   // between those, level beyond. Downhill, the ball comes down onto the slope, not below a line.
   const ground = [[0, 0], [L[2], L[3]], [E[2], E[3]]].sort((a, b) => a[0] - b[0]);
   const gy = ground.map(q => Y(q[1]));
   g += `<polygon points="0,${f(gy[0], 1)} ${ground.map((q, i) => `${f(X(q[0]), 1)},${f(gy[i], 1)}`).join(" ")} ${w},${f(gy[2], 1)} ${w},190 0,190" fill="#2c5a3a"/>`
     + `<polyline points="0,${f(gy[0], 1)} ${ground.map((q, i) => `${f(X(q[0]), 1)},${f(gy[i], 1)}`).join(" ")} ${w},${f(gy[2], 1)}" fill="none" stroke="#4f8a5f" stroke-width="1.5"/>`;
-  for (let d = 0; d <= right; d += step) g += `<line x1="${f(X(d), 1)}" y1="190" x2="${f(X(d), 1)}" y2="196" stroke="#cfe0d4"/><text x="${f(X(d), 1)}" y="210" text-anchor="middle" fill="#cfe0d4" font-size="11">${d} yd</text>`;
+  for (let d = 0; d <= right; d += step) g += `<line x1="${f(X(d / fd), 1)}" y1="190" x2="${f(X(d / fd), 1)}" y2="196" stroke="#cfe0d4"/><text x="${f(X(d / fd), 1)}" y="210" text-anchor="middle" fill="#cfe0d4" font-size="11">${d} ${distUnit()}</text>`;
   g += `<rect x="${f(X(0) - 4, 1)}" y="${f(Y(0), 1)}" width="8" height="3" fill="#ddd"/>`;
   const label = (t, x, y, text, anchor = "middle", bold = false) => `<text data-at="${t}" opacity="0" x="${f(x, 1)}" y="${f(y, 1)}" text-anchor="${anchor}" fill="#e8efe9" font-size="12"${bold ? ' font-weight="600"' : ""} paint-order="stroke" stroke="#111" stroke-width="3">${text}</text>`;
   g += `<g data-at="${apex[4]}" opacity="0"><line x1="${f(X(apex[2]), 1)}" y1="${f(Y(apex[3]), 1)}" x2="${f(X(apex[2]), 1)}" y2="190" stroke="${sv.color}" stroke-dasharray="3 4"/></g>`
-    + label(apex[4], X(apex[2]), Y(apex[3]) - 10, `Apex ${f(apex[3])} ft`, "middle", true);
+    + label(apex[4], X(apex[2]), Y(apex[3]) - 10, `Apex ${ht(apex[3])}`, "middle", true);
   // Carry and total under the ball, each on its own side of the roll (it can spin back).
   const back = E[2] < L[2];
   // One that won't fit to the right of its ball (on a phone, a long shot's total) goes over the ball instead.
@@ -961,12 +1003,12 @@ function sideView(sv) {
     ? label(t, X(p[2]) + 6, Y(p[3]) - 12, text, "end", bold)
     : label(t, X(p[2]) + (right ? 4 : -4), Y(p[3]) + 20, text, right ? "start" : "end", bold);
   g += `<circle data-at="${L[4]}" opacity="0" cx="${f(X(L[2]), 1)}" cy="${f(Y(L[3]), 1)}" r="6" fill="none" stroke="#fff"/>`
-    + under(L[4], L, `Carry ${f(L[2])} yd`, back, false) + under(E[4], E, `Total ${f(E[2])} yd`, !back, true);
+    + under(L[4], L, `Carry ${dist(L[2], 0)}`, back, false) + under(E[4], E, `Total ${dist(E[2], 0)}`, !back, true);
   g += `<polyline id="sv-strail" fill="none" stroke="${sv.color}" stroke-width="2.5" stroke-linejoin="round"/>`
     + `<circle id="sv-sball" r="4.5" cx="${f(X(0), 1)}" cy="${f(Y(0), 1)}" fill="#fff" stroke="#111"/>`;
-  const facts = [sv.club && esc(sv.club), `carry ${f(L[2])} yd`, `total ${f(E[2])} yd`, `apex ${f(apex[3])} ft`,
+  const facts = [sv.club && esc(sv.club), `carry ${dist(L[2], 0)}`, `total ${dist(E[2], 0)}`, `apex ${ht(apex[3])}`,
                  `hang time ${L[4].toFixed(1)} s`, sv.descent != null && `came down at ${sv.descent}°`,
-                 Math.abs(L[3]) >= 3 && `landed ${f(Math.abs(L[3]))} ft ${L[3] < 0 ? "below" : "above"} ${sv.tee ? "the tee" : "where it was played"}`].filter(Boolean);
+                 Math.abs(L[3]) >= 3 && `landed ${ht(Math.abs(L[3]))} ${L[3] < 0 ? "below" : "above"} ${sv.tee ? "the tee" : "where it was played"}`].filter(Boolean);
   return `<div class="sv-side"><div class="sv-box"><svg id="sv-side" viewBox="0 0 ${w} 230">${g}</svg><span class="sv-slow" hidden>SLOW-MO ¼×</span></div>
     <div class="sub">Side-on: ${facts.join(" · ")}. Heights from ${sv.tee ? "the tee" : "where it was played"}.</div></div>`;
 }
@@ -1074,9 +1116,9 @@ function threePuttChart(bands) {
   return `<div class="chart"><svg viewBox="0 0 ${W} ${H}">${bands.map((b, i) => {
     const x = pad.l + i * bw, cx = x + bw / 2, v = b.pct || 0;
     return `<rect x="${(x + bw * 0.18).toFixed(1)}" y="${y(v).toFixed(1)}" width="${(bw * 0.64).toFixed(1)}" height="${(H - pad.b - y(v)).toFixed(1)}" fill="${b.holes ? "#e0795f" : "transparent"}" rx="2">
-        <title>${b.range}: ${b.three_putts} of ${b.holes} holes</title></rect>
+        <title>${feetRange(b.range)}: ${b.three_putts} of ${b.holes} holes</title></rect>
       <text x="${cx}" y="${y(v) - 4}" style="fill:var(--soft)" font-size="10" text-anchor="middle">${b.holes ? Math.round(v) + "%" : "–"}</text>
-      <text x="${cx}" y="${H - 16}" style="fill:var(--dim)" font-size="10" text-anchor="middle">${b.range}</text>
+      <text x="${cx}" y="${H - 16}" style="fill:var(--dim)" font-size="10" text-anchor="middle">${feetRange(b.range)}</text>
       <text x="${cx}" y="${H - 4}" style="fill:var(--dim)" font-size="9" text-anchor="middle">${b.three_putts}/${b.holes}</text>`;
   }).join("")}</svg></div>`;
 }
@@ -1093,7 +1135,7 @@ function useHcp() {
   }
 }
 // `card`: in the Handicap index card, which says what it is: no label, shorter buttons.
-const hcpToggle = (card = false) => `<div class="seg small" title="Which rounds the handicap index is worked out from: every one, or only those with no mulligan taken. A putt GSPro read under 2 mph is a misread (the ball being set), never held against a round.">${card ? "" : '<span class="sub">Handicap from</span>'}${
+const hcpToggle = (card = false) => `<div class="seg small" title="Which rounds the handicap index is worked out from: every one, or only those with no mulligan taken. A putt GSPro read under ${speed(2)} is a misread (the ball being set), never held against a round.">${card ? "" : '<span class="sub">Handicap from</span>'}${
   [["0", card ? "All" : "All rounds"], ["1", card ? "No mulligans" : "No-mulligan rounds"]].map(([v, label]) =>
     `<button data-hcpclean="${v}" class="${(v === "1") === state.hcpClean ? "on" : ""}">${label}</button>`).join("")}</div>`;
 // How many of a player's rounds the index leaves out for a mulligan.
@@ -1118,14 +1160,14 @@ function gapChart(clubs) {
   if (!cs.length) return '<p class="empty">No launch-monitor carries in the last 12 months.</p>';
   const max = Math.max(...cs.map(c => c.carry_max || c.carry)) * 1.05;
   const pct = v => (100 * v / max).toFixed(1) + "%";
-  return `<div class="gap">${cs.map(c => `<div>${esc(c.club)}${c.any_lie ? "*" : ""}</div><div class="gaptrack" title="${c.n} swings${c.any_lie ? " (any lie)" : ""}; middle half ${c.carry_lo}–${c.carry_hi} yd">
+  return `<div class="gap">${cs.map(c => `<div>${esc(c.club)}${c.any_lie ? "*" : ""}</div><div class="gaptrack" title="${c.n} swings${c.any_lie ? " (any lie)" : ""}; middle half ${toDist(c.carry_lo).toFixed(0)}–${dist(c.carry_hi, 0)}">
       <span class="rng" style="left:${pct(c.carry_lo)};width:${pct(Math.max(1, c.carry_hi - c.carry_lo))}"></span>
       <span class="med" style="left:${pct(c.carry)}"></span>
-      <span class="lbl" style="left:calc(${pct(c.carry)} + 8px)">${c.game ? "≈" : ""}${Math.round(c.carry)} yd</span></div>`).join("")}</div>`;
+      <span class="lbl" style="left:calc(${pct(c.carry)} + 8px)">${c.game ? "≈" : ""}${dist(c.carry, 0)}</span></div>`).join("")}</div>`;
 }
 
-// Sideways yards as a golfer says them: "4 L", "3 R".
-const lr = v => v === null || v === undefined ? "–" : Math.round(Math.abs(v)) === 0 ? "0" : Math.round(Math.abs(v)) + (v > 0 ? " R" : " L");
+// Sideways yards as a golfer says them, in the unit picked: "4 L", "3 R".
+const lr = v => v === null || v === undefined ? "–" : Math.round(Math.abs(toDist(v))) === 0 ? "0" : Math.round(Math.abs(toDist(v))) + (v > 0 ? " R" : " L");
 
 // Where each club's full swings finished, looking down the target line: sideways of it across,
 // carry up, each club's 95% ellipse. A club picked (state.dispClub) shows its swings, one dot each.
@@ -1143,11 +1185,11 @@ function dispChart(clubs) {
   const W = 300, H = 300, pad = { l: 30, r: 8, t: 8, b: 20 };
   const x = v => (pad.l + (v + side) * (W - pad.l - pad.r) / (2 * side)).toFixed(1);
   const y = v => (pad.t + (hi - v) * (H - pad.t - pad.b) / (hi - lo)).toFixed(1);
-  const step = hi - lo > 150 ? 50 : 25;
+  const step = toDist(hi - lo) > 150 ? 50 : 25;   // in the unit shown
   const grid = [];
-  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step)
-    grid.push(`<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}" style="stroke:var(--line)"/><text x="${pad.l - 4}" y="${+y(v) + 3}" style="fill:var(--dim)" font-size="9" text-anchor="end">${v}</text>`);
-  const sx = Math.round(side / 2 / 5) * 5 || 10;
+  for (let v = Math.ceil(toDist(lo) / step) * step; v <= toDist(hi); v += step)
+    grid.push(`<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(fromDist(v))}" y2="${y(fromDist(v))}" style="stroke:var(--line)"/><text x="${pad.l - 4}" y="${+y(fromDist(v)) + 3}" style="fill:var(--dim)" font-size="9" text-anchor="end">${v}</text>`);
+  const sx = fromDist(Math.round(toDist(side) / 2 / 5) * 5 || 10);
   const pick = cs.find(c => c.club === state.dispClub) || null;
   const buttons = [["", "All"], ...cs.map(c => [c.club, c.club])].map(([v, label]) =>
     `<button data-dispclub="${esc(v)}" class="${(pick ? pick.club : "") === v ? "on" : ""}">${esc(label)}</button>`).join("");
@@ -1158,7 +1200,7 @@ function dispChart(clubs) {
       const r = rings.get(c), e = c.ellipse;
       const on = c === pick, dim = pick && !on;
       if (!r && !on) return "";
-      return `<g${dim ? ' opacity=".15"' : ""}><title>${esc(c.club)}: ${c.landing.length} swing${c.landing.length === 1 ? "" : "s"} (${c.side_logged} where GSPro's ball finished), typical miss ${lr(c.side)}${c.width !== null ? `; 95% finish within a ${c.width} yd wide band` : ""}</title>
+      return `<g${dim ? ' opacity=".15"' : ""}><title>${esc(c.club)}: ${c.landing.length} swing${c.landing.length === 1 ? "" : "s"} (${c.side_logged} where GSPro's ball finished), typical miss ${lr(c.side)}${c.width !== null ? `; 95% finish within a ${dist(c.width)} wide band` : ""}</title>
         ${!on ? "" : c.landing.map(p => `<circle cx="${x(p[0])}" cy="${y(p[1])}" r="1.6" style="fill:var(--accent)" opacity=".6"/>`).join("")}
         ${r ? `<path d="${r.map((p, i) => `${i ? "L" : "M"}${x(p[0])},${y(p[1])}`).join("")}Z" style="stroke:var(--accent);fill:var(--accent)" fill-opacity="${on ? ".12" : ".05"}" stroke-width="${on ? 2 : 1.2}"/>
         <text x="${x(e.x)}" y="${+y(e.y) + 3}" style="fill:var(--soft)" font-size="9" font-weight="600" text-anchor="middle">${esc(c.club)}</text>` : ""}</g>`;
@@ -1191,7 +1233,7 @@ function renderHome() {
     const ix = d.players.filter(p => p.index !== null && p.index !== undefined).sort((a, b) => a.index - b.index)[0];
     if (ix) cards.push(`<div class="card go" data-player="${esc(ix.name)}"><div class="k">Lowest handicap${state.hcpClean && "index_clean" in ix ? " · no mulligans" : ""}</div><div class="v">${hcp(ix.index)}</div><div class="sub">${esc(ix.name)} · ${toPar(ix.avg_to_par_9)} a nine</div></div>`);
     const span = d.records.season ? "season" : "1y", rec = d.records[span] || {};
-    for (const [k, label, v] of [["longest_drive", "Longest drive", x => Math.round(x.v) + " yd"], ["longest_putt", "Longest putt holed", x => Math.round(x.v * 3) + " ft"]])
+    for (const [k, label, v] of [["longest_drive", "Longest drive", x => dist(x.v, 0)], ["longest_putt", "Longest putt holed", x => feet(x.v * 3)]])
       if (rec[k]) cards.push(`<div class="card go" data-tab="highlights"><div class="k">${label} <span class="sub">${span === "season" ? "this season" : "past year"}</span></div><div class="v">${v(rec[k])}</div><div class="sub">${esc(rec[k].player)} · ${esc(rec[k].course || "")}</div></div>`);
   }
   // The latest rounds as played: each with its sides' scores.
@@ -1271,7 +1313,7 @@ function renderPlayers() {
     <td>${dash(p.scramble_pct, "%")} <span class="sub">${frac(p.scramble)}</span></td>
     <td>${dash(p.sand_pct, "%")} <span class="sub">${frac(p.sand)}</span></td>
     <td>${dash(p.putts_per_hole)}</td><td>${dash(p.three_putt_pct, "%")} <span class="sub">${frac(p.three_putts)}</span></td><td>${dash(p.birdie_pct, "%")}</td>
-    <td>${dash(p.avg_drive, " yd")}</td><td>${dash(p.longest_drive, " yd")}</td></tr>`;
+    <td>${dist(p.avg_drive)}</td><td>${dist(p.longest_drive)}</td></tr>`;
   if (state.me && !d.players.some(p => p.name === state.me))
     return `<h2>${meTitle("Players")}</h2><p class="empty">${esc(state.me)} has no rounds in this view.</p>`;
   // One player picked: their row and their page, here.
@@ -1305,7 +1347,7 @@ function renderPlayer(p) {
     <div class="card"><div class="k">Handicap index</div><div class="v">${hcp(p.index)}</div><div class="sub">${p.index === null || p.index === undefined ? `needs 3 rounds of 9+ holes (${(p.index_history || []).length} so far)` : `from ${p.index_history.length} round${p.index_history.length === 1 ? "" : "s"} on record`}${leftForMulligans(p) ? ` · ${leftForMulligans(p)} with a mulligan left out` : ""}${hcpToggle(true)}</div></div>
     <div class="card"><div class="k">By par</div><div class="v" style="font-size:16px">P3 ${toPar(pa["3"])} · P4 ${toPar(pa["4"])} · P5 ${toPar(pa["5"])}</div><div class="sub">average to par per hole</div></div>
     <div class="card"><div class="k">Hole outcomes</div><div class="v" style="font-size:16px">${dash(p.birdie_pct, "%")} / ${dash(p.par_pct, "%")} / ${dash(p.bogey_pct, "%")} / ${dash(p.double_pct, "%")}</div><div class="sub">birdie+ / par / bogey / double+</div></div>
-    <div class="card"><div class="k">Driving</div><div class="v">${dash(p.avg_drive, " yd")}</div><div class="sub">longest ${dash(p.longest_drive, " yd")} · ${p.drives} drives · ${dash(p.fir_pct, "%")} fairways</div></div>
+    <div class="card"><div class="k">Driving</div><div class="v">${dist(p.avg_drive)}</div><div class="sub">longest ${dist(p.longest_drive)} · ${p.drives} drives · ${dash(p.fir_pct, "%")} fairways</div></div>
   </div>
   ${leagueTable(p)}
   <div class="grid2">
@@ -1326,11 +1368,11 @@ function renderPlayer(p) {
       { key: "gap_to_next", label: "Gap", title: "Median carry gap to the next club down" },
       { key: "smash", label: "Smash", title: "Ball speed / club speed" }, { key: "launch", label: "Launch" },
       { key: "spin", label: "Spin" }, { key: "side", label: "Side", title: "Typical miss sideways of the aim where the ball finished (median)" },
-      { key: "width", label: "Width", title: "How wide a band 95% of swings finish in, yards (5 or more swings)" },
+      { key: "width", label: "Width", title: "How wide a band 95% of swings finish in (5 or more swings)" },
       { key: "miss", label: "Typical flight", cls: "l" }],
-      c => `<tr><td>${esc(c.club)}${c.any_lie ? `<span title="Too few tee and fairway swings: every lie counts">*</span>` : ""}</td><td>${c.n}${c.swings > c.n ? ` <span class="sub">/ ${c.swings}</span>` : ""}</td><td${c.game ? ` title="${c.game} of ${c.n} from GSPro's game carry"` : ""}>${c.game ? "≈" : ""}${dash(c.carry === null ? null : Math.round(c.carry), " yd")}</td>
-        <td>${dash(c.gap_to_next, " yd")}</td><td>${dash(c.smash)}</td><td>${dash(c.launch, "°")}</td>
-        <td>${dash(c.spin === null ? null : Math.round(c.spin))}</td><td>${lr(c.side)}</td><td>${dash(c.width, " yd")}</td><td class="l">${esc(c.miss || "–")}</td></tr>`,
+      c => `<tr><td>${esc(c.club)}${c.any_lie ? `<span title="Too few tee and fairway swings: every lie counts">*</span>` : ""}</td><td>${c.n}${c.swings > c.n ? ` <span class="sub">/ ${c.swings}</span>` : ""}</td><td${c.game ? ` title="${c.game} of ${c.n} from GSPro's game carry"` : ""}>${c.game ? "≈" : ""}${dist(c.carry, 0)}</td>
+        <td>${dist(c.gap_to_next)}</td><td>${dash(c.smash)}</td><td>${dash(c.launch, "°")}</td>
+        <td>${dash(c.spin === null ? null : Math.round(c.spin))}</td><td>${lr(c.side)}</td><td>${dist(c.width)}</td><td class="l">${esc(c.miss || "–")}</td></tr>`,
       { key: "carry", dir: -1 })}
       <p class="sub">Medians over full swings (ball speed within 80% of the club's best, so chips and knock-downs are left out; a mulligan's swing counts). Flight is for a right-hander: start line and curve from the spin axis.</p></div>
   </div>
@@ -1346,15 +1388,15 @@ function renderPlayer(p) {
         { key: "club", label: "Club" }, { key: "n", label: "Shots" }, { key: "avg_from", label: "Avg from" },
         { key: "avg_finish", label: "Avg left", title: "Average distance from the pin after the shot" },
         { key: "best_finish", label: "Closest" }],
-        c => `<tr><td>${esc(c.club)}</td><td>${c.n}</td><td>${dash(c.avg_from, " yd")}</td><td>${dash(c.avg_finish, " yd")}</td><td>${dash(c.best_finish, " yd")}</td></tr>`)}
-      <p class="sub">Full shots from 250 yd or closer with a recorded finish (driver and putter left out).</p></div>
+        c => `<tr><td>${esc(c.club)}</td><td>${c.n}</td><td>${dist(c.avg_from)}</td><td>${dist(c.avg_finish)}</td><td>${dist(c.best_finish)}</td></tr>`)}
+      <p class="sub">Full shots from ${dist(250, 0)} or closer with a recorded finish (driver and putter left out).</p></div>
     <div><h2>Putting</h2>
       ${sortable("putts", p.putting.map((b, i) => ({ ...b, order: i })), [
         { key: "order", label: "Length" }, { key: "attempts", label: "Made", val: b => b.attempts || null },
         { key: "pct", label: "%" }, { key: "bar", label: "", cls: "l", val: b => b.pct }],
-        b => `<tr><td>${b.range}</td><td>${b.attempts ? `${b.made}/${b.attempts}` : "–"}</td><td>${dash(b.pct, "%")}</td>
+        b => `<tr><td>${feetRange(b.range)}</td><td>${b.attempts ? `${b.made}/${b.attempts}` : "–"}</td><td>${dash(b.pct, "%")}</td>
         <td class="l"><div class="bar"><i style="width:${Math.min(100, b.pct || 0)}%"></i></div></td></tr>`, { key: "order" })}
-      <p class="sub">Putts with a known result. Gimmes (inside GSPro's ${state.data.gimme_ft ? `${state.data.gimme_ft} ft ` : ""}circle${state.data.gimme_ft ? ", the one most rounds use" : ""}) are conceded, not putted, so they're left out.</p>
+      <p class="sub">Putts with a known result. Gimmes (inside GSPro's ${state.data.gimme_ft ? `${feet(state.data.gimme_ft)} ` : ""}circle${state.data.gimme_ft ? ", the one most rounds use" : ""}) are conceded, not putted, so they're left out.</p>
       <h2>Three-putts by first putt</h2>${threePuttChart(p.three_putting)}
       <p class="sub">How often a hole took three putts or more, by the length of its first putt (a conceded tap-in counts, as on the card). Scramble and alternate-shot holes are left out.</p></div>
   </div>
@@ -1363,8 +1405,8 @@ function renderPlayer(p) {
     { key: "lie", label: "From", cls: "l" }, { key: "band", label: "Distance", cls: "l" }, { key: "n", label: "Shots" },
     { key: "avg_from", label: "Avg from" }, { key: "green_pct", label: "Found the green" },
     { key: "avg_left", label: "Avg left", title: "Where the shot finished, when it was recorded" }],
-    r => `<tr><td class="l">${esc(r.lie)}</td><td class="l">${r.band === "greenside" ? "greenside (≤50 yd)" : "longer"}</td><td>${r.n}</td>
-      <td>${r.avg_from} yd</td><td>${dash(r.green_pct, "%")}${r.holed ? ` <span class="sub">${r.holed} holed</span>` : ""}</td><td>${dash(r.avg_left, " yd")}</td></tr>`)}
+    r => `<tr><td class="l">${esc(r.lie)}</td><td class="l">${r.band === "greenside" ? `greenside (≤${dist(50, 0)})` : "longer"}</td><td>${r.n}</td>
+      <td>${dist(r.avg_from)}</td><td>${dash(r.green_pct, "%")}${r.holed ? ` <span class="sub">${r.holed} holed</span>` : ""}</td><td>${dist(r.avg_left)}</td></tr>`)}
   <h2>Rounds</h2>
   <p class="sub">Their individual-ball rounds. Tap one for its page. A round of fewer than nine holes is listed, but left out of the scoring averages.</p>
   ${sortable("hist", p.history.map(h => ({ ...h, side: sideOf(h.round, p.name) })), [
@@ -1404,8 +1446,8 @@ const COMPARE_ROWS = [
   ["3-putt %", p => p.three_putt_pct, -1, v => v + "%"],
   ["Birdie or better", p => p.birdie_pct, 1, v => v + "%"],
   ["Double bogey or worse", p => p.double_pct, -1, v => v + "%"],
-  ["Average drive", p => p.avg_drive, 1, v => v + " yd"],
-  ["Longest drive", p => p.longest_drive, 1, v => v + " yd"],
+  ["Average drive", p => p.avg_drive, 1, v => dist(v)],
+  ["Longest drive", p => p.longest_drive, 1, v => dist(v)],
 ];
 const known = v => v !== null && v !== undefined;
 const FIELD = "*league", FIELD_NAME = "League average", RANK_MIN_ROUNDS = 1;
@@ -1534,9 +1576,9 @@ function replayPart(reps, round) {
 const SCORE_NAMES = { "-3": "albatross", "-2": "eagle", "-1": "birdie", "0": "par", "1": "bogey", "2": "double bogey", "3": "triple bogey" };
 const scoreName = (score, par) => score === 1 ? "hole-in-one" : SCORE_NAMES[score - par] || `+${score - par}`;
 function shotText(s) {
-  const from = s.putt ? `${Math.round(s.to_pin * 3)} ft putt` : `${esc(s.club || "?")} from ${Math.round(s.to_pin)} yd${s.lie ? ` (${esc(s.lie)})` : ""}`;
+  const from = s.putt ? `${feet(s.to_pin * 3)} putt` : `${esc(s.club || "?")} from ${dist(s.to_pin, 0)}${s.lie ? ` (${esc(s.lie)})` : ""}`;
   const to = s.outcome === "holed" ? ", holed" : s.putt ? (s.outcome ? `, ${esc(s.outcome)}` : "")
-    : s.finish !== null && s.finish !== undefined ? `, to ${s.finish < 10 ? Math.round(s.finish * 3) + " ft" : Math.round(s.finish) + " yd"}` : "";
+    : s.finish !== null && s.finish !== undefined ? `, to ${s.finish < 10 ? feet(s.finish * 3) : dist(s.finish, 0)}` : "";
   return `Hole ${s.hole}: ${from}${to} <span class="${s.sg >= 0 ? "good" : "bad"}">${signed(s.sg)}</span>`;
 }
 
@@ -1590,7 +1632,8 @@ const teeName = t => t === "Par3" ? "Par 3 tees" : `${t} tees`;
 // The tees and their length on the course's scorecard, e.g. "Blue tees · 6,115 yds", plus the
 // length played when the round covered part of the course: "· front 9: 3,170" (not on the share
 // card: `short`). Without the scorecard's, the length played names its nine.
-const yds = n => n.toLocaleString("en-US");
+// A course's length in the unit picked: "6,115 yds" or "5,592 m" (`unit`: with the unit).
+const yds = (n, unit = false) => Math.round(toDist(n)).toLocaleString("en-US") + (unit ? (units.m ? " m" : " yds") : "");
 function ninePart(r) {
   const h = (r.card || []).map(x => x.hole);
   if (h.length === 9 && h.every(n => n <= 9)) return "front 9";
@@ -1600,8 +1643,8 @@ function ninePart(r) {
 function teeText(r, short = false) {
   const partial = r.tee_yards && (r.course_holes ? (r.card || []).length < r.course_holes : r.holes < 18);
   let len = null;
-  if (r.course_yards) len = `${yds(r.course_yards)} yds` + (partial && !short ? ` · ${ninePart(r)}: ${yds(r.tee_yards)}` : "");
-  else if (r.tee_yards) len = partial ? `${ninePart(r)}: ${yds(r.tee_yards)} yds` : `${yds(r.tee_yards)} yds`;
+  if (r.course_yards) len = yds(r.course_yards, true) + (partial && !short ? ` · ${ninePart(r)}: ${yds(r.tee_yards)}` : "");
+  else if (r.tee_yards) len = partial ? `${ninePart(r)}: ${yds(r.tee_yards, true)}` : yds(r.tee_yards, true);
   return [r.tee && teeName(r.tee), len].filter(Boolean).join(" · ");
 }
 
@@ -1654,7 +1697,7 @@ function shareCard(r) {
   let y = top + nines.length * block + 60;
   const pct = p => p && p[1] ? `${p[0]}/${p[1]}` : null;
   const stats = [["Fairways", pct(r.fir)], ["Greens", pct(r.gir)], ["Putts", r.putts],
-                 ["Longest drive", r.longest_drive ? Math.round(r.longest_drive) + " yd" : null]].filter(s => s[1] !== null && s[1] !== undefined);
+                 ["Longest drive", r.longest_drive ? dist(r.longest_drive, 0) : null]].filter(s => s[1] !== null && s[1] !== undefined);
   stats.forEach(([k, v], i) => {
     const x = 60 + i * (W - 120) / stats.length;
     font(24, 600); text(k.toUpperCase(), x, y, DIM);
@@ -1693,7 +1736,7 @@ const KIND_NAMES = { league: "League", tournament: "Tournament", practice: "Prac
 function roundTags(r) {
   const d = state.data;
   return (!d.has_league && !d.has_tournament ? "" : `<span class="tag">${roundKind(r)}</span>`) + (r.complete ? "" : '<span class="tag">quit early</span>')
-    + (r.gimme_ft != null && d.gimme_ft != null && r.gimme_ft !== d.gimme_ft ? `<span class="tag" title="This round's gimme circle differs from the usual ${d.gimme_ft} ft">${r.gimme_ft} ft gimmes</span>` : "");
+    + (r.gimme_ft != null && d.gimme_ft != null && r.gimme_ft !== d.gimme_ft ? `<span class="tag" title="This round's gimme circle differs from the usual ${feet(d.gimme_ft)}">${feet(r.gimme_ft)} gimmes</span>` : "");
 }
 const freshTag = r => state.seen && r.ended > state.seen ? '<span class="tag new">new</span>' : "";
 
@@ -1804,7 +1847,7 @@ function renderRound() {
       <div class="card"><div class="k">Score</div><div class="v">${dash(r.gross)} <span class="sub">${toPar(r.to_par)}</span></div><div class="sub">${r.played}${r.played !== r.holes ? ` of ${r.holes}` : ""} holes${r.net_to_par != null ? ` · net ${toPar(r.net_to_par)}` : ""}</div></div>
       <div class="card"><div class="k">Fairways · greens</div><div class="v">${frac(r.fir)} · ${frac(r.gir)}</div><div class="sub">scrambling ${frac(x.scramble)} · sand ${frac(x.sand)}</div></div>
       <div class="card"><div class="k">Putts</div><div class="v">${dash(r.putts)}</div><div class="sub">${puttText(x)}</div></div>
-      <div class="card"><div class="k">Penalties · mulligans</div><div class="v">${dash(x.penalties)} · ${mulliganTotal(x)}</div><div class="sub">${[mulliganText(x), x.longest_drive ? `longest drive ${Math.round(x.longest_drive)} yd` : ""].filter(Boolean).join(" · ")}</div></div>
+      <div class="card"><div class="k">Penalties · mulligans</div><div class="v">${dash(x.penalties)} · ${mulliganTotal(x)}</div><div class="sub">${[mulliganText(x), x.longest_drive ? `longest drive ${dist(x.longest_drive, 0)}` : ""].filter(Boolean).join(" · ")}</div></div>
     </div>
     <div class="ractions">${acts}</div>
     <h2>Scorecard</h2><div class="round">${full ? scorecard(x.card, reps) + shotsUsed(x, reps) + replayPart(reps, x) + roundSummary(x)
@@ -1913,7 +1956,6 @@ function renderHighlights() {
 }
 
 function highlightsView(r, h) {
-  const ft = y => Math.round(y * 3);
   const where = x => [x.course, holeName(x.hole)].filter(Boolean).join(" · ");
   const card = (k, x, v) => `<div class="card"><div class="k">${k}</div>${x ? `<div class="v">${v(x)}</div><div class="sub">${esc(x.player)} · ${esc(where(x))}${shotActions(x)}</div>` : '<div class="empty">None yet</div>'}</div>`;
   const top = (title, rows, fmt) => `<div><h3>${title}</h3><table><tbody>${rows.length ? rows.map((x, i) =>
@@ -1922,19 +1964,19 @@ function highlightsView(r, h) {
   const pick = `<div class="controls"><div class="seg">${periodsOffered().map(([k, label]) =>
     `<button data-period="${k}" class="${k === periodShown() ? "on" : ""}">${label}</button>`).join("")}</div></div>`;
   return `<h2>${meTitle("Records")}</h2>${pick}<div class="cards">
-    ${card("Longest drive", r.longest_drive, x => Math.round(x.v) + " yd")}
-    ${(r.approaches || []).map(b => card(`Closest approach <span class="sub">${b.from}–${b.to} yd</span>`, b.best, x => `${x.outcome === "holed" ? "holed" : ft(x.v) + " ft"} <span class="sub">${esc(x.club || "")}${x.from_yd != null ? ` from ${x.from_yd} yd` : ""}</span>`)).join("")}
-    ${card("Longest putt holed", r.longest_putt, x => ft(x.v) + " ft")}
+    ${card("Longest drive", r.longest_drive, x => dist(x.v, 0))}
+    ${(r.approaches || []).map(b => card(`Closest approach <span class="sub">${toDist(b.from).toFixed(0)}–${dist(b.to, 0)}</span>`, b.best, x => `${x.outcome === "holed" ? "holed" : feet(x.v * 3)} <span class="sub">${esc(x.club || "")}${x.from_yd != null ? ` from ${dist(x.from_yd, 0)}` : ""}</span>`)).join("")}
+    ${card("Longest putt holed", r.longest_putt, x => feet(x.v * 3))}
   </div>
   <h2>Moments</h2>
   ${h.moments.length ? h.moments.map(m => `<div class="moment"><div class="kind">${esc(m.kind)}</div><div><b>${esc(m.player)}</b> · ${esc(m.text)}
     <div class="sub">${esc(m.date)} · ${esc(m.course)}${m.hole ? ` · hole ${m.hole}` : ""}${shotActions(m)}</div></div></div>`).join("")
     : '<p class="empty">No aces, eagles or hole-outs yet.</p>'}
   <div class="grid2">
-    ${top("Longest drives", h.drives, x => x.v + " yd")}
-    ${top("Closest approaches", h.approaches, x => `${x.outcome === "holed" ? "holed" : x.v + " ft"} <span class="sub">${esc(x.club || "")} from ${x.from_yd} yd</span>`)}
-    ${top("Closest chips", h.chips, x => `${x.outcome === "holed" ? "holed" : x.v + " ft"} <span class="sub">${esc(x.club || "")} from ${x.from_yd} yd, ${esc(x.lie || "off the green")}</span>`)}
-    ${top("Longest putts holed", h.putts, x => x.v + " ft")}
+    ${top("Longest drives", h.drives, x => dist(x.v))}
+    ${top("Closest approaches", h.approaches, x => `${x.outcome === "holed" ? "holed" : feet(x.v)} <span class="sub">${esc(x.club || "")} from ${dist(x.from_yd, 0)}</span>`)}
+    ${top("Closest chips", h.chips, x => `${x.outcome === "holed" ? "holed" : feet(x.v)} <span class="sub">${esc(x.club || "")} from ${dist(x.from_yd, 0)}, ${esc(x.lie || "off the green")}</span>`)}
+    ${top("Longest putts holed", h.putts, x => feet(x.v))}
     <div><h3>Birdie streaks</h3><table><tbody>${h.streaks.length ? h.streaks.map(s =>
       `<tr><td><b>${esc(s.player)}</b> <span class="sub">${esc(s.date)} · ${esc(s.course)} · holes ${s.holes[0]}–${s.holes[s.holes.length - 1]}</span>${shotActions(s)}</td><td>${s.length} in a row</td></tr>`).join("")
       : '<tr><td class="empty">No back-to-back birdies yet.</td></tr>'}</tbody></table></div>
@@ -2098,7 +2140,7 @@ function ctpCard(weeks) {
   const holes = ws.flatMap(w => w.ctp.holes.map(h => ({ ...h, week: w.week })));
   return `<section class="card week"><h3>Closest to the pin <span class="sub">${many ? "weeks" : "week"} ${andList(ws.map(w => esc(w.week)))}${prizes.length === 1 ? ` · $${esc(prizes[0])} a hole` : ""}</span></h3>
   <table><thead><tr>${many ? "<th>Week</th>" : ""}<th>Hole</th><th class="l">Closest</th><th>Distance</th></tr></thead><tbody>${holes.map(h =>
-    `<tr${h.player && h.player === state.me ? ` class="mine"` : ""}>${many ? `<td>${esc(h.week)}</td>` : ""}<td>${esc(h.hole)}</td><td class="l">${h.player ? esc(h.player) : '<span class="sub">nobody on the green yet</span>'}</td><td>${h.distance ? esc(h.distance) : ""}</td></tr>`).join("")}
+    `<tr${h.player && h.player === state.me ? ` class="mine"` : ""}>${many ? `<td>${esc(h.week)}</td>` : ""}<td>${esc(h.hole)}</td><td class="l">${h.player ? esc(h.player) : '<span class="sub">nobody on the green yet</span>'}</td><td>${units.m && h.yards != null ? feet(h.yards * 3) : h.distance ? esc(h.distance) : ""}</td></tr>`).join("")}
   </tbody></table><p class="sub">Tee shots on the green in league rounds on the sim.</p></section>`;
 }
 // The season's points standings over its final weeks (league.json).
@@ -2998,6 +3040,9 @@ document.addEventListener("change", (e) => {
   const t = e.target;
   if (t.dataset.me !== undefined) {
     setMe(t.value);
+  } else if (t.dataset.units !== undefined) {
+    setUnits(t.value);
+    render();
   } else if (t.dataset.versus !== undefined) {
     state.versus[+t.dataset.versus] = t.value;
     render();

@@ -614,7 +614,7 @@ def test_the_pages_tee_line_gives_the_whole_course_and_the_nine_played():
     if not node:
         pytest.skip("needs node")
     page = (Path(__file__).parent.parent / "commentator" / "stats_web.html").read_text(encoding="utf-8")
-    fns = re.search(r"\nconst teeName = .*?\nfunction teeText\(.*?\n}\n", page, re.S).group(0)
+    fns = _units_js(page) + re.search(r"\nconst teeName = .*?\nfunction teeText\(.*?\n}\n", page, re.S).group(0)
     card = lambda holes: [{"hole": h} for h in holes]
     cases = [
         ({"tee": "Blue", "holes": 9, "card": card(range(1, 10)), "tee_yards": 3170, "course_yards": 6115,
@@ -635,6 +635,45 @@ def test_the_pages_tee_line_gives_the_whole_course_and_the_nine_played():
     assert got == ["Blue tees · 6,115 yds · front 9: 3,170", "Blue tees · 6,115 yds",
                    "Blue tees · 6,115 yds", "Blue tees · back 9: 3,170 yds", "Blue tees · 3,105 yds",
                    "Par 3 tees · 1 hole: 116 yds"]
+    script = fns + "setUnits('m,mph'); console.log(JSON.stringify(%s.map(([r, s]) => teeText(r, s))))" % json.dumps(cases[:1])
+    got = json.loads(subprocess.run([node], input=script, capture_output=True, encoding="utf-8", check=True).stdout)
+    assert got == ["Blue tees · 5,592 m · front 9: 2,899"]
+
+
+def _units_js(page: str, stored: dict | None = None) -> str:
+    """The page's units block, with a stand-in for its localStorage holding `stored`."""
+    import json
+    import re
+
+    block = re.search(r"\n// ---- units ----\n.*?\n// ---- end units ----\n", page, re.S).group(0)
+    return (f"const saved = {json.dumps(stored or {})};"
+            "const store = { get: k => saved[k] ?? null, set: (k, v) => { v === null ? delete saved[k] : saved[k] = v; } };"
+            + block)
+
+
+def test_the_pages_units_show_yards_or_metres_and_mph_or_kmh_as_the_viewer_picked():
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("needs node")
+    page = (Path(__file__).parent.parent / "commentator" / "stats_web.html").read_text(encoding="utf-8")
+    show = """console.log(JSON.stringify([dist(152), dist(12.4), dist(null), dist(245.6, 0), feet(12), feet(40),
+      feet(null), feetRange("3-6 ft"), feetRange("20+ ft"), speed(2), speed(101.2), unitsKey(), saved]));"""
+    run = lambda stored, then="": json.loads(subprocess.run(
+        [node], input=_units_js(page, stored) + then + show, capture_output=True, encoding="utf-8", check=True).stdout)
+    # Nothing picked: yards, feet and mph, as the stats have them.
+    assert run({}) == ["152 yd", "12.4 yd", "–", "246 yd", "12 ft", "40 ft", "–", "3-6 ft", "20+ ft", "2 mph", "101 mph",
+                       "yd,mph", {}]
+    # Remembered on the device: metres and km/h.
+    assert run({"shotcast.dist": "m", "shotcast.speed": "kmh"}) == [
+        "139 m", "11.3 m", "–", "225 m", "3.7 m", "12 m", "–", "0.9-1.8 m", "6.1+ m", "3 km/h", "163 km/h", "m,kmh",
+        {"shotcast.dist": "m", "shotcast.speed": "kmh"}]
+    # Picked in the menu: saved for next time, and back to yards forgets it.
+    assert run({}, "setUnits('m,mph');")[-2:] == ["m,mph", {"shotcast.dist": "m"}]
+    assert run({"shotcast.dist": "m"}, "setUnits('yd,kmh');")[-2:] == ["yd,kmh", {"shotcast.speed": "kmh"}]
 
 
 def test_the_pages_handicap_toggle_swaps_in_the_index_without_mulligans():
