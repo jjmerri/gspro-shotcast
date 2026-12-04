@@ -2664,6 +2664,37 @@ async def test_a_shot_fed_in_flight_gets_its_gimme_once_gspros_round_file_has_it
     assert putt_id in e._conceded_ids and not e._file_ends_due
 
 
+async def test_a_late_watch_records_a_putts_miss_once_the_hole_goes_on_from_where_it_stopped(tmp_path):
+    # Alternate shot: the log can't credit the putt, and it stopped short. The partner's putt from where
+    # it lay says it missed; another stroke on the hole from elsewhere (a teammate's in a scramble) doesn't.
+    path = tmp_path / "currentRound.dat"
+    e, _ = _file_engine(tmp_path, [])
+    results = []
+    e._record_result = lambda *a, **k: results.append(a)
+    putt = dict(_round_entry(3, 8.0, sid="p", end=(5, 300), surfaces=(5, 5), to_pin=2.0), HoleResult=0)
+
+    def write(entries, at):
+        path.write_text(json.dumps(entries))
+        os.utime(path, (time.time() + at, time.time() + at))
+    write([putt], 1)
+    await e._late_file_end(1, "[t]", None, "Dan Smith", 8.1, 0.0, 1, putt=True)
+    assert results == [] and "p" in e._file_ends_due
+    beside = dict(_round_entry(3, 7.0, name="Al", sid="s", surfaces=(5, 5), to_pin=1.0), HoleResult=0)
+    # (nor one written before it, from a spot it then stopped on: another side's)
+    earlier = dict(_round_entry(6, 3.0, name="Al", sid="o", surfaces=(5, 5), to_pin=0.0, holed=True),
+                   StartingPOS=putt["EndingPOS"])
+    write([earlier, putt, beside], 2)
+    await e._refresh_round_file()
+    e._settle_file_ends()
+    assert results == [] and "p" in e._file_ends_due
+    on = dict(_round_entry(4, 3.0, name="Al", sid="n", surfaces=(5, 5), to_pin=0.0, holed=True),
+              StartingPOS=putt["EndingPOS"])
+    write([earlier, putt, beside, on], 3)
+    await e._refresh_round_file()
+    e._settle_file_ends()
+    assert [r[:2] for r in results] == [(1, "missed")] and not e._file_ends_due
+
+
 async def test_a_late_watch_takes_no_stroke_gspro_wrote_after_the_next_shot(tmp_path):
     # The putt taken back before GSPro wrote it, and struck again: the replay's stroke isn't the first's,
     # whether it's struck while the watch is on or before it starts, or seen by the look after the banner.
