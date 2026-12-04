@@ -10,6 +10,7 @@ stats page and in the app; "Booth" items only in the app. Plain words, one line 
 - With a Shotcast booth, the commentary for each shot starts a little sooner: the app keeps its connection to the booth open between shots.
 
 ### Stats page
+- In alternate shot, a long putt that drops after the booth has moved on now counts as holed (and shows up in the records, like the longest putt), and a putt that stops short now counts as missed.
 - The Shots tab and the per-shot "leave this shot out" button are gone: a round's shots are on its round page and hole replays, and a whole round can still be left out of the stats. Shots you left out before stay left out.
 
 ## 0.1.180
