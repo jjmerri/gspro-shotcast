@@ -2724,7 +2724,7 @@ async def test_a_late_watch_takes_no_stroke_gspro_wrote_after_the_next_shot(tmp_
     e._impact_times.clear()
     write([dict(made, ShotID="q"), dict(made, ShotID="q2", HoleResult=7)], 2)
     await e._refresh_round_file()
-    e._impact_times[2] = time.monotonic()
+    e._impact_times[2] = e._round_watch.seen_at["q"] + 0.1   # (Windows' clock ticks every ~16 ms)
     assert (await e._file_hole_end("Dan Smith", 8.1, 0.0, 1)).shot_id == "q"
     await e._late_file_end(1, "[t]", None, "Dan Smith", 8.1, 0.0, 1, putt=True)
     assert [r[1] for r in results] == ["holed"]
