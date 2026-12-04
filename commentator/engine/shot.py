@@ -144,11 +144,19 @@ class ShotMixin:
         self._cancel_preshot()
         self._shot_seq += 1
         event.impact_seq = self._shot_seq
+        self._note_impact(event.impact_at)
         if self.speech is not None:
             self.speech.drop_queued()
         # Read the screen now, while it still shows this shot's player, lie and tiles.
         if self.screen is not None and event.hud_hint is None:
             event.impact_read = asyncio.ensure_future(self._read_impact_hud("[held shot]"))
+
+    def _note_impact(self, at: float) -> None:
+        """When shot _shot_seq was struck: a late round-file watch on the shot before takes no
+        stroke GSPro wrote after it."""
+        self._impact_times[self._shot_seq] = at
+        while len(self._impact_times) > 64:
+            del self._impact_times[next(iter(self._impact_times))]
 
     async def handle_shot(self, event: ShotEvent) -> None:
         self._struck_at = time.time()
@@ -194,6 +202,9 @@ class ShotMixin:
             if event.setup_hud is None:   # (a shot held on the range kept its own)
                 event.setup_hud = self._setup_at_impact(event.received_at or impact)
             self._shot_seq += 1
+            # (a shot fed from GSPro's files arrives once the ball stops: it was struck at its fire)
+            fired = time.monotonic() - max(0.0, time.time() - shot.timestamp)
+            self._note_impact(min(event.received_at or impact, fired))
         my_seq = event.impact_seq if counted else self._shot_seq   # this shot's order, to keep concurrent handlers from reordering finish
         event.seq = my_seq
         tag = f"[shot {my_seq}]"
@@ -1010,15 +1021,15 @@ class ShotMixin:
                     if holed:
                         score = holed_putt_score(score, before, tags, c.interest_threshold,
                                                  c.big_moment_threshold, putt_to_par(before.shot_number, shot_par))
-                elif log_drop:
-                    pass
-                elif not screen and self._file_live():
-                    # Still rolling, maybe (a long lag): the record gets its end once GSPro writes it.
-                    self._bg(self._late_file_end(shot_id, tag, rec, player, shot.ball_speed, file_since, my_seq,
-                                                 putt=True))
-                elif screen and self.last_hole_result:
-                    log.info("%s hole result banner: %s (%.1fs after impact)", tag,
-                             self.last_hole_result, time.monotonic() - impact)
+                elif not log_drop:
+                    if self._file_live():
+                        # Still rolling, maybe (a long lag: past the banner's window too, with a screen): the
+                        # record gets its end once GSPro writes it. The banner alone writes no outcome.
+                        self._bg(self._late_file_end(shot_id, tag, rec, player, shot.ball_speed, file_since,
+                                                     my_seq, putt=True))
+                    if screen and self.last_hole_result:
+                        log.info("%s hole result banner: %s (%.1fs after impact)", tag,
+                                 self.last_hole_result, time.monotonic() - impact)
             # Grade this player's pre-putt call, only when the log could attribute the result (the
             # banner can't distinguish a drop from a conceded miss).
             pending_prediction = self._pending_prediction.pop(player, None)
