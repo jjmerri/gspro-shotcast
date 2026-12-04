@@ -8,6 +8,7 @@ stats page and in the app; "Booth" items only in the app. Plain words, one line 
 
 ### Booth
 - With a Shotcast booth, the commentary for each shot starts a little sooner: the app keeps its connection to the booth open between shots.
+- A new Tone setting (Settings > Booth > Tone): keep the friendly broadcast, or have the booth roast the golf. It never swears or gets personal.
 
 ### Stats page
 - The Shots tab and the per-shot "leave this shot out" button are gone: a round's shots are on its round page and hole replays, and a whole round can still be left out of the stats. Shots you left out before stay left out.
