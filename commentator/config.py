@@ -202,12 +202,13 @@ class PersonaConfig(BaseModel):
     # 7-iron hooked 96 yards into the water. The model copies the examples' register far more than it
     # follows a style sentence, so a personality preset brings its own. With them, every call also ends
     # by restating the voice (prompts.voice_note). None: the tone's examples, and no restating.
-    examples: list[str] | None = None
+    # (Two, in the schema too: the website checks a booth's settings against it.)
+    examples: list[str] | None = Field(None, min_length=2, max_length=2)
 
     @field_validator("examples")
     @classmethod
-    def _two_examples(cls, v: list[str] | None) -> list[str] | None:
-        if v is not None and (len(v) != 2 or not all(isinstance(x, str) and x.strip() for x in v)):
+    def _two_lines(cls, v: list[str] | None) -> list[str] | None:
+        if v is not None and not all(x.strip() for x in v):
             raise ValueError("examples are two lines: a great drive, then a shot hooked into the water")
         return v
 

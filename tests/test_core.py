@@ -229,7 +229,7 @@ def test_without_preset_lines_the_booth_is_unchanged():
 def test_preset_lines_come_in_twos(examples):
     from pydantic import ValidationError
 
-    with pytest.raises(ValidationError, match="two lines"):
+    with pytest.raises(ValidationError, match="two lines|at least 2 items|at most 2 items"):
         Config.model_validate({"personas": {"pbp": {"name": "N", "style": "s", "examples": examples}}})
 
 
