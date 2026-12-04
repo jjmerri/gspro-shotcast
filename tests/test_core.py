@@ -228,13 +228,13 @@ def test_a_shared_voice_note_finishes_the_style_before_the_instruction():
 
 
 @pytest.mark.parametrize("tone", ["broadcast", "roast"])
-def test_the_copy_check_uses_worked_examples_not_the_closing_reminders(tmp_path, tone):
+def test_the_copy_check_uses_the_worked_examples_heading_not_styles_or_reminders(tmp_path, tone):
     from commentator.grounding import repeats
 
     cfg = _preset()
     cfg.log_dir = str(tmp_path)
     cfg.commentary.tone = tone
-    cfg.personas["pbp"].style = "Understatement with a sting in the tail."
+    cfg.personas["pbp"].style = "Understatement.\n\nExamples: a sting in the tail."
     engine = Engine(cfg=cfg, league=League({}), source=None, live_llm=FakeLLM(cfg.llm.live), segment_llm=None,
                     speech=None)
     examples = [engine.system_examples]

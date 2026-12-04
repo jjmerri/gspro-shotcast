@@ -635,7 +635,8 @@ class Engine(HudWatchMixin,
         self._system_tournament = system_prompt(cfg, league, is_league=False, tournament=True)
         self.league_text = league.prompt_text()
         # Sharing words with a BAD example or a closing style reminder isn't copying.
-        examples = self._system_league.split("Examples", 1)[-1].split("League notes:", 1)[0]
+        examples = re.split(r"\n\nExamples(?= \(made-up player)", self._system_league, maxsplit=1)[1]
+        examples = examples.split("League notes:", 1)[0]
         examples = examples.partition("\n\nAbove all")[0]
         self.system_examples = "\n".join(l for l in examples.splitlines() if not l.startswith("BAD"))
         # A player's personal note ("built this booth") is a callback, not a catchphrase: count the
