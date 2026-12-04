@@ -8,6 +8,7 @@ stats page and in the app; "Booth" items only in the app. Plain words, one line 
 
 ### Booth
 - With a Shotcast booth, the commentary for each shot starts a little sooner: the app keeps its connection to the booth open between shots.
+- A new Tone setting (Settings > Booth > Tone): keep the friendly broadcast, or have the booth roast the golf. It never swears or gets personal.
 
 ### Stats page
 - In alternate shot, a long putt that drops after the booth has moved on now counts as holed (and shows up in the records, like the longest putt), and a putt that stops short now counts as missed.

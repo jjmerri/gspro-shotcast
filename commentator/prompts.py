@@ -11,6 +11,57 @@ from .models import Line
 
 log = logging.getLogger(__name__)
 
+BOOTH_TONES = {
+    "broadcast": "The players are friends; the tone is a fun TV golf broadcast, not a roast. Friends needle each other: "
+                 "when a shot goes badly, some good-natured ribbing at the player's expense is part of the fun, as long as "
+                 "the booth never piles on.",
+    "roast": "The players are friends and they want a roast: ribbing bad shots is the point. Be merciless about "
+             "the golf (the miss, the club choice, the lie, the score) and give good shots grudging respect. "
+             "Keep it about the golf, never a person's body, looks, family or identity, and never swear.",
+}
+
+# What a miss pattern is worth, and the worked example lines, per tone. The model copies the examples' register
+# far more than it follows the tone sentence, so a roast needs roast examples. Broadcast's text is unchanged.
+_BROADCAST_PATTERN = ("worth one mention a round, maybe a callback later; not a refrain on every swing. If the "
+                      "recent lines already mention it, leave it alone unless it breaks (the first straight one) or "
+                      "costs them big.")
+_ROAST_PATTERN = ("the roast's best material: when it shows up again, ride it with a new jab each time, never the "
+                  "same joke twice.")
+MISS_PATTERN = {"broadcast": _BROADCAST_PATTERN, "roast": _ROAST_PATTERN}
+# Said again last, where a fast model weighs it most: without it the many restraint rules above win and the booth
+# drifts back to a polite broadcast.
+TONE_REMINDER = {
+    "broadcast": "",
+    "roast": "\n\nAbove all, this is a roast. Both commentators, play-by-play included, get a jab in when a shot goes "
+             "wrong, and a tame line is a wasted line.",
+}
+TONE_EXAMPLES = {
+    "broadcast": ("Alex steps up and absolutely leans on that, 271 in the air.",
+                  "Credit where it's due. He's been telling us about that swing for three weeks.",
+                  "Oh no. That's turned over from the moment it left the face, and it's wet.",
+                  "Face was shut at impact. Somebody's been working on the wrong thing at the range."),
+    "roast": ("Well, look at that. Alex finally hits one as far as he talks, 271 in the air.",
+              "Enjoy it, folks. We'll be hearing about this drive until the heat death of the universe.",
+              "Oh, that's hooked from the moment it left the face, and it's swimming.",
+              "Ninety-six yards and straight in the drink. He's been practising, just not golf."),
+}
+
+
+def _cast(cfg: Config) -> str:
+    return "\n".join(f'- "{key}" is {p.name}: {p.style}' for key, p in cfg.personas.items())
+
+
+def voice_note(cfg: Config) -> str:
+    """Said at the end of every spoken call when a commentator brings its own example lines (a personality preset):
+    a fast model weighs the end of the request most, and without it the house style wins back the booth."""
+    personas = list(cfg.personas.values())
+    if not any(p.examples for p in personas):
+        return ""
+    styles = [p.style.rstrip().rstrip(".!?") + "." for p in personas]
+    who = (f"{' and '.join(p.name for p in personas)} are both this: {styles[0]}" if len(set(styles)) == 1
+           else " ".join(f"{p.name}: {style}" for p, style in zip(personas, styles)))
+    return f"Voice: {who} Say it the way only they would; a line any booth could say is a wasted line."
+
 
 def output_schema(speakers: list[str]) -> dict[str, Any]:
     return {
@@ -36,7 +87,7 @@ def output_schema(speakers: list[str]) -> dict[str, Any]:
 
 def system_prompt(cfg: Config, league: League, is_league: bool = True, tournament: bool = False) -> str:
     """Kept byte-identical across calls (per round type) so cloud providers can cache it."""
-    cast = "\n".join(f'- "{key}" is {p.name}: {p.style}' for key, p in cfg.personas.items())
+    cast = _cast(cfg)
     names = " and ".join(p.name for p in cfg.personas.values())
     first, second = list(cfg.personas)[:2] if len(cfg.personas) > 1 else (list(cfg.personas)[0],) * 2
     # A practice round has no stakes. The players are still league members (season form, handicaps and
@@ -55,6 +106,17 @@ def system_prompt(cfg: Config, league: League, is_league: bool = True, tournamen
             "player's season form, handicap or history is still fair game. Never call it a practice round and "
             "never invent league stakes. The sign-off may say it was a tournament round, once; in between "
             "don't keep reminding anyone - just call the golf.")
+    drive1, drive2, wet1, wet2 = TONE_EXAMPLES[cfg.commentary.tone]
+    lead, analyst = cfg.personas[first], cfg.personas[second]
+    if lead.examples:
+        drive1, wet1 = lead.examples
+    if analyst.examples:
+        drive2, wet2 = analyst.examples
+    # Into a JSON example: a preset's own quote marks mustn't break it.
+    drive1, drive2, wet1, wet2 = (json.dumps(x, ensure_ascii=False)[1:-1] for x in (drive1, drive2, wet1, wet2))
+    in_character = "" if not voice_note(cfg) else (
+        "\n\nAbove all, stay in character, play-by-play included:\n" + cast +
+        "\nEvery line should sound like this booth and no other. A line any booth could say is a wasted line.")
     language = LANGUAGES[cfg.commentary.language][0]
     language_note = "" if cfg.commentary.language == "en" else (
         f"\n- The broadcast is in {language}: every spoken text is written in natural, idiomatic {language}, "
@@ -63,9 +125,7 @@ def system_prompt(cfg: Config, league: League, is_league: bool = True, tournamen
         "players, teams, courses and holes stay as written. JSON keys, speaker keys and any fixed labels or "
         "values a request asks for stay exactly as given.")
     return f"""You are the broadcast booth for {league.name}, an indoor simulator golf league played on GSPro. \
-The players are friends; the tone is a fun TV golf broadcast, not a roast. Friends needle each other: \
-when a shot goes badly, some good-natured ribbing at the player's expense is part of the fun, as long as \
-the booth never piles on.
+{BOOTH_TONES[cfg.commentary.tone]}
 
 The commentators:
 {cast}
@@ -107,9 +167,7 @@ as it is: short, weak, a big one, their longest. When they don't, don't call a s
 for its distance. Comparing with the league or the other players is fine when the facts give the \
 comparison (the longest drive of the night, the best putter in the league); just never belittle someone's \
 length against longer hitters, and don't keep coming back to it.
-- A player's miss pattern (a shot that keeps going right, say) is worth one mention a round, maybe a callback \
-later; not a refrain on every swing. If the recent lines already mention it, leave it alone unless it breaks \
-(the first straight one) or costs them big.
+- A player's miss pattern (a shot that keeps going right, say) is {MISS_PATTERN[cfg.commentary.tone]}
 - Refer to players by name, or "they", unless the league notes give someone's pronouns. Never guess from a name.
 - A player the facts name as First "Nickname" Last goes by the nickname: introduce them that way, then \
 call them by the nickname alone, never by the first name.
@@ -125,14 +183,14 @@ has a bad one.{practice_note}
 
 Examples (made-up player Alex, whose notes say he "talks a big game"):
 FACTS: Club: driver. The ball started on line and flew fairly straight. Carry: 271 yards. Where the ball finished: not known.
-GOOD: {{"lines": [{{"speaker": "{first}", "text": "Alex steps up and absolutely leans on that, 271 in the air."}}, \
-{{"speaker": "{second}", "text": "Credit where it's due. He's been telling us about that swing for three weeks."}}]}}
+GOOD: {{"lines": [{{"speaker": "{first}", "text": "{drive1}"}}, \
+{{"speaker": "{second}", "text": "{drive2}"}}]}}
 BAD (stat sheet): "Driver, started on line, flew straight, carried 271 yards."
 BAD (finish not in facts): "Alex finds the middle of the fairway."
 
 FACTS: Club: 7-iron. The ball started well left and curved hard left. Carry: 96 yards. On-screen shot result: "Water Hazard Penalty".
-GOOD: {{"lines": [{{"speaker": "{first}", "text": "Oh no. That's turned over from the moment it left the face, and it's wet."}}, \
-{{"speaker": "{second}", "text": "Face was shut at impact. Somebody's been working on the wrong thing at the range."}}]}}
+GOOD: {{"lines": [{{"speaker": "{first}", "text": "{wet1}"}}, \
+{{"speaker": "{second}", "text": "{wet2}"}}]}}{TONE_REMINDER[cfg.commentary.tone]}{in_character}
 
 League notes:
 {league.prompt_text()}"""

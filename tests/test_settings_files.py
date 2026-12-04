@@ -100,6 +100,14 @@ def test_every_setting_in_the_window_saves_into_the_example_config():
         assert config_value(Config.model_validate(yaml.safe_load(text)), keys) == current, label
 
 
+def test_tray_offers_the_booth_tones():
+    from commentator.tray_ui import CONFIG_FIELDS
+
+    tab, label, _, kind, note = next(f for f in CONFIG_FIELDS if f[2] == ("commentary", "tone"))
+    assert (tab, label, kind) == ("Booth", "Tone", "choice:broadcast|roast")
+    assert note == "Friendly broadcast, or a roast of the golf."
+
+
 def test_boxes_read_as_their_settings():
     from commentator.tray_ui import parse_field
 
@@ -114,6 +122,7 @@ def test_renaming_a_commentator_without_a_personas_block_keeps_their_style():
     from commentator.config import Config
 
     text, _ = apply_changes("league_file: null\n", "", {("personas", "color", "name"): "Rex"}, {}, None)
+    assert all("examples" not in p for p in yaml.safe_load(text)["personas"].values())
     personas = Config.model_validate(yaml.safe_load(text)).personas
     assert personas["color"].name == "Rex" and personas["color"].style == Config().personas["color"].style
     assert personas["pbp"].name == "Nigel"

@@ -409,6 +409,8 @@ CONFIG_FIELDS: list[tuple[str, str, tuple[str, ...], str, str]] = [
     ("Booth", "Badge size", ("overlay", "scale"), "float", "1.0 is the standard size."),
     ("Booth", "Language", ("commentary", "language"), "choice:en|fr|es|de|it|pt|nl",
      "What the booth speaks: en English, fr French, es Spanish, de German, it Italian, pt Portuguese, nl Dutch."),
+    ("Booth", "Tone", ("commentary", "tone"), "choice:broadcast|roast",
+     "Friendly broadcast, or a roast of the golf."),
     ("Booth", "Play-by-play commentator", ("personas", "pbp", "name"), "text", ""),
     ("Booth", "Colour commentator", ("personas", "color", "name"), "text", ""),
     ("Booth", "Voices", ("tts", "provider"), "choice:openai|google|azure",
@@ -676,7 +678,7 @@ def apply_changes(config_text: str, env_text: str, config_changes: dict[tuple[st
         have = have if isinstance(have, dict) else {}
         for role, persona in Config().personas.items():
             if not have or (role not in have and any(k[:2] == ("personas", role) for k in config_changes)):
-                for field, value in persona.model_dump().items():
+                for field, value in persona.model_dump(exclude_none=True).items():
                     config_text = set_yaml(config_text, ("personas", role, field), value)
     for keys, value in config_changes.items():
         config_text = set_yaml(config_text, keys, value)

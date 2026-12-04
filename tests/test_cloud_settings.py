@@ -152,7 +152,8 @@ def test_the_chat_goes_with_the_stream_unless_the_document_turns_it_off(booth):
 
 
 @pytest.mark.parametrize("bad", [{"personas": {}}, {"tts": {"voices": {}}}, {"tts": {"openai_voices": {}}},
-                                 {"tts": {"google_voices": {}}}, {"tts": {"azure_voices": {}}}])
+                                 {"tts": {"google_voices": {}}}, {"tts": {"azure_voices": {}}},
+                                 {"commentary": {"tone": "unknown"}}])
 def test_a_document_the_booth_couldnt_run_is_refused_and_the_last_good_stays(booth, bad):
     prof, b = booth
     with pytest.raises(cloud_settings.Bad):
@@ -332,16 +333,17 @@ def test_unpairing_deletes_the_kept_settings(booth):
 BOUND = ("https://api.test", "tn_1", "dv_1")
 
 
-def _paired_engine(tmp_path, monkeypatch, settings=None):
+def _paired_engine(tmp_path, monkeypatch, settings=None, *, prof=None):
     from tests.test_round import _engine
 
     e = _engine(tmp_path)
     e.cfg.source.type = "gspro"
-    prof = cloud.Profile(home=tmp_path, bound=BOUND)
+    if prof is None:
+        prof = cloud.Profile(home=tmp_path, bound=BOUND)
     monkeypatch.setattr(cloud, "startup", prof)
     monkeypatch.setattr(cloud_settings, "started", None)
     if settings is not None:
-        _keep(tmp_path / "logs", 1, settings, BOUND)
+        _keep(prof.logs, 1, settings, prof.bound)
         assert cloud_settings.lay(e.cfg, prof) is not None   # (as booth_config does at start)
     e._start_league_picks()
     e._start_web_settings()
@@ -362,7 +364,6 @@ async def test_a_new_document_is_taken_up_as_the_next_round_is_picked_never_befo
                                               "color": {"name": "Rex", "style": "wry"}},
                                  "commentary": {"language": "es"}, "tts": {"openai_voices": {"pbp": "sage"}},
                                  "news": {"enabled": True, "per_nine": 1}}, BOUND)
-    # (a sync kept it mid-round: nothing changes till the next round is picked)
     assert e.cfg.commentary.language == "fr" and "Rex" not in e._persona_names and e.news is None
     e._pick_round(["MikeD", "Sarah"], "Pebble Beach")
     assert e._web_settings["revision"] == 2
@@ -373,6 +374,41 @@ async def test_a_new_document_is_taken_up_as_the_next_round_is_picked_never_befo
     assert e.news is not None and e._news_task is not None and e.cfg.news.per_nine == 1
     e._pick_round(["MikeD", "Sarah"], "Pebble Beach")   # (nothing new: nothing done)
     assert e._web_settings["revision"] == 2
+
+
+async def test_tone_synced_mid_round_first_reaches_the_model_on_the_next_round(tmp_path, booth, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from commentator.hud import Hud
+    from commentator.models import RoundEndEvent, Shot, ShotEvent
+    from commentator.prompts import BOOTH_TONES
+    from tests.test_cloud_league import _start
+
+    prof, b = booth
+    e = _paired_engine(tmp_path, monkeypatch, prof=prof)
+    commentary = {"opener": False, "interest_threshold": 0}   # every shot gets a model call
+    b.save({"commentary": commentary})
+    assert _sync(prof).settings == 1
+    first = await _start(e, others=())
+    assert first and not first.ended
+    b.save({"commentary": commentary | {"tone": "roast"}})
+    assert _sync(prof).settings == 2
+
+    capture = AsyncMock(wraps=e.live_llm.complete_json)
+    monkeypatch.setattr(e.live_llm, "complete_json", capture)
+
+    async def drive(tone):
+        capture.reset_mock()
+        tee = Hud(player_text="MikeD E Shot 1 400 YDS", shot_number=1, score_to_par="E", to_pin="400 yards", lie="tee")
+        await e.handle_shot(ShotEvent(shot=Shot(club="DR", carry=250), hud_hint=tee, impact_hud_hint=tee, landed=True))
+        assert e.state.shots[-1].round_id == e.round.id
+        assert capture.await_count and all(BOOTH_TONES[tone] in call.args[0] for call in capture.await_args_list)
+
+    await drive("broadcast")
+    await e.handle_round_end(RoundEndEvent(reason="quit early", abandoned=True))
+    second = await _start(e, others=())
+    assert first.ended and second.id != first.id
+    await drive("roast")
 
 
 async def test_only_what_the_document_changed_is_taken_up(tmp_path, monkeypatch):
