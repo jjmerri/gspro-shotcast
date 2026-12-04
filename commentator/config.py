@@ -200,7 +200,7 @@ class PersonaConfig(BaseModel):
     style: str
     # Two lines in this voice that stand in for the system prompt's worked examples: a great drive, then a
     # 7-iron hooked 96 yards into the water. The model copies the examples' register far more than it
-    # follows a style sentence, so a personality preset brings its own. With them, every call also ends
+    # follows a style sentence, so a personality preset brings its own. With them, every spoken call ends
     # by restating the voice (prompts.voice_note). None: the tone's examples, and no restating.
     # (Two, in the schema too: the website checks a booth's settings against it.)
     examples: list[str] | None = Field(None, min_length=2, max_length=2)

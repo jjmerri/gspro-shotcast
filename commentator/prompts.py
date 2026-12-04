@@ -52,14 +52,14 @@ def _cast(cfg: Config) -> str:
 
 
 def voice_note(cfg: Config) -> str:
-    """Said at the end of every call when a commentator brings its own example lines (a personality preset):
+    """Said at the end of every spoken call when a commentator brings its own example lines (a personality preset):
     a fast model weighs the end of the request most, and without it the house style wins back the booth."""
     personas = list(cfg.personas.values())
     if not any(p.examples for p in personas):
         return ""
-    styles = {p.style for p in personas}
-    who = (f"{' and '.join(p.name for p in personas)} are both this: {personas[0].style}" if len(styles) == 1
-           else " ".join(f"{p.name}: {p.style}" for p in personas))
+    styles = [p.style.rstrip().rstrip(".!?") + "." for p in personas]
+    who = (f"{' and '.join(p.name for p in personas)} are both this: {styles[0]}" if len(set(styles)) == 1
+           else " ".join(f"{p.name}: {style}" for p, style in zip(personas, styles)))
     return f"Voice: {who} Say it the way only they would; a line any booth could say is a wasted line."
 
 

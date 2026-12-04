@@ -122,6 +122,7 @@ def test_renaming_a_commentator_without_a_personas_block_keeps_their_style():
     from commentator.config import Config
 
     text, _ = apply_changes("league_file: null\n", "", {("personas", "color", "name"): "Rex"}, {}, None)
+    assert all("examples" not in p for p in yaml.safe_load(text)["personas"].values())
     personas = Config.model_validate(yaml.safe_load(text)).personas
     assert personas["color"].name == "Rex" and personas["color"].style == Config().personas["color"].style
     assert personas["pbp"].name == "Nigel"

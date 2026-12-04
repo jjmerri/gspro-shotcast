@@ -634,9 +634,9 @@ class Engine(HudWatchMixin,
         self._system_practice = system_prompt(cfg, league, is_league=False)
         self._system_tournament = system_prompt(cfg, league, is_league=False, tournament=True)
         self.league_text = league.prompt_text()
-        # The example lines a model might lift verbatim; the BAD ones are what not to say, so a
-        # line sharing words with them isn't copying.
+        # Sharing words with a BAD example or a closing style reminder isn't copying.
         examples = self._system_league.split("Examples", 1)[-1].split("League notes:", 1)[0]
+        examples = examples.partition("\n\nAbove all")[0]
         self.system_examples = "\n".join(l for l in examples.splitlines() if not l.startswith("BAD"))
         # A player's personal note ("built this booth") is a callback, not a catchphrase: count the
         # aired lines that lean on it this round, and stop it after NOTE_USES_PER_ROUND.

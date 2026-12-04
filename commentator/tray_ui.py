@@ -678,7 +678,7 @@ def apply_changes(config_text: str, env_text: str, config_changes: dict[tuple[st
         have = have if isinstance(have, dict) else {}
         for role, persona in Config().personas.items():
             if not have or (role not in have and any(k[:2] == ("personas", role) for k in config_changes)):
-                for field, value in persona.model_dump().items():
+                for field, value in persona.model_dump(exclude_none=True).items():
                     config_text = set_yaml(config_text, ("personas", role, field), value)
     for keys, value in config_changes.items():
         config_text = set_yaml(config_text, keys, value)

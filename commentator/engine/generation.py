@@ -49,7 +49,7 @@ class GenerationMixin:
             if (on_air := _ON_AIR.get()) is None:
                 on_air = self._on_air()
             user = on_air.spoken(user)
-            if note := voice_note(self.cfg):
+            if kind != "preshot-hazards" and (note := voice_note(self.cfg)):
                 user = f"{user}\n\n{note}"
             result = await llm.complete_json(system, user, schema, images, **no_cache)
         except asyncio.CancelledError:

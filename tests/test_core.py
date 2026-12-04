@@ -208,7 +208,7 @@ def test_a_preset_brings_its_own_example_lines_and_stays_in_character():
 def test_a_preset_on_one_commentator_keeps_the_other_on_the_tone_examples():
     from commentator.prompts import TONE_EXAMPLES, system_prompt, voice_note
 
-    duke = {"name": "Duke", "style": "Opinionated analyst."}
+    duke = {"name": "Duke", "style": "Opinionated analyst"}
     cfg = _preset(color=duke)
     prompt = system_prompt(cfg, League({}))
     drive1, drive2, wet1, wet2 = TONE_EXAMPLES["broadcast"]
@@ -216,6 +216,31 @@ def test_a_preset_on_one_commentator_keeps_the_other_on_the_tone_examples():
     assert drive2 in prompt and wet2 in prompt
     assert voice_note(cfg) == (f"Voice: Nigel: {_PRESET} Duke: Opinionated analyst. Say it the way only they "
                                "would; a line any booth could say is a wasted line.")
+
+
+def test_a_shared_voice_note_finishes_the_style_before_the_instruction():
+    from commentator.prompts import voice_note
+
+    cfg = _preset()
+    for persona in cfg.personas.values():
+        persona.style = "Wry "
+    assert "Nigel and Duke are both this: Wry. Say it" in voice_note(cfg)
+
+
+@pytest.mark.parametrize("tone", ["broadcast", "roast"])
+def test_the_copy_check_uses_worked_examples_not_the_closing_reminders(tmp_path, tone):
+    from commentator.grounding import repeats
+
+    cfg = _preset()
+    cfg.log_dir = str(tmp_path)
+    cfg.commentary.tone = tone
+    cfg.personas["pbp"].style = "Understatement with a sting in the tail."
+    engine = Engine(cfg=cfg, league=League({}), source=None, live_llm=FakeLLM(cfg.llm.live), segment_llm=None,
+                    speech=None)
+    examples = [engine.system_examples]
+    assert repeats(_PRESET_LINES["color"][0], examples)
+    assert not repeats("That had a sting in the tail.", examples)
+    assert not repeats("A tame line is a wasted line.", examples)
 
 
 def test_without_preset_lines_the_booth_is_unchanged():
@@ -8254,7 +8279,7 @@ async def test_a_shot_its_round_file_had_no_rest_for_gets_its_rest_from_gspros_l
     assert played == []
 
 
-async def test_every_call_ends_by_restating_a_presets_voice(tmp_path):
+async def test_spoken_calls_restate_a_presets_voice_but_the_hazard_reader_doesnt(tmp_path):
     from commentator.prompts import voice_note
 
     for cfg, restated in ((_preset(), True), (Config(), False)):
@@ -8264,7 +8289,6 @@ async def test_every_call_ends_by_restating_a_presets_voice(tmp_path):
                         segment_llm=llm, speech=SpeechQueue(cfg, ConsoleTTS()), rng=random.Random(0))
         await engine._complete("shot", llm, "React to this shot.", [])
         await engine._complete("chat", llm, "Reply to the chat.", [])
-        if restated:
-            assert all(p.endswith("\n\n" + voice_note(cfg)) for p in llm.prompts)
-        else:
-            assert not any("Voice:" in p for p in llm.prompts)
+        await engine._complete("preshot-hazards", llm, "List the hazards.", [])
+        ending = "\n\n" + voice_note(cfg) if restated else ""
+        assert llm.prompts == ["React to this shot." + ending, "Reply to the chat." + ending, "List the hazards."]
