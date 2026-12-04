@@ -8137,6 +8137,45 @@ async def test_a_putt_the_log_never_credits_keeps_the_banner_shown_while_waiting
     assert e.last_hole_result == "Birdie"
 
 
+async def test_a_long_putt_still_rolling_past_the_banner_gets_its_end_from_gspros_round_file(tmp_path):
+    # Alternate shot: the log can't name the slot, and a 79-footer is still rolling when the banner's window
+    # and the file's first look are over. With a screen to read too, GSPro's round file still settles it.
+    import asyncio
+    import time
+    from commentator.models import ShotEvent
+
+    e = _logged_guests(tmp_path, ["Kroll", "Barrows"])
+    e.round.slot_names, e.round.slot_guess = ["Kroll", "Barrows"], True
+    c = e.cfg.commentary
+    c.hole_result_window_seconds = c.lag_result_window_seconds = 0.1
+    e.commentary_on = False
+
+    async def nothing(*a, **k):
+        return None
+    late = []
+
+    async def late_file_end(shot_id, tag, rec, player, *a, putt=False):
+        late.append((shot_id, player, putt))
+    e._hole_result = e._log_shooter = e._file_hole_end = nothing
+    e._late_file_end, e._file_live = late_file_end, lambda: True
+    hud = _tee("Barrows", shot=4)
+
+    class Screen:
+        last_read_seconds = 0.0
+
+        async def read_hud_async(self, parts=None, **k):
+            return hud
+    e.screen = Screen()
+    fired = time.time() - 5   # (fed from GSPro's files once the ball stopped)
+    await e.handle_shot(ShotEvent(shot=Shot(club="PT", carry=5.0, timestamp=fired), hud_hint=None,
+                                  impact_hud_hint=hud))
+    await asyncio.sleep(0)
+    sid = e.store.db.execute("SELECT id FROM shots").fetchone()[0]
+    assert late == [(sid, "Barrows", True)]
+    # Counted here, not at impact: struck at its fire, so a watch on the shot before takes no stroke after.
+    assert e._impact_times[e._shot_seq] < time.monotonic() - 4
+
+
 async def test_gspros_club_for_a_tee_shot_comes_before_the_drive_records(tmp_path):
     # The screen read no club, GSPro's file a 3-wood: no driving record for it, and stored as the 3-wood.
     import time

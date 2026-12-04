@@ -23,6 +23,8 @@ from ..sources import gspro_files
 from ..state import ShotRecord
 from ..sources.club_feeds import SAME_BALL_MPH
 
+SAME_SPOT_M = 0.02   # GSPro starts a stroke where the last ball lay, to its own coordinates' precision
+
 
 class RoundFileMixin:
     """GSPro's round file: watching it, and matching its strokes, names and clubs to the booth's shots."""
@@ -185,8 +187,9 @@ class RoundFileMixin:
 
     async def _late_file_end(self, shot_id: int | None, tag: str, rec: ShotRecord | None, player: str | None,
                              ball_speed: float | None, since: float, seq: int | None, putt: bool = False) -> None:
-        """A stroke's hole-out or gimme, from GSPro's round file once it has the ball at rest (or, its
-        drop written later, a scramble's pick: once the watcher sees it, _settle_file_ends)."""
+        """A stroke's hole-out or gimme (or a putt's miss), from GSPro's round file once it has the ball at
+        rest (or, its drop or the next stroke written later, a scramble's pick: once the watcher sees it,
+        _settle_file_ends)."""
         t = await self._file_stroke_at(player, ball_speed, since, seq, wait=FILE_LATE_END_S)
         if t is not None:
             self._file_end_due(t.shot_id, shot_id, tag, rec, putt)
@@ -199,10 +202,11 @@ class RoundFileMixin:
 
     def _settle_file_ends(self) -> None:
         """Record the hole-out or gimme of each stroke due one (_file_ends_due) that GSPro's round file
-        now has dropped; forget those past their time."""
+        now has dropped, or the miss of a putt the hole went on from; forget those past their time."""
         if not self._file_ends_due:
             return
         now, tracks = time.monotonic(), {t.shot_id: t for t in self._file_tracks}
+        order = {t.shot_id: i for i, t in enumerate(self._file_tracks)}
         for gid, (shot_id, tag, rec, putt, until) in list(self._file_ends_due.items()):
             if (t := tracks.get(gid)) is not None and t.picked_up:
                 del self._file_ends_due[gid]   # (the hole conceded at the maximum: the ball didn't drop)
@@ -216,6 +220,14 @@ class RoundFileMixin:
                 self._record_result(shot_id, outcome, tag, putt=putt, rec=rec, left_yards=t.finish_yards)
                 log.info("%s %s %s (GSPro round file, after the reaction)", tag, "putt" if putt else "full shot",
                          ("holed" if putt else "holed out") if t.in_cup else "finished inside the gimme circle")
+            elif putt and t is not None and t.end is not None and any(
+                    o.round_id == t.round_id and o.hole == t.hole and o.shot_number > t.shot_number
+                    and math.dist(o.start, t.end) <= SAME_SPOT_M for o in self._file_tracks[order[gid] + 1:]):
+                # The hole went on from where it stopped (alternate shot: the partner's next putt); written
+                # after it, and from that very spot: not another side's stroke from nearby.
+                del self._file_ends_due[gid]
+                self._record_result(shot_id, "missed", tag, putt=True, rec=rec)
+                log.info("%s putt missed (GSPro round file: the next stroke is from where it stopped)", tag)
             elif now >= until:
                 del self._file_ends_due[gid]
 
@@ -227,20 +239,28 @@ class RoundFileMixin:
         t = await self._file_stroke_at(player, ball_speed, since, seq, wait)
         return t if t is not None and (t.dropped or t.picked_up) else None
 
+    def _next_impact_at(self, seq: int | None) -> float | None:
+        """When (monotonic) the shot after the one of impact count `seq` was struck; None: not yet (or
+        not known)."""
+        return None if seq is None else self._impact_times.get(seq + 1)
+
     async def _file_stroke_at(self, player: str | None, ball_speed: float | None, since: float,
                               seq: int | None, wait: float = 0.0) -> round_file.Track | None:
         """The stroke struck at `since` (player, ball speed) in GSPro's round file, waited for up to `wait`
-        seconds, with its drop if GSPro wrote that just after (_file_settle)."""
+        seconds, with its drop if GSPro wrote that just after (_file_settle). Once another shot has been
+        struck, only a stroke GSPro wrote before it, and no more waiting: one after it is a later shot's
+        (a mulligan's replay at the same speed isn't the putt it took back)."""
         if self._round_watch is None:
             return None
         deadline = time.monotonic() + wait
         while True:
             changed = self._file_changed
             await self._refresh_round_file()
-            t = self._file_track_of(player, ball_speed, since, claim=seq)
+            nxt = self._next_impact_at(seq)
+            t = self._file_track_of(player, ball_speed, since, claim=seq, before=nxt)
             if t is not None and not t.dropped and not t.picked_up and await self._file_settle():
                 t = self._file_track_of(player, ball_speed, since, t.shot_id) or t
-            if t is not None or (left := deadline - time.monotonic()) <= 0:
+            if t is not None or nxt is not None or (left := deadline - time.monotonic()) <= 0:
                 return t
             try:   # (the watcher's wake, else a look of its own: _refresh_round_file is a stat)
                 await asyncio.wait_for(changed.wait(), min(left, 0.1))
@@ -271,12 +291,13 @@ class RoundFileMixin:
 
     def _file_track_of(self, player: str | None, ball_speed: float | None, impact: float,
                        shot_id: str | None = None, claim: int | None = None,
-                       known: str | None = None) -> round_file.Track | None:
+                       known: str | None = None, before: float | None = None) -> round_file.Track | None:
         """The stroke GSPro's round file has for the shot struck at `impact` (monotonic): the earliest read
         after it with the shot's ball speed (SAME_BALL_MPH) and, with the player known, theirs, that no
         other shot (`claim`: this one's impact count) has taken. `shot_id` gets the one already found
         again, as the file last had it (a penalty or drop written after it). `known`: the ShotID the shot
-        feed took the shot from (it's that one, however soon it was read, if the names fit)."""
+        feed took the shot from (it's that one, however soon it was read, if the names fit). `before`: read
+        before then (monotonic), as well."""
         w = self._round_watch
         if w is None:
             return None
@@ -291,7 +312,8 @@ class RoundFileMixin:
                     continue
             else:
                 seen = w.seen_at.get(t.shot_id)
-                if seen is None or seen < impact or abs(t.ball_speed - ball_speed) > SAME_BALL_MPH:
+                if seen is None or seen < impact or abs(t.ball_speed - ball_speed) > SAME_BALL_MPH \
+                        or (before is not None and seen >= before):
                     continue
             if named and not self._file_names_fit(t.player, player):   # another's stroke: not this shot's
                 continue

@@ -345,6 +345,7 @@ class Engine(HudWatchMixin,
         self._set_up: dict[tuple, int | None] = {}
         self._box_since_swing: tuple | None = None   # (swing count, player) of the last setup read
         self._shot_seq = 0
+        self._impact_times: dict[int, float] = {}   # impact count -> when (monotonic): _next_impact_at
         self._tree_called = 0   # the _shot_seq whose tree hit was called in flight
         # Hazard map and pre-written mid-flight lines from the latest pre-shot look.
         self.plan: FlightPlan | None = None
