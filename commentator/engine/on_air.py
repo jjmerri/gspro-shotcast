@@ -63,7 +63,8 @@ class OnAirMixin:
             personas = [p.name for p in self.cfg.personas.values() if p.name]
             self._on_air_cache = (key, OnAir(self.league.nicknamed(list(key[0])),
                                              [*self.league.players, *key[0], *personas],
-                                             [*key[1], *personas] if rounds else None))
+                                             [*key[1], *personas] if rounds else None,
+                                             self.league.plain_full_names()))
         return self._on_air_cache[1]
 
     def _display(self, player: str | None) -> str | None:

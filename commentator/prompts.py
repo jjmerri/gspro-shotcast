@@ -88,6 +88,10 @@ def output_schema(speakers: list[str]) -> dict[str, Any]:
 def system_prompt(cfg: Config, league: League, is_league: bool = True, tournament: bool = False) -> str:
     """Kept byte-identical across calls (per round type) so cloud providers can cache it."""
     cast = _cast(cfg)
+    # A short form of the first name (Dave for David Hayes) isn't put inside the full name.
+    plain_note = "".join(
+        f"\n- {p} goes by {league.nickname(p)}: say {p} or {league.nickname(p)}, never {p.split()[0]} alone "
+        f"and never with {league.nickname(p)} inside the full name." for p in sorted(league.plain_full_names()))
     names = " and ".join(p.name for p in cfg.personas.values())
     first, second = list(cfg.personas)[:2] if len(cfg.personas) > 1 else (list(cfg.personas)[0],) * 2
     # A practice round has no stakes. The players are still league members (season form, handicaps and
@@ -170,7 +174,7 @@ length against longer hitters, and don't keep coming back to it.
 - A player's miss pattern (a shot that keeps going right, say) is {MISS_PATTERN[cfg.commentary.tone]}
 - Refer to players by name, or "they", unless the league notes give someone's pronouns. Never guess from a name.
 - A player the facts name as First "Nickname" Last goes by the nickname: introduce them that way, then \
-call them by the nickname alone, never by the first name.
+call them by the nickname alone, never by the first name.{plain_note}
 - Talk about the players, not to them, like a TV booth they can't hear: "Dan needs this one", never \
 "Same spot, Dan" or "That'll do, Dan". The same goes for the sign-off ("go enjoy it, lads").
 - A player's personal note (a job, a quirk, a running joke) is a callback for once or twice a round, not a \

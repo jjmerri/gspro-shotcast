@@ -7801,6 +7801,36 @@ def test_a_nickname_takes_the_first_names_place_in_a_prompt():
     assert big.slip("Big Mike looks ready.") is None and big.slip("Mike looks ready.") == ("Mike", "Big Mike")
 
 
+def test_a_short_name_keeps_the_full_name_plain():
+    from commentator.league import OnAir
+    from commentator.prompts import system_prompt
+
+    league = League({"teams": [{"name": "Cody and David", "players": [
+        {"name": "Cody Plante"}, {"name": "David Hayes", "nickname": "Dave", "nickname_in_full": False}]},
+        {"name": "Kyle and Mike", "players": [{"name": "Mike Osborne", "nickname": "Ozzy"}]}]})
+    assert league.plain_full_names() == {"David Hayes"}
+    on_air = OnAir(league.nicknamed(), league.players, plain=league.plain_full_names())
+    assert on_air.spoken('David Hayes tees off; David’s drive; David "Dave" Hayes. Mike Osborne too.') == \
+        'David Hayes tees off; Dave’s drive; David Hayes. Mike "Ozzy" Osborne too.'
+    assert on_air.slip("David Hayes finds the fairway, and Dave is pleased.") is None
+    assert on_air.slip("David finds it.") == ("David", "Dave")
+    assert on_air.slip("Mike Osborne finds it.") == ("Mike", "Ozzy")
+    assert on_air.slip('David "Dave" Hayes tees off.') == ('David "Dave" Hayes', "Dave")
+    assert on_air.slip('Mike "Ozzy" Osborne tees off.') is None
+    assert on_air.slip("Dave Hayes tees off.") == ("Dave Hayes", "Dave")
+    assert on_air.slip("“Dave” Hayes tees off.") == ("“Dave” Hayes", "Dave")
+    assert on_air.named("Dave is two back.") == "David Hayes is two back."
+    hayes = OnAir({"David Hayes": "Dave", "James Hayward": "Hayes"}, [], plain={"David Hayes"})
+    assert hayes.named("David Hayes leads; Hayes is next.") == "David Hayes leads; James Hayward is next."
+    assert hayes.named("Dave leads; Hayes is next.") == "David Hayes leads; James Hayward is next."
+    guest = OnAir({"David Hayes": "Dave"}, ["Dave Hayes"], plain={"David Hayes"})
+    assert guest.slip(guest.spoken("Dave Hayes chips in.")) is None
+    daves = OnAir({"David Hayes": "Dave", "David Brown": "Dave"}, [], plain={"David Hayes"})
+    assert daves.slip(daves.spoken("David Brown tees off.")) is None
+    assert 'David Hayes goes by Dave: say David Hayes or Dave' in system_prompt(Config(), league)
+    assert "inside the full name" not in system_prompt(Config(), League(_NICKNAMES))
+
+
 async def test_the_booth_is_prompted_with_a_nickname_and_held_to_it(tmp_path):
     from commentator.models import Line
 

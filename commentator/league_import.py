@@ -16,7 +16,7 @@ from typing import Any
 
 from .round import normalize_format
 
-KEEP_PLAYER = ("handicap", "notes", "gspro_name", "pronouns", "nickname")
+KEEP_PLAYER = ("handicap", "notes", "gspro_name", "pronouns", "nickname", "nickname_in_full")
 KEEP_TEAM = ("nickname", "notes")
 KEEP_LEAGUE = ("league_name", "storylines", "handicap_allowances", "notes", "pronunciations", "nicknames")
 
