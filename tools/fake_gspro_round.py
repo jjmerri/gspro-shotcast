@@ -5,6 +5,11 @@
 Local: needs the booth's capture/OCR extra and Ollama on loopback. Console speech,
 transcript and season DB are in the private run directory printed at startup.
 Stage 1 is a drive then a pickup at double par, not eight swings.
+Recorded front nine (local only, built-in loopback fixture model):
+    --replay-round SEASON.db UUID --recording rec-YYYYMMDD-HHMMSS --holes 1-9
+    --setup-at PLAYERS MATCH LOAD [--session-start EPOCH] [--video-offset SEC]
+    [--game-crop W:H:X:Y]
+Setup times are seconds into the recording. Crop away stream padding, not game UI.
 On Intel Macs the capture extra needs onnxruntime<=1.23; version 1.32 has no
 macOS x86_64 wheel.
 
@@ -180,6 +185,26 @@ def interrupt_on_shutdown():
         yield
 
 
+def start_booth(work, cmd, env, transcript):
+    env.update(SHOTCAST_FIXTURE_FRAME=str(work / "frame.png"), SHOTCAST_READY_FILE=str(work / "ready"),
+               PYTHONPATH=os.pathsep.join(map(str, [ROOT, ROOT / "scoring/src"])), PYTHONUNBUFFERED="1")
+    return subprocess.Popen([sys.executable, "-m", "commentator", *cmd, "run"], cwd=work, env=env,
+                            start_new_session=os.name != "nt",
+                            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+                            stdin=subprocess.DEVNULL, stdout=transcript, stderr=subprocess.STDOUT)
+
+
+def wait_for(proc, output, label, probe, seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if proc.poll() is not None:
+            raise RuntimeError(f"booth exited ({proc.returncode}) waiting for {label}; see {output}")
+        if found := probe():
+            return found
+        time.sleep(0.2)
+    raise TimeoutError(f"waiting for {label}; see {output}")
+
+
 @interrupt_on_shutdown()
 def play(work, inputs, db, cmd, env, staging, timeout):
     tee, _ = load_screen(TEE)
@@ -196,25 +221,13 @@ def play(work, inputs, db, cmd, env, staging, timeout):
     publish(dat, b"[]")
     entry = drive()
     ready = work / "ready"
-    env.update(SHOTCAST_FIXTURE_FRAME=str(frame), SHOTCAST_READY_FILE=str(ready),
-               PYTHONPATH=os.pathsep.join(map(str, [ROOT, ROOT / "scoring/src"])), PYTHONUNBUFFERED="1")
     began = time.time()
     output = work / "booth.log"
     with output.open("w") as transcript:
-        proc = subprocess.Popen([sys.executable, "-m", "commentator", *cmd, "run"], cwd=work, env=env,
-                                start_new_session=os.name != "nt",
-                                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
-                                stdin=subprocess.DEVNULL, stdout=transcript, stderr=subprocess.STDOUT)
+        proc = start_booth(work, cmd, env, transcript)
 
         def wait(label, probe, seconds=timeout):
-            end = time.monotonic() + seconds
-            while time.monotonic() < end:
-                if proc.poll() is not None:
-                    raise RuntimeError(f"booth exited ({proc.returncode}) waiting for {label}; see {output}")
-                if found := probe():
-                    return found
-                time.sleep(0.2)
-            raise TimeoutError(f"waiting for {label}; see {output}")
+            return wait_for(proc, output, label, probe, seconds)
 
         rid = None
         failure = None
@@ -304,7 +317,25 @@ def main(argv=None):
     parser.add_argument("--allowlist", type=Path)
     parser.add_argument("--hole-budget", type=int)
     parser.add_argument("--player-budget", type=int)
+    parser.add_argument("--replay-round", nargs=2, metavar=("DB", "UUID"))
+    parser.add_argument("--recording", type=Path)
+    parser.add_argument("--holes", choices=["1-9"])
+    parser.add_argument("--setup-at", nargs=3, type=float, metavar=("PLAYERS", "MATCH", "LOAD"))
+    parser.add_argument("--session-start", type=float, help="default: rec-YYYYMMDD-HHMMSS in local time")
+    parser.add_argument("--video-offset", type=float, help="seconds to add to DB time minus recording epoch")
+    parser.add_argument("--game-crop", help="game viewport W:H:X:Y inside the recorded frame")
     args = parser.parse_args(argv)
+    if args.replay_round:
+        if args.mode != "local" or any(x is not None for x in (args.allowlist, args.hole_budget, args.player_budget)):
+            parser.error("recorded replay is local only; no staging profile or budget")
+        if not args.recording or not args.setup_at:
+            parser.error("recorded replay requires --recording and --setup-at")
+        from tools.fake_gspro_replay import replay
+
+        return replay(args)
+    if any(x is not None for x in (args.recording, args.holes, args.setup_at, args.session_start,
+                                   args.video_offset, args.game_crop)):
+        parser.error("recording options require --replay-round")
     with contextlib.ExitStack() as held:
         return run(args, held)
 
