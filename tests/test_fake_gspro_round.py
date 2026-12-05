@@ -22,6 +22,7 @@ from commentator.screen import Screen, booth_screen
 from commentator.speech import SpeechQueue
 from commentator.tts import Audio, StreamedAudio
 from commentator.tts.console_tts import ConsoleTTS
+from tools import fake_gspro_faults as faults
 from tools import fake_gspro_round as fake
 
 
@@ -32,6 +33,18 @@ def test_fault_refuses_staging_or_private_inputs_before_start(tmp_path, options,
         fake.main(["--fault", "quit", "--work-dir", str(work), *options])
     assert not work.exists()
     assert "fault tapes are local only" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("wet", "outcome", "stroke", "copy_result", "end_z"),
+                         [(True, None, 1, (2, 3), 195), (False, "conceded", 3, (0, 7), 358)])
+def test_water_drop_round_file_duplicates_the_physical_launch(wet, outcome, stroke, copy_result, end_z):
+    shot = dict(is_putt=False, outcome=outcome)
+    swing, copy = faults.stroke_entries(shot, 1, 0, "Alex", 1, stroke, wet)
+    assert swing["ShotID"] != copy["ShotID"] and copy["HoleShot"] == swing["HoleShot"] + 1
+    assert copy["GhostData"] == swing["GhostData"] and copy["BallSpeed"] == swing["BallSpeed"] > 0
+    assert (swing["ShotResult"], swing["HoleResult"]) == (0, 3)
+    assert (copy["ShotResult"], copy["HoleResult"]) == copy_result
+    assert copy["EndingPOS"]["z"] == end_z != swing["EndingPOS"]["z"]
 
 
 def test_unset_frame_uses_normal_screen(monkeypatch, caplog):

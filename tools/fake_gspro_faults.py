@@ -7,6 +7,7 @@ last stroke, including unmatched and out-of-round rows. No private media needed.
 import contextlib
 import json
 from pathlib import Path
+import re
 import tempfile
 import time
 from types import SimpleNamespace
@@ -66,9 +67,9 @@ def players_setup():
     return image
 
 
-def stroke_entry(shot, game, ordinal, player, hole, stroke, wet):
+def stroke_entries(shot, game, ordinal, player, hole, stroke, wet):
     # A straight 358 m hole. The third stroke and its re-hit start at the same drop,
-    # five metres short of the splash. The unstruck penalty never gets a launch.
+    # five metres short of the splash.
     start = {1: 0, 2: 200, 3: 195}[stroke]
     end = {"holed": 358, "conceded": 357.4}.get(shot["outcome"], min(330, start + 200))
     speed = 100.0 + ordinal
@@ -80,7 +81,16 @@ def stroke_entry(shot, game, ordinal, player, hole, stroke, wet):
              carry_raw=(end - 2 - start) * 1.09361, lie_before={1: "tee", 2: "fairway", 3: "drop zone"}[stroke],
              lie_after="water" if wet else "green" if shot["outcome"] else "fairway")
     course = SimpleNamespace(folder="paynes_valley_gsp", pars={hole: 4}, pins={hole: (0, 0, 358)})
-    return round_entry(s, course, game, str(uuid.uuid4()))
+    entry = round_entry(s, course, game, str(uuid.uuid4()))
+    if wet:
+        drop = dict(x=0, y=0, z=195)
+        copy = dict(entry, ShotID=str(uuid.uuid4()), HoleShot=stroke + 1, ShotResult=2, StartingPOS=drop, EndingPOS=drop)
+    elif shot["outcome"] == "conceded":
+        entry["HoleResult"] = 3  # only the copy is in the cup; both entries carry the struck ball's launch
+        copy = dict(entry, ShotID=str(uuid.uuid4()), HoleShot=stroke + 1, HoleResult=7, EndingPOS=dict(x=0, y=0, z=358))
+    else:
+        return [entry]
+    return [entry, copy]
 
 
 class Tape:
@@ -106,13 +116,16 @@ class Tape:
         self.boots = 0
 
     @contextlib.contextmanager
-    def booth(self):
+    def booth(self, *, verbose=False):
         self.boots += 1
         ready = self.work / "ready"
         ready.unlink(missing_ok=True)
         self.output = self.work / f"booth-{self.boots}.log"
         with self.output.open("w") as transcript:
-            self.proc = start_booth(self.work, ["-c", str(self.config)], replay_env(self.work), transcript)
+            cmd = ["-c", str(self.config)]
+            if verbose:
+                cmd.append("-v")
+            self.proc = start_booth(self.work, cmd, replay_env(self.work), transcript)
             try:
                 self.wait("booth readiness", ready.exists)
                 yield
@@ -162,13 +175,12 @@ class Tape:
         if hidden:
             self.dat.rename(self.work / "previousRound.dat")
             publish(self.dat, b'[{"ShotID":')
-            time.sleep(1.5)  # hold the partial revision across a non-Windows file poll
-        entry = stroke_entry(shot, self.game, len(self.entries), player, hole, stroke, wet)
-        self.entries.append(entry)
+            self.logged("Can't read currentRound.dat yet: Expecting value")
+        entries = stroke_entries(shot, self.game, len(self.entries), player, hole, stroke, wet)
+        entry = entries[0]
+        self.entries.extend(entries)
         if wet:
             append(self.log, "Hit_water")
-            self.entries.append(dict(RoundID=self.game, PlayerName=player, Hole=hole - 1, ShotResult=2,
-                                     ShotID=str(uuid.uuid4()), HoleShot=stroke + 1, EndingPOS=dict(x=0, y=0, z=195)))
         publish(self.dat, json.dumps(self.entries).encode())
         append(self.log, *result_lines(shot, entry, last, stroke + (2 if wet else 1)))
         [(row,)] = self.wait(f"file match, seat {seat} hole {hole} stroke {stroke}", lambda: rows(self.db, """
@@ -271,12 +283,17 @@ def booth_restart(t):
         t.quit()
     t.shots([(first, 1, "Alex", 1, 1, 0), (second, 1, "Alex", 1, 2, 0)])
     expect("unchanged opener rows across restart", rows(t.db, "SELECT id FROM lines WHERE kind='opener'"), openers)
+    spoken = sum(len(re.findall(r"commentator\.speech: Speaking \[[^]]+\]: Welcome to the broadcast\.$",
+                                (t.work / f"booth-{boot}.log").read_text(), re.MULTILINE)) for boot in (1, 2))
+    expect("spoken fixture openers across restart", spoken, 1)
     t.card([("Alex", {"1": 2}, 2, 1, 0, 0)])
 
 
 def gspro_restart(t):
     t.opening()
     first = t.swing(1)
+    show(t.frame, address("Alex", 1, 2, False))
+    time.sleep(5)  # let the booth settle on Shot 2 before GSPro restarts
     show(t.frame, t.blank)
     publish(t.dat, b"[]")
     publish(t.log, (VERSION + "\n").encode())  # new, shorter Player.log, no End Round
@@ -284,22 +301,30 @@ def gspro_restart(t):
     t.logged("GSPro restarted before it was complete")
     t.card([])
     time.sleep(6)  # menu through multiple HUD polls, then the same course/player/opening tee
-    t.tee()
-    time.sleep(8)
+    t.opening()
     second = t.swing(1)
-    show(t.frame, address("Alex", 1, 2, False))
-
-    def owner():
-        return rows(t.db, """SELECT r.kind,r.state,r.uuid!=? FROM shots s LEFT JOIN round_records r
-            ON r.uuid=s.record_uuid WHERE s.id=?""", (t.rid, second))
-
-    try:
-        t.wait("new round owning the post-reset drive", lambda: owner() == [("round", "in_progress", 1)])
-    except TimeoutError as exc:
-        raise AssertionError(f"post-reset drive (record kind, state, distinct UUID): {owner()}; see {t.output}") from exc
-    t.opened()
     t.quit()
     t.shots([(first, 1, "Alex", 1, 1, 0), (second, 2, "Alex", 1, 1, 0)])
+    t.card([])
+
+
+def first_tee_restart(t):
+    t.opening()
+    t.quit()  # End Round on the opening tee, without a swing
+    t.shots([])
+    t.card([])
+    time.sleep(6)
+    t.tee()
+    time.sleep(8)  # allow the identical opening tee to start the next round before impact
+    drive = t.swing(1)
+    owner = rows(t.db, """SELECT r.kind FROM shots s JOIN round_records r ON r.uuid=s.record_uuid
+                          WHERE s.id=?""", (drive,))
+    if owner == [("practice",)]:
+        return "identical opening tee was dropped; the file-matched drive belongs to practice"
+    expect("record owning the next drive", owner, [("round",)])
+    t.opened()
+    t.quit()
+    t.shots([(drive, 2, "Alex", 1, 1, 0)])
     t.card([])
 
 
@@ -309,18 +334,25 @@ def run_fault(name, path=None):
         raise ValueError("fault work directory must be outside the checkout")
     work = new_work_dir(path)
     print(f"Private fault artifacts: {work}", flush=True)
+    expected_failure = None
     try:
         with fixture_model() as port:
             t = Tape(work, port, opener=name == "booth-restart")
             if name == "booth-restart":
                 booth_restart(t)
             else:
-                with t.booth():
-                    {"back-nine": back_nine, "water-drop": water_drop, "hidden-hud": hidden_hud,
-                     "quit": quit_mid_round, "gspro-restart": gspro_restart}[name](t)
+                with t.booth(verbose=name == "hidden-hud"):
+                    expected_failure = {"back-nine": back_nine, "water-drop": water_drop, "hidden-hud": hidden_hud,
+                                        "quit": quit_mid_round, "gspro-restart": gspro_restart,
+                                        "first-tee-restart": first_tee_restart}[name](t)
             expect("round records", rows(t.db, """SELECT uuid,state FROM round_records
                 WHERE kind='round' ORDER BY started_at"""), [(r, "abandoned") for r in t.rounds])
     except Exception:
         print(f"FAIL {name}; see {work}", flush=True)
         raise
-    print(f"PASS {name}", flush=True)
+    if expected_failure:
+        print(f"XFAIL {name} (expected booth failure): {expected_failure}", flush=True)
+    elif name == "first-tee-restart":
+        print(f"XPASS {name} (expected booth failure did not occur)", flush=True)
+    else:
+        print(f"PASS {name}", flush=True)

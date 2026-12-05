@@ -122,14 +122,14 @@ def test_in_window_minimap_mismatch_and_unchecked_holes(tmp_path):
         store.db.executemany("""INSERT INTO hole_images
             (session_id,ts,course,hole,image,ball_x,ball_y,pin_x,pin_y) VALUES (?,?,'Test',?,X'',.1,.2,.3,.4)""",
             [(store.session_id, 11, 1), (store.session_id, 9, 2), (store.session_id, 12, 3)])
-        markers = replay.source_markers(store.db, dict(course="Test", session_id=store.session_id,
+        markers = replay.source_markers(store.db, dict(course="TEST", session_id=store.session_id,
                                                        started_at=10, ended_at=20))
         store.db.execute("UPDATE hole_images SET pin_y=.5 WHERE hole=1")
         store.db.execute("UPDATE hole_images SET ball_x=NULL WHERE hole=2")
         store.db.execute("""INSERT INTO hole_images (hole,course,image,ball_x,ball_y,pin_x,pin_y)
                             VALUES (4,'Test',X'',.4,.5,.6,.7)""")
         store.db.commit()
-    nine = SimpleNamespace(course="Test", markers=markers, slots=[], scores={}, shots=[])
+    nine = SimpleNamespace(course="test", markers=markers, slots=[], scores={}, shots=[])
     report = replay.compare(nine, path, "test", {})
     assert (report["markers_verified"], report["markers_checked"], report["markers_unchecked"]) == (1, 2, 7)
     failures = [(p["hole"], p["check"]) for p in report["mismatches"] if "minimap" in p["check"]]

@@ -91,7 +91,7 @@ def load_nine(db, rid):
 
 def source_markers(conn, rec):
     return {h: tuple(xy) for h, *xy in conn.execute("""
-        SELECT hole,ball_x,ball_y,pin_x,pin_y FROM hole_images WHERE course=? AND hole BETWEEN 1 AND 9
+        SELECT hole,ball_x,ball_y,pin_x,pin_y FROM hole_images WHERE course=? COLLATE NOCASE AND hole BETWEEN 1 AND 9
         AND session_id=? AND ts BETWEEN ? AND ?""",
         (rec["course"], rec["session_id"], rec["started_at"], rec["ended_at"])) if None not in xy}
 
@@ -291,7 +291,7 @@ def compare(nine, db, rid, ids):
     check("aired local commentary", True, bool(rows(db, """SELECT 1 FROM lines WHERE record_uuid=?
           AND kind='shot' AND aired_at IS NOT NULL LIMIT 1""", (rid,))))
     markers = {h: xy for h, *xy in rows(db, """SELECT hole,ball_x,ball_y,pin_x,pin_y FROM hole_images
-        WHERE course=? AND hole BETWEEN 1 AND 9""", (nine.course,))}
+        WHERE course=? COLLATE NOCASE AND hole BETWEEN 1 AND 9""", (nine.course,))}
     verified = 0
     for h in NINE:
         expected = nine.markers.get(h)

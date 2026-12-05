@@ -6,6 +6,7 @@ Local: needs the booth's capture/OCR extra and Ollama on loopback. Console speec
 transcript and season DB are in the private run directory printed at startup.
 Stage 1 is a drive then a pickup at double par, not eight swings.
 Local synthetic faults (no Ollama or private recording needed): --fault NAME.
+first-tee-restart is expected to fail until the booth forgets its last setup on round end.
 TODO (staging only): dropped CONNECT relay, allowance refusal, double charge on restart.
 Recorded front nine (local only, built-in loopback fixture model):
     --replay-round SEASON.db UUID --recording rec-YYYYMMDD-HHMMSS --holes 1-9
@@ -320,7 +321,7 @@ def main(argv=None):
     parser.add_argument("--hole-budget", type=int)
     parser.add_argument("--player-budget", type=int)
     parser.add_argument("--fault", choices=("back-nine", "water-drop", "hidden-hud", "quit",
-                                           "booth-restart", "gspro-restart"))
+                                           "booth-restart", "gspro-restart", "first-tee-restart"))
     parser.add_argument("--replay-round", nargs=2, metavar=("DB", "UUID"))
     parser.add_argument("--recording", type=Path)
     parser.add_argument("--holes", choices=["1-9"])
