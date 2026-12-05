@@ -157,6 +157,16 @@ def test_staging_is_fail_closed_before_inputs(tmp_path):
     assert not (tmp_path / "fake-gspro-input").exists()
 
 
+def test_staging_refuses_enabled_overlay_on_macos(tmp_path, monkeypatch):
+    prof = cloud.Profile(tmp_path, {"bay_id": "test"}, ("https://staging.invalid", "tenant", "device"))
+    cfg = fake.local_config(tmp_path / "fake-gspro-input", 1234, "test")
+    cfg["overlay"]["enabled"] = True
+    prof.config.write_text(json.dumps(cfg))
+    monkeypatch.setattr(fake, "sys", SimpleNamespace(platform="darwin"))
+    with pytest.raises(ValueError, match=r"macOS requires overlay\.enabled: false"):
+        fake.staging_inputs(prof)
+
+
 def test_existing_work_dir_does_not_claim_staging_inputs(tmp_path, monkeypatch):
     origin = "https://staging.invalid"
     prof = cloud.Profile(tmp_path, {"bay_id": "test"}, (origin, "tenant", "device"))

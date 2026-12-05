@@ -5,12 +5,15 @@
 Local: needs the booth's capture/OCR extra and Ollama on loopback. Console speech,
 transcript and season DB are in the private run directory printed at startup.
 Stage 1 is a drive then a pickup at double par, not eight swings.
+On Intel Macs the capture extra needs onnxruntime<=1.23; version 1.32 has no
+macOS x86_64 wheel.
 
 Staging (owner only): use a dedicated, already paired Mac account and test bay,
 with streaming off, commentary and the opener enabled. In the profile config set
 source.type=gspro_log, source.gspro_log_truth=true, source.club_feeds=false, and
 source.gspro_log to the absolute <profile home>/fake-gspro-input/Player.log.
-That directory must NOT exist.
+That directory must NOT exist. On macOS also set overlay.enabled=false: the Tk
+ON AIR badge cannot create a window from the booth's background thread.
 Set SHOTCAST_CLOUD_PREVIEW=1 and supply --mode staging --allowlist FILE
 --hole-budget 1 --player-budget 1. FILE is an independently provisioned JSON object
 with origin (exact HTTPS staging origin), tenant (ID) and bay ("id:..." or "name:...").
@@ -76,6 +79,8 @@ def staging_inputs(prof):
     cfg = load_config(prof.config)
     if cfg.source.club_feeds:
         raise ValueError("staging requires source.club_feeds: false")
+    if sys.platform == "darwin" and cfg.overlay.enabled:
+        raise ValueError("staging on macOS requires overlay.enabled: false")
     if (cfg.source.type != "gspro_log" or not cfg.source.gspro_log_truth or not cfg.screen.ocr
             or cfg.source.gspro_log != str(folder / "Player.log") or cfg.live.enabled):
         raise ValueError("staging profile must read only the dedicated fake input, with OCR and no stream")
