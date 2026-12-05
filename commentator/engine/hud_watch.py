@@ -25,6 +25,7 @@ class HudWatchMixin:
         undo = None   # (banner, hole number, number read, shots so far) before the last hole change
         last_setup = candidate = None
         course_entries = None
+        entry_deadline = None
         candidate_since = 0.0
         candidate_stamp: tuple | None = None
         setup_seq = moved_on = 0
@@ -66,9 +67,14 @@ class HudWatchMixin:
             self._check_round_idle()
             log_ready = self._follower is None or self._follower.primed
             if log_ready and course_entries is not None and self.gspro.course_entries != course_entries:
-                if self.round and not self.round.ended and (self._round_end_queued or self.round.closing):
-                    continue   # keep the entry pending until the new tee can open its own round
-                last_setup, candidate, moved_on = None, None, 0
+                now = time.monotonic()
+                if entry_deadline is None:
+                    entry_deadline = now + self.cfg.commentary.wrap_wait_seconds + 1
+                closing = self.round and not self.round.ended and (self._round_end_queued or self.round.closing)
+                # A failed close can stay queued. Keep polling, and retry the tee when the close ends or times out.
+                if not closing or now >= entry_deadline:
+                    last_setup, candidate, moved_on = None, None, 0
+                    entry_deadline = None
             setup = (_box_player(hud.player_text), hud.shot_number, hud.to_pin)
             if self._log_rounds and self.gspro.mode in ("range", "menu"):
                 # GSPro logs nothing on Tee Off from a course's own range, so its log can still say
@@ -90,7 +96,7 @@ class HudWatchMixin:
                     tee_polls = 0
             else:
                 away_at, away_seen, tee_polls = None, False, 0
-            if log_ready:
+            if log_ready and entry_deadline is None:
                 # Include any entry inferred from this HUD so only a log entry can re-arm the same tee.
                 course_entries = self.gspro.course_entries
             self._note_practice(hud.player_text, hud.shot_number)

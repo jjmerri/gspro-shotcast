@@ -4073,6 +4073,36 @@ async def test_same_tee_on_a_new_course_entry_waits_for_the_closing_round(tee_wa
     assert not e.round.ended and e.round.uuid != first.uuid
 
 
+async def test_course_entry_after_a_failed_close_keeps_polling_and_retries_the_tee(tee_watcher, monkeypatch):
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from commentator.models import PreShotEvent
+
+    e, tee, show = tee_watcher
+    e.gspro.enter_course("wynn_gsp", "Wynn")
+    await show(tee, tee)
+    first = e.round
+    monkeypatch.setattr(e, "_log_name_summary", Mock(side_effect=RuntimeError("summary failed")))
+    e.gspro.end_round()
+    with pytest.raises(RuntimeError, match="summary failed"):
+        await show(Hud())
+    assert e._round_end_queued and not first.ended and not first.closing
+
+    e.gspro.enter_course("wynn_gsp", "Wynn")
+    fresh = replace(tee, player_text="MikeD E Shot 1 410 YDS", to_pin="410 yards")
+    during = await show(fresh, fresh)
+    assert any(isinstance(event, PreShotEvent) for event in during)
+    assert e.round is first
+
+    # The same tee after a quiet gap qualifies as a restart even though the old round never closed.
+    e.cfg.commentary.round_restart_idle_seconds = e.cfg.commentary.wrap_wait_seconds
+    monotonic = time.monotonic
+    monkeypatch.setattr(time, "monotonic", lambda: monotonic() + e.cfg.commentary.wrap_wait_seconds + 2)
+    await show(fresh, fresh)
+    assert not e.round.ended and e.round.uuid != first.uuid
+
+
 def test_booth_started_mid_round_joins_it_without_an_opener(tmp_path):
     e = _log_engine(tmp_path)
     tee = Hud(player_text="MikeD E Shot 1 400 YDS", shot_number=1, score_to_par="E", to_pin="400 yards")
