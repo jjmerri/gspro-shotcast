@@ -71,10 +71,11 @@ class HudWatchMixin:
                 if entry_deadline is None:
                     entry_deadline = now + self.cfg.commentary.wrap_wait_seconds + 1
                 closing = self.round and not self.round.ended and (self._round_end_queued or self.round.closing)
-                # A failed close can stay queued. Keep polling, and retry the tee when the close ends or times out.
-                if not closing or now >= entry_deadline:
-                    last_setup, candidate, moved_on = None, None, 0
-                    entry_deadline = None
+                # Hold the new tee for its own round, but a failed close can stay queued indefinitely.
+                if closing and now < entry_deadline:
+                    continue
+                last_setup, candidate, moved_on = None, None, 0
+                entry_deadline = None
             setup = (_box_player(hud.player_text), hud.shot_number, hud.to_pin)
             if self._log_rounds and self.gspro.mode in ("range", "menu"):
                 # GSPro logs nothing on Tee Off from a course's own range, so its log can still say
@@ -96,7 +97,7 @@ class HudWatchMixin:
                     tee_polls = 0
             else:
                 away_at, away_seen, tee_polls = None, False, 0
-            if log_ready and entry_deadline is None:
+            if log_ready:
                 # Include any entry inferred from this HUD so only a log entry can re-arm the same tee.
                 course_entries = self.gspro.course_entries
             self._note_practice(hud.player_text, hud.shot_number)

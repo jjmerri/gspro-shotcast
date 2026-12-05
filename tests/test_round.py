@@ -4045,15 +4045,19 @@ async def test_blank_then_stale_opening_tee_does_not_restart_an_ended_round(tee_
     assert not e.round.ended and e.round.uuid != first.uuid
 
 
-async def test_same_tee_on_a_new_course_entry_waits_for_the_closing_round(tee_watcher):
+@pytest.mark.parametrize("yards", [400, 410], ids=["same-tee", "different-tee"])
+async def test_tee_on_a_new_course_entry_waits_for_the_closing_round(tee_watcher, yards):
     import asyncio
+    from dataclasses import replace
 
+    from commentator.models import PreShotEvent, RoundStartEvent
     from commentator.sources.gspro_log import LogEvent
 
     e, tee, show = tee_watcher
     e.gspro.apply(LogEvent("course", course="wynn_gsp"))
     await show(tee, tee)
     first = e.round
+    next_tee = replace(tee, player_text=f"MikeD E Shot 1 {yards} YDS", to_pin=f"{yards} yards")
     shot = asyncio.get_running_loop().create_future()
     e._shot_tasks.add(shot)
     e.gspro.end_round()
@@ -4063,17 +4067,20 @@ async def test_same_tee_on_a_new_course_entry_waits_for_the_closing_round(tee_wa
         await asyncio.sleep(0)   # End Round is waiting for the in-flight shot
         assert first.closing and not first.ended
         e.gspro.apply(LogEvent("course", course="wynn_gsp"))
-        await show(tee, tee)
+        during = await show(next_tee, next_tee)
+        assert not any(isinstance(ev, (RoundStartEvent, PreShotEvent)) for ev in during)
         assert e.round is first and not first.ended
     finally:
         shot.set_result(None)
         await closing
     assert first.ended
-    await show(tee, tee)
+    after = await show(next_tee, next_tee, next_tee, next_tee)
+    assert [(type(ev), ev.hud.to_pin) for ev in after if isinstance(ev, (RoundStartEvent, PreShotEvent))] == [
+        (RoundStartEvent, next_tee.to_pin), (PreShotEvent, next_tee.to_pin)]
     assert not e.round.ended and e.round.uuid != first.uuid
 
 
-async def test_course_entry_after_a_failed_close_keeps_polling_and_retries_the_tee(tee_watcher, monkeypatch):
+async def test_course_entry_after_a_failed_close_retries_the_tee_at_the_deadline(tee_watcher, monkeypatch):
     from dataclasses import replace
     from unittest.mock import Mock
 
@@ -4091,15 +4098,15 @@ async def test_course_entry_after_a_failed_close_keeps_polling_and_retries_the_t
 
     e.gspro.enter_course("wynn_gsp", "Wynn")
     fresh = replace(tee, player_text="MikeD E Shot 1 410 YDS", to_pin="410 yards")
-    during = await show(fresh, fresh)
-    assert any(isinstance(event, PreShotEvent) for event in during)
+    await show(fresh, fresh)
     assert e.round is first
 
     # The same tee after a quiet gap qualifies as a restart even though the old round never closed.
     e.cfg.commentary.round_restart_idle_seconds = e.cfg.commentary.wrap_wait_seconds
     monotonic = time.monotonic
     monkeypatch.setattr(time, "monotonic", lambda: monotonic() + e.cfg.commentary.wrap_wait_seconds + 2)
-    await show(fresh, fresh)
+    after = await show(fresh, fresh)
+    assert any(isinstance(ev, PreShotEvent) and ev.hud.to_pin == fresh.to_pin for ev in after)
     assert not e.round.ended and e.round.uuid != first.uuid
 
 
