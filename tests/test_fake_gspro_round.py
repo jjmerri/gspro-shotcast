@@ -123,7 +123,8 @@ def test_staging_is_fail_closed_before_inputs(tmp_path):
     prof.logs.mkdir()
     db = sqlite3.connect(prof.db)
     try:
-        db.executescript("CREATE TABLE round_records (uuid, kind, state); CREATE TABLE cloud_uploads (uuid, revision);")
+        db.executescript("CREATE TABLE round_records (uuid, kind, state, started_at); "
+                         "CREATE TABLE cloud_uploads (uuid, revision);")
         for source in ({"club_feeds": True}, {}):
             cfg["source"].pop("club_feeds", None)
             cfg["source"].update(source)
@@ -133,7 +134,7 @@ def test_staging_is_fail_closed_before_inputs(tmp_path):
         cfg["source"]["club_feeds"] = False
         prof.config.write_text(json.dumps(cfg))
         assert fake.staging_inputs(prof) == tmp_path / "fake-gspro-input"
-        db.execute("INSERT INTO round_records VALUES ('another', 'round', 'finished')")
+        db.execute("INSERT INTO round_records VALUES ('another', 'round', 'finished', NULL)")
         db.commit()
         with pytest.raises(ValueError, match="pending upload"):
             fake.staging_inputs(prof)
@@ -220,6 +221,53 @@ def test_staging_failure_quits_and_waits_for_its_upload(tmp_path, monkeypatch, c
             assert "quit and upload of fixture" in failure.value.__notes__[0]
         proc.wait.assert_called_once_with(timeout=8)
         assert "Round fixture: admission/charging is UNVERIFIED" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("outcome", ["no_round", "uploaded", "stalled"])
+def test_unidentified_round_quits_and_drains_new_rounds(tmp_path, monkeypatch, outcome):
+    db, log = tmp_path / "season.db", tmp_path / "Player.log"
+    with contextlib.closing(sqlite3.connect(db, isolation_level=None)) as conn:
+        conn.executescript("""
+            CREATE TABLE round_records (uuid, kind, state, started_at, course);
+            CREATE TABLE cloud_uploads (uuid, revision);
+            INSERT INTO round_records VALUES ('older', 'round', 'finished', 99, ''),
+                                             ('practice', 'practice', 'in_progress', 101, '');
+        """)
+        if outcome != "no_round":
+            conn.execute("INSERT INTO round_records VALUES ('first', 'round', 'in_progress', 100, '')")
+            conn.execute("INSERT INTO cloud_uploads VALUES ('first', 1)")
+        proc = Mock(poll=lambda: None)
+
+        def launch(*a, stdout, **kw):
+            (tmp_path / "ready").touch()
+            print("booth: Booth on air", file=stdout, flush=True)
+            return proc
+
+        ticks = 0
+
+        def booth_tick(_seconds):
+            nonlocal ticks
+            if "End Round Button Click" not in log.read_text():
+                assert "Loading course Paynes Valley" in log.read_text()
+                raise KeyboardInterrupt   # opening tee wasn't identified
+            assert not (proc.send_signal.called or proc.terminate.called)
+            ticks += 1
+            if ticks == 1:
+                conn.execute("UPDATE round_records SET state='abandoned' WHERE uuid='first'")
+                conn.execute("INSERT INTO round_records VALUES ('second', 'round', 'abandoned', 101, '')")
+            elif outcome == "uploaded":
+                conn.execute("INSERT INTO cloud_uploads VALUES ('second', 1)")
+
+        monkeypatch.setattr(fake.subprocess, "Popen", launch)
+        monkeypatch.setattr(fake, "time", SimpleNamespace(time=lambda: 100, monotonic=lambda: ticks * 60,
+                                                          sleep=booth_tick))
+        with pytest.raises(KeyboardInterrupt) as failure:
+            fake.play(tmp_path, tmp_path, db, [], {}, staging=True, timeout=10)
+        assert log.read_text().splitlines()[-1] == "End Round Button Click"
+        assert ticks == {"no_round": 0, "uploaded": 2, "stalled": 4}[outcome]
+        if outcome == "stalled":
+            assert "waiting for quit and upload of rounds started during this run" in failure.value.__notes__[0]
+        proc.wait.assert_called_once_with(timeout=8)
 
 
 async def air_opener(tmp_path, monkeypatch, caplog, mode):

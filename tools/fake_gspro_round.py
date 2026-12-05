@@ -14,10 +14,11 @@ That directory must NOT exist.
 Set SHOTCAST_CLOUD_PREVIEW=1 and supply --mode staging --allowlist FILE
 --hole-budget 1 --player-budget 1. FILE is an independently provisioned JSON object
 with origin (exact HTTPS staging origin), tenant (ID) and bay ("id:..." or "name:...").
-On failure after the UUID is known, the driver sends GSPro's quit and waits up to
-four minutes for the booth to close and upload that round. A refusal is still a
-failure. If cleanup fails, keep the inputs and booth.log; use the paired booth's
-normal end-round and upload recovery for that UUID before retrying. Never edit or
+On failure while driving the booth, the driver sends GSPro's quit and waits up to
+four minutes for the booth to close and upload that round (or all rounds started
+during the run if the UUID is unknown). A refusal is still a failure. If cleanup
+fails, keep the inputs and booth.log; use the paired booth's normal end-round
+and upload recovery for any affected round before retrying. Never edit or
 reset the DB, pair, switch profiles, or reuse a simulator directory. Once no round
 is active or pending upload, move fake-gspro-input aside and use a new work dir.
 """
@@ -63,6 +64,13 @@ def check_target(prof, allowed, holes, players):
         raise ValueError("profile is not the allowlisted staging origin, tenant and bay")
 
 
+def pending_rounds(db, since=None):
+    return rows(db, """
+        SELECT 1 FROM round_records r LEFT JOIN cloud_uploads u ON u.uuid=r.uuid
+        WHERE r.kind='round' AND (? IS NULL OR r.started_at >= ?)
+        AND (r.state='in_progress' OR coalesce(u.revision,0)=0) LIMIT 1""", (since, since))
+
+
 def staging_inputs(prof):
     folder = prof.home / "fake-gspro-input"
     cfg = load_config(prof.config)
@@ -71,9 +79,7 @@ def staging_inputs(prof):
     if (cfg.source.type != "gspro_log" or not cfg.source.gspro_log_truth or not cfg.screen.ocr
             or cfg.source.gspro_log != str(folder / "Player.log") or cfg.live.enabled):
         raise ValueError("staging profile must read only the dedicated fake input, with OCR and no stream")
-    if rows(prof.db, """
-        SELECT 1 FROM round_records r LEFT JOIN cloud_uploads u ON u.uuid=r.uuid
-        WHERE r.kind='round' AND (r.state='in_progress' OR coalesce(u.revision,0)=0) LIMIT 1"""):
+    if pending_rounds(prof.db):
         raise ValueError("staging profile has an active round or pending upload")
     return folder
 
@@ -196,6 +202,8 @@ def play(work, inputs, db, cmd, env, staging, timeout):
         failure = None
 
         def uploaded():
+            if rid is None:
+                return not pending_rounds(db, since=began)
             return rows(db, """SELECT 1 FROM round_records r JOIN cloud_uploads u ON u.uuid=r.uuid
                 WHERE r.uuid=? AND r.state!='in_progress' AND u.revision=1""", (rid,))
 
@@ -248,16 +256,17 @@ def play(work, inputs, db, cmd, env, staging, timeout):
             return rid
         except (Exception, KeyboardInterrupt) as exc:
             failure = exc
-            if staging and rid is not None:
+            if staging:
+                scope = rid if rid is not None else "rounds started during this run"
                 try:
                     try:
                         show(frame, blank)
                     except OSError as cleanup:
                         failure.add_note(f"Could not clear the tee: {cleanup}")
                     append(log, "End Round Button Click")
-                    wait(f"quit and upload of {rid}", uploaded, 240)
+                    wait(f"quit and upload of {scope}", uploaded, 240)
                 except (OSError, RuntimeError, sqlite3.Error, KeyboardInterrupt) as cleanup:
-                    failure.add_note(f"Staging cleanup for {rid} failed: {cleanup}")
+                    failure.add_note(f"Staging cleanup for {scope} failed: {cleanup}")
             raise
         finally:
             try:
