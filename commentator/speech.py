@@ -906,7 +906,8 @@ class SpeechQueue:
                     log.exception("Audio playback failed")
                     cut = True
                 played = time.time() - began   # (before the air time's logged: that write isn't playback)
-                if samples_played is not None and "SHOTCAST_FIXTURE_FRAME" in os.environ:
+                if (samples_played is not None and "SHOTCAST_FIXTURE_FRAME" in os.environ
+                        and (not streamed or audio.ok)):
                     log.info("Playback complete: aired_at=%r samples_played=%d", began, samples_played)
                 self._aired(line, began, played)
                 # Heard: the caller's hooks for "this was actually said". A line cut off counts only if

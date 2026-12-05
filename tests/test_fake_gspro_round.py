@@ -204,7 +204,7 @@ def test_staging_failure_quits_and_waits_for_its_upload(tmp_path, monkeypatch, c
         assert "Round fixture: admission/charging is UNVERIFIED" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("mode", ["buffered", "streamed", "empty", "device_error"])
+@pytest.mark.parametrize("mode", ["buffered", "streamed", "partial", "empty", "device_error"])
 async def test_staging_requires_played_samples_for_its_opener(tmp_path, monkeypatch, caplog, mode):
     db, output = tmp_path / "season.db", tmp_path / "booth.log"
     device = Mock()
@@ -216,10 +216,10 @@ async def test_staging_requires_played_samples_for_its_opener(tmp_path, monkeypa
     monkeypatch.setattr("commentator.speech._last_play_end", 0.0)
     caplog.set_level("INFO", logger="commentator.speech")
     samples = np.ones(0 if mode == "empty" else 20, dtype="float32")
-    if mode == "streamed":
+    if mode in ("streamed", "partial"):
         clip = StreamedAudio(100)
         clip.push(samples)
-        clip.finish(True)
+        clip.finish(mode == "streamed")
     else:
         clip = Audio(samples, 100)
     speech = SpeechQueue(Config(), ConsoleTTS(), stopper=lambda: None)
@@ -244,8 +244,12 @@ async def test_staging_requires_played_samples_for_its_opener(tmp_path, monkeypa
                 fake.opener_played(db, "other", output)
         else:
             assert not fake.opener_played(db, "fixture", output)
-            assert fake.opener_played(db, "other", output) == (mode != "empty")
-            assert f"samples_played={len(samples)}\n" in output.read_text()
+            assert fake.opener_played(db, "other", output) == (mode not in ("empty", "partial"))
+            if mode == "partial":
+                assert clip.played == len(samples) > 0
+                assert "Playback complete:" not in output.read_text()
+            else:
+                assert f"samples_played={len(samples)}\n" in output.read_text()
 
 
 @pytest.mark.slow
