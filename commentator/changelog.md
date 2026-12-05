@@ -4,6 +4,11 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.187
+
+### Booth
+- A player who just goes by a short first name is called by full name or that name: David Hayes or Dave, not David "Dave" Hayes.
+
 ## 0.1.186
 
 ### Stats page
