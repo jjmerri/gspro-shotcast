@@ -85,11 +85,15 @@ def load_nine(db, rid):
             WHERE session_id=? AND course=? AND ts BETWEEN ? AND ? ORDER BY ts""",
             (rec["session_id"], rec["course"], rec["started_at"], rec["ended_at"] + 5))}
         # An older cached map is not evidence of the tee/pin positions in this recording.
-        markers = {h: tuple(xy) if current and None not in xy else None for h, current, *xy in c.execute("""
-            SELECT hole,session_id=? AND ts BETWEEN ? AND ?,ball_x,ball_y,pin_x,pin_y
-            FROM hole_images WHERE course=? AND hole BETWEEN 1 AND 9 AND ts <= ? ORDER BY ts""",
-            (rec["session_id"], rec["started_at"], rec["ended_at"], rec["course"], rec["ended_at"]))}
+        markers = source_markers(c, rec)
         return Nine(rec["course"], rec["folder"], slots, shots, scores, pars, pins, markers, rec["started_at"])
+
+
+def source_markers(conn, rec):
+    return {h: tuple(xy) for h, *xy in conn.execute("""
+        SELECT hole,ball_x,ball_y,pin_x,pin_y FROM hole_images WHERE course=? AND hole BETWEEN 1 AND 9
+        AND session_id=? AND ts BETWEEN ? AND ?""",
+        (rec["course"], rec["session_id"], rec["started_at"], rec["ended_at"])) if None not in xy}
 
 
 def frame_times(ts, rest, epoch, offset):
@@ -189,8 +193,9 @@ def fixture_model():
             if self.path != "/api/chat":
                 self.send_error(404)
                 return
-            self.rfile.read(int(self.headers["Content-Length"]))
-            answer = json.dumps({"lines": [{"speaker": "pbp", "text": "The ball is down."}]})
+            request = self.rfile.read(int(self.headers["Content-Length"]))
+            text = "Welcome to the broadcast." if b"Open the broadcast:" in request else "The ball is down."
+            answer = json.dumps({"lines": [{"speaker": "pbp", "text": text}]})
             body = json.dumps({"message": {"content": answer}}).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
@@ -287,12 +292,17 @@ def compare(nine, db, rid, ids):
           AND kind='shot' AND aired_at IS NOT NULL LIMIT 1""", (rid,))))
     markers = {h: xy for h, *xy in rows(db, """SELECT hole,ball_x,ball_y,pin_x,pin_y FROM hole_images
         WHERE course=? AND hole BETWEEN 1 AND 9""", (nine.course,))}
-    for h, expected in nine.markers.items():
-        if expected is None:
-            continue
+    verified = 0
+    for h in NINE:
+        expected = nine.markers.get(h)
         got = markers.get(h)
+        if expected is None:
+            check("complete tee minimap", True, got is not None and None not in got, hole=h)
+            continue
         if got is None or any(v is None or abs(v - e) > 0.02 for e, v in zip(expected, got)):
             check("tee minimap (2% tolerance)", expected, got, hole=h)
+        else:
+            verified += 1
     totals = {}
     for s in nine.slots:
         seat = s["seat"]
@@ -301,10 +311,10 @@ def compare(nine, db, rid, ids):
         totals[seat] = {"expected_rows_putts": [len(expected), sum(x["is_putt"] for x in expected)],
                         "actual_rows_putts": [len(got), sum(x[4] for x in got)]}
         check("row/putt totals", totals[seat]["expected_rows_putts"], totals[seat]["actual_rows_putts"], seat=seat)
-    unchecked = sum(x is None for x in nine.markers.values())
+    unchecked = sum(nine.markers.get(h) is None for h in NINE)
     return {"mismatches": problems, "by_seat": totals, "expected_scores": nine.scores,
             "observed_scores": [json.loads(c[6] or "{}") for c in cards], "file_matches": len(actual),
-            "tee_maps": sorted(markers), "markers_checked": len(nine.markers) - unchecked,
+            "tee_maps": sorted(markers), "markers_verified": verified, "markers_checked": len(NINE) - unchecked,
             "markers_unchecked": unchecked}
 
 
@@ -399,11 +409,13 @@ def play_nine(work, inputs, db, src, nine, epoch, args, cmd, env):
     result.write_text(json.dumps(report, indent=2))
     print(f"Hole {CARD_ONLY}: OCR read {ocr_score if ocr_score is not None else 'missing'}; "
           f"stored score {stored if type(stored) is int else 'missing'}.", flush=True)
-    summary = f"{minutes:.2f} minutes per nine; {len(swings)} fires; {len(problems)} mismatches"
+    summary = (f"{minutes:.2f} minutes per nine; {len(swings)} fires; {len(problems)} mismatches; "
+               f"minimap coordinates verified {report['markers_verified']}/9 ({report['markers_unchecked']} unchecked)")
+    print(summary, flush=True)
     if problems:
         locations = {" ".join(f"{k} {p[k]}" for k in ("hole", "seat") if type(p.get(k)) is int) for p in problems}
         raise AssertionError(f"{summary} ({', '.join(sorted(loc or 'round' for loc in locations))}); see {result}")
-    print(f"{summary}; see {result}", flush=True)
+    print(f"Private report: {result}", flush=True)
     return rid
 
 

@@ -5,6 +5,8 @@
 Local: needs the booth's capture/OCR extra and Ollama on loopback. Console speech,
 transcript and season DB are in the private run directory printed at startup.
 Stage 1 is a drive then a pickup at double par, not eight swings.
+Local synthetic faults (no Ollama or private recording needed): --fault NAME.
+TODO (staging only): dropped CONNECT relay, allowance refusal, double charge on restart.
 Recorded front nine (local only, built-in loopback fixture model):
     --replay-round SEASON.db UUID --recording rec-YYYYMMDD-HHMMSS --holes 1-9
     --setup-at PLAYERS MATCH LOAD [--session-start EPOCH] [--video-offset SEC]
@@ -317,6 +319,8 @@ def main(argv=None):
     parser.add_argument("--allowlist", type=Path)
     parser.add_argument("--hole-budget", type=int)
     parser.add_argument("--player-budget", type=int)
+    parser.add_argument("--fault", choices=("back-nine", "water-drop", "hidden-hud", "quit",
+                                           "booth-restart", "gspro-restart"))
     parser.add_argument("--replay-round", nargs=2, metavar=("DB", "UUID"))
     parser.add_argument("--recording", type=Path)
     parser.add_argument("--holes", choices=["1-9"])
@@ -326,6 +330,14 @@ def main(argv=None):
     parser.add_argument("--video-offset", type=float, help="seconds to add to DB time minus recording epoch")
     parser.add_argument("--game-crop", help="game viewport W:H:X:Y inside the recorded frame")
     args = parser.parse_args(argv)
+    if args.fault:
+        if args.mode != "local" or any(x is not None for x in (
+                args.allowlist, args.hole_budget, args.player_budget, args.replay_round, args.recording,
+                args.holes, args.setup_at, args.session_start, args.video_offset, args.game_crop)):
+            parser.error("fault tapes are local only; no staging or recording options")
+        from tools.fake_gspro_faults import run_fault
+
+        return run_fault(args.fault, args.work_dir)
     if args.replay_round:
         if args.mode != "local" or any(x is not None for x in (args.allowlist, args.hole_budget, args.player_budget)):
             parser.error("recorded replay is local only; no staging profile or budget")

@@ -116,6 +116,26 @@ def test_team_card_putts_use_start_lie_and_count_concession_once(lie, putter, pu
         assert replay.team_card_putts(SimpleNamespace(shots=shots, scores={1: 3})) == putts
 
 
+def test_in_window_minimap_mismatch_and_unchecked_holes(tmp_path):
+    path = tmp_path / "season.db"
+    with contextlib.closing(Store(str(path))) as store:
+        store.db.executemany("""INSERT INTO hole_images
+            (session_id,ts,course,hole,image,ball_x,ball_y,pin_x,pin_y) VALUES (?,?,'Test',?,X'',.1,.2,.3,.4)""",
+            [(store.session_id, 11, 1), (store.session_id, 9, 2), (store.session_id, 12, 3)])
+        markers = replay.source_markers(store.db, dict(course="Test", session_id=store.session_id,
+                                                       started_at=10, ended_at=20))
+        store.db.execute("UPDATE hole_images SET pin_y=.5 WHERE hole=1")
+        store.db.execute("UPDATE hole_images SET ball_x=NULL WHERE hole=2")
+        store.db.execute("""INSERT INTO hole_images (hole,course,image,ball_x,ball_y,pin_x,pin_y)
+                            VALUES (4,'Test',X'',.4,.5,.6,.7)""")
+        store.db.commit()
+    nine = SimpleNamespace(course="Test", markers=markers, slots=[], scores={}, shots=[])
+    report = replay.compare(nine, path, "test", {})
+    assert (report["markers_verified"], report["markers_checked"], report["markers_unchecked"]) == (1, 2, 7)
+    failures = [(p["hole"], p["check"]) for p in report["mismatches"] if "minimap" in p["check"]]
+    assert failures == [(1, "tee minimap (2% tolerance)"), *((h, "complete tee minimap") for h in (2, 5, 6, 7, 8, 9))]
+
+
 def test_replay_rejects_staging_before_reading_private_inputs(capsys):
     with pytest.raises(SystemExit):
         driver.main(["--mode", "staging", "--replay-round", "missing.db", "record", "--recording", "recording",

@@ -25,6 +25,15 @@ from commentator.tts.console_tts import ConsoleTTS
 from tools import fake_gspro_round as fake
 
 
+@pytest.mark.parametrize("options", [["--mode", "staging"], ["--hole-budget", "1"], ["--replay-round", "db", "r"]])
+def test_fault_refuses_staging_or_private_inputs_before_start(tmp_path, options, capsys):
+    work = tmp_path / "booth"
+    with pytest.raises(SystemExit):
+        fake.main(["--fault", "quit", "--work-dir", str(work), *options])
+    assert not work.exists()
+    assert "fault tapes are local only" in capsys.readouterr().err
+
+
 def test_unset_frame_uses_normal_screen(monkeypatch, caplog):
     monkeypatch.delenv("SHOTCAST_FIXTURE_FRAME", raising=False)
     assert type(booth_screen(ScreenConfig())) is Screen
