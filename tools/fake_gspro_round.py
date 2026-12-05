@@ -8,13 +8,18 @@ Stage 1 is a drive then a pickup at double par, not eight swings.
 
 Staging (owner only): use a dedicated, already paired Mac account and test bay,
 with streaming off, commentary and the opener enabled. In the profile config set
-source.type=gspro_log, gspro_log_truth=true, and source.gspro_log to the absolute
-<profile home>/fake-gspro-input/Player.log. That directory must NOT exist.
+source.type=gspro_log, source.gspro_log_truth=true, source.club_feeds=false, and
+source.gspro_log to the absolute <profile home>/fake-gspro-input/Player.log.
+That directory must NOT exist.
 Set SHOTCAST_CLOUD_PREVIEW=1 and supply --mode staging --allowlist FILE
 --hole-budget 1 --player-budget 1. FILE is an independently provisioned JSON object
 with origin (exact HTTPS staging origin), tenant (ID) and bay ("id:..." or "name:...").
-Never pair, reset, switch profiles, or reuse a simulator directory. To run again,
-move the previous fake-gspro-input aside yourself. A refusal is a failed scenario.
+On failure after the UUID is known, the driver sends GSPro's quit and waits up to
+four minutes for the booth to close and upload that round. A refusal is still a
+failure. If cleanup fails, keep the inputs and booth.log; use the paired booth's
+normal end-round and upload recovery for that UUID before retrying. Never edit or
+reset the DB, pair, switch profiles, or reuse a simulator directory. Once no round
+is active or pending upload, move fake-gspro-input aside and use a new work dir.
 """
 
 import argparse
@@ -23,6 +28,7 @@ import gzip
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import sqlite3
 import subprocess
@@ -60,6 +66,8 @@ def check_target(prof, allowed, holes, players):
 def staging_inputs(prof):
     folder = prof.home / "fake-gspro-input"
     cfg = load_config(prof.config)
+    if cfg.source.club_feeds:
+        raise ValueError("staging requires source.club_feeds: false")
     if (cfg.source.type != "gspro_log" or not cfg.source.gspro_log_truth or not cfg.screen.ocr
             or cfg.source.gspro_log != str(folder / "Player.log") or cfg.live.enabled):
         raise ValueError("staging profile must read only the dedicated fake input, with OCR and no stream")
@@ -84,16 +92,27 @@ def drive():
     return entry
 
 
+def replace(tmp, path):
+    for attempt in range(10):
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.05)  # a Windows reader may still have the previous file open
+
+
 def publish(path, contents):
     tmp = path.with_suffix(".tmp")
     tmp.write_bytes(contents)
-    tmp.replace(path)
+    replace(tmp, path)
 
 
 def show(path, image):
     tmp = path.with_suffix(".tmp")
     image.save(tmp, format="PNG")
-    tmp.replace(path)
+    replace(tmp, path)
 
 
 def append(log, *lines):
@@ -113,6 +132,29 @@ def local_config(folder, port, model):
         "notify": {"provider": "none"},
         "perf_log": False,
     }
+
+
+def opener_played(db, rid, output):
+    transcript = output.read_text(errors="replace")
+    if "commentator.speech: Audio playback failed\n" in transcript:
+        raise RuntimeError(f"audio playback failed; see {output}")
+    played = set(re.findall(r"commentator\.speech: Playback complete: aired_at=(\S+) samples_played=[1-9]\d*$",
+                            transcript, re.MULTILINE))
+    starts = rows(db, "SELECT aired_at FROM lines WHERE record_uuid=? AND kind='opener'", (rid,))
+    return bool(starts) and all(at is not None and str(at) in played for (at,) in starts)
+
+
+def stop_booth(proc):
+    if proc.poll() is None:
+        if os.name == "nt":
+            proc.terminate()
+        else:
+            proc.send_signal(signal.SIGINT)
+        try:
+            proc.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
 
 
 def play(work, inputs, db, cmd, env, staging, timeout):
@@ -148,6 +190,13 @@ def play(work, inputs, db, cmd, env, staging, timeout):
                 time.sleep(0.2)
             raise TimeoutError(f"waiting for {label}; see {output}")
 
+        rid = None
+        failure = None
+
+        def uploaded():
+            return rows(db, """SELECT 1 FROM round_records r JOIN cloud_uploads u ON u.uuid=r.uuid
+                WHERE r.uuid=? AND r.state!='in_progress' AND u.revision=1""", (rid,))
+
         try:
             wait("booth readiness", ready.exists)
             if staging:
@@ -160,6 +209,8 @@ def play(work, inputs, db, cmd, env, staging, timeout):
                 SELECT uuid FROM round_records WHERE kind='round' AND state='in_progress'
                 AND started_at >= ? AND course='Paynes Valley'""", (began,)))
             [(rid,)] = opened
+            if staging:
+                print(f"Round {rid}: admission/charging is UNVERIFIED by this tool; check server-side.", flush=True)
             if rows(db, "SELECT name FROM round_slots WHERE round_uuid=?", (rid,)) != [("Alex",)]:
                 raise RuntimeError("expected only Alex at the tee; refusing to fire")
             if rows(db, "SELECT 1 FROM shots WHERE record_uuid=?", (rid,)):
@@ -173,9 +224,11 @@ def play(work, inputs, db, cmd, env, staging, timeout):
                 SELECT 1 FROM shots s JOIN shot_tracks t ON t.shot_id=s.id JOIN round_slots p ON p.slot_id=s.slot_id
                 WHERE s.record_uuid=? AND t.gspro_shot_id=? AND s.player='Alex' AND NOT s.mulligan
                 AND NOT s.is_putt AND p.round_uuid=s.record_uuid AND p.name='Alex'""", (rid, entry["ShotID"])))
-            kind = "opener" if staging else "shot"
-            wait("aired " + kind, lambda: rows(db, """
-                SELECT 1 FROM lines WHERE record_uuid=? AND kind=? AND aired_at IS NOT NULL""", (rid, kind)))
+            if staging:
+                wait("opener audio playback", lambda: opener_played(db, rid, output))
+            else:
+                wait("aired shot", lambda: rows(db, """
+                    SELECT 1 FROM lines WHERE record_uuid=? AND kind='shot' AND aired_at IS NOT NULL""", (rid,)))
             # Real GSPro pickup: take the played stroke back in the score only, write
             # the cap less one, then add the conceding stroke. There is no second fire.
             append(log, tape[7], *[f"ActivePlayer: 0  currentHole: 0  strokes: {delta}  Previous Score: {prev}"
@@ -189,17 +242,28 @@ def play(work, inputs, db, cmd, env, staging, timeout):
                     or rows(db, "SELECT count(*) FROM shots WHERE record_uuid=?", (rid,)) != [(1,)]):
                 raise RuntimeError(f"wrong card or stroke count for {rid}; see {output}")
             if staging:
-                wait("upload of this round", lambda: rows(db, "SELECT 1 FROM cloud_uploads WHERE uuid=? "
-                                                         "AND revision=1", (rid,)), max(timeout, 240))
+                wait("upload of this round", uploaded, 240)
             return rid
-        finally:
-            if proc.poll() is None:
-                proc.send_signal(signal.SIGINT)
+        except (Exception, KeyboardInterrupt) as exc:
+            failure = exc
+            if staging and rid is not None:
                 try:
-                    proc.wait(timeout=8)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
+                    try:
+                        show(frame, blank)
+                    except OSError as cleanup:
+                        failure.add_note(f"Could not clear the tee: {cleanup}")
+                    append(log, "End Round Button Click")
+                    wait(f"quit and upload of {rid}", uploaded, 240)
+                except (OSError, RuntimeError, sqlite3.Error, KeyboardInterrupt) as cleanup:
+                    failure.add_note(f"Staging cleanup for {rid} failed: {cleanup}")
+            raise
+        finally:
+            try:
+                stop_booth(proc)
+            except OSError as cleanup:
+                if failure is None:
+                    raise
+                failure.add_note(f"Could not stop booth {proc.pid}: {cleanup}")
 
 
 def main(argv=None):
@@ -216,6 +280,14 @@ def main(argv=None):
         return run(args, held)
 
 
+def new_work_dir(path):
+    if path is None:
+        return Path(tempfile.mkdtemp(prefix="fake-gspro-"))
+    work = path.resolve()
+    work.mkdir(mode=0o700)
+    return work
+
+
 def run(args, held):
     staging = args.mode == "staging"
     env = dict(os.environ)
@@ -230,6 +302,9 @@ def run(args, held):
         with cloud.running(prof, "run", wait=0) as locked:
             check_target(locked, allowed, args.hole_budget, args.player_budget)
             inputs = staging_inputs(locked)
+            if args.work_dir and args.work_dir.resolve() == inputs.resolve():
+                raise ValueError("staging work dir must be separate from fake-gspro-input")
+            work = new_work_dir(args.work_dir)
             inputs.mkdir(mode=0o700)
         env[cloud.EXPECT_ENV] = cloud.expectation(prof)
         db, cmd = prof.db, []
@@ -238,11 +313,7 @@ def run(args, held):
             raise ValueError("staging options are not local-mode inputs")
         env.pop(cloud.PREVIEW_ENV, None)
         env[cloud.EXPECT_ENV] = "self-hosted"
-    if args.work_dir:
-        work = args.work_dir.resolve()
-        work.mkdir(mode=0o700)
-    else:
-        work = Path(tempfile.mkdtemp(prefix="fake-gspro-"))
+        work = new_work_dir(args.work_dir)
     print(f"Booth artifacts: {work}", flush=True)
     if not staging:
         # A future always-enabled build also sees an empty local home, not the owner's profile.

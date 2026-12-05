@@ -2,6 +2,7 @@ import asyncio
 import importlib
 import itertools
 import logging
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -40,7 +41,8 @@ def warm_audio() -> None:
         pass   # no sound here: playing a line says so
 
 
-async def play(audio: Audio) -> None:
+async def play(audio: Audio | StreamedAudio) -> int:
+    """Return the number of speech samples played, excluding device wake-up silence."""
     import numpy as np
     import sounddevice as sd
 
@@ -50,7 +52,7 @@ async def play(audio: Audio) -> None:
     if isinstance(audio, StreamedAudio):
         await _play_stream(audio, lead)
         _last_play_end = time.monotonic()
-        return
+        return audio.played
     samples = audio.samples
     if lead:
         pad = np.zeros(int(audio.sample_rate * lead), dtype=samples.dtype)
@@ -63,6 +65,7 @@ async def play(audio: Audio) -> None:
 
     await asyncio.to_thread(_play)
     _last_play_end = time.monotonic()
+    return len(audio.samples)
 
 
 async def _play_stream(audio: StreamedAudio, lead: float) -> None:
@@ -891,8 +894,9 @@ class SpeechQueue:
                     settle_line(line, True, log)   # console only: printed is said
                     continue
                 cut = False
+                samples_played = None
                 try:
-                    await self._playing
+                    samples_played = await self._playing
                 except asyncio.CancelledError:
                     # interrupt() cancelled the line; only a shutdown of this loop should propagate.
                     if asyncio.current_task().cancelling():
@@ -902,6 +906,8 @@ class SpeechQueue:
                     log.exception("Audio playback failed")
                     cut = True
                 played = time.time() - began   # (before the air time's logged: that write isn't playback)
+                if samples_played is not None and "SHOTCAST_FIXTURE_FRAME" in os.environ:
+                    log.info("Playback complete: aired_at=%r samples_played=%d", began, samples_played)
                 self._aired(line, began, played)
                 # Heard: the caller's hooks for "this was actually said". A line cut off counts only if
                 # most of it went out (the call in "I'm calling it in" is gone with its last words).

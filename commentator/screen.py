@@ -8,7 +8,7 @@ import time
 import unicodedata
 from collections import deque
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Never
 
 from PIL import Image, ImageDraw
 
@@ -1347,6 +1347,11 @@ class _FrameScreen(Screen):
 
     _window_frame = _grab_full
 
+    def _no_desktop(self, *args, **kwargs) -> Never:
+        raise RuntimeError("desktop capture is disabled in fixture mode")
+
+    _sct_grab = _area = _mon = _no_desktop
+
     def grab(self, region: Region | None = None) -> Image.Image:
         frame = self._grab_full()
         return self.crop(frame, region) if region else frame
@@ -1379,7 +1384,10 @@ class _FrameScreen(Screen):
 
 def booth_screen(cfg: ScreenConfig) -> Screen:
     path = os.environ.get("SHOTCAST_FIXTURE_FRAME")
-    return Screen(cfg) if path is None else _FrameScreen(cfg, path)
+    if path is None:
+        return Screen(cfg)
+    log.warning("SHOTCAST_FIXTURE_FRAME is set: reading %s instead of the desktop", path)
+    return _FrameScreen(cfg, path)
 
 
 class HudBuffer:
