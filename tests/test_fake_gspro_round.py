@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import itertools
 import json
 import sqlite3
 import sys
@@ -204,9 +205,7 @@ def test_staging_failure_quits_and_waits_for_its_upload(tmp_path, monkeypatch, c
         assert "Round fixture: admission/charging is UNVERIFIED" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("mode", ["buffered", "streamed", "partial", "empty", "device_error"])
-async def test_staging_requires_played_samples_for_its_opener(tmp_path, monkeypatch, caplog, mode):
-    db, output = tmp_path / "season.db", tmp_path / "booth.log"
+async def air_opener(tmp_path, monkeypatch, caplog, mode):
     device = Mock()
     device.OutputStream.return_value = contextlib.nullcontext(SimpleNamespace(write=lambda _: False))
     if mode == "device_error":
@@ -233,7 +232,16 @@ async def test_staging_requires_played_samples_for_its_opener(tmp_path, monkeypa
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
-    output.write_text("".join(f"{r.name}: {r.getMessage()}\n" for r in caplog.records))
+    if isinstance(clip, StreamedAudio):
+        assert clip.played == len(samples) > 0
+    return began, "".join(f"{r.name}: {r.getMessage()}\n" for r in caplog.records)
+
+
+@pytest.mark.parametrize("mode", ["buffered", "streamed", "partial", "empty", "device_error"])
+async def test_staging_requires_played_samples_for_its_opener(tmp_path, monkeypatch, caplog, mode):
+    db, output = tmp_path / "season.db", tmp_path / "booth.log"
+    began, transcript = await air_opener(tmp_path, monkeypatch, caplog, mode)
+    output.write_text(transcript)
     with contextlib.closing(sqlite3.connect(db)) as conn:
         conn.execute("CREATE TABLE lines (record_uuid, kind, aired_at REAL)")
         conn.executemany("INSERT INTO lines VALUES (?, ?, ?)", [
@@ -246,10 +254,57 @@ async def test_staging_requires_played_samples_for_its_opener(tmp_path, monkeypa
             assert not fake.opener_played(db, "fixture", output)
             assert fake.opener_played(db, "other", output) == (mode not in ("empty", "partial"))
             if mode == "partial":
-                assert clip.played == len(samples) > 0
-                assert "Playback complete:" not in output.read_text()
+                assert "Playback complete:" not in transcript
             else:
-                assert f"samples_played={len(samples)}\n" in output.read_text()
+                assert f"samples_played={0 if mode == 'empty' else 20}\n" in transcript
+
+
+@pytest.mark.parametrize("mode", ["partial", "streamed"])
+async def test_driver_pickup_requires_completed_opener(tmp_path, monkeypatch, caplog, mode):
+    began, transcript = await air_opener(tmp_path, monkeypatch, caplog, mode)
+    db, log = tmp_path / "season.db", tmp_path / "Player.log"
+    with contextlib.closing(sqlite3.connect(db, isolation_level=None)) as conn:
+        conn.executescript("""
+            CREATE TABLE round_records (uuid, kind, state, started_at, course);
+            INSERT INTO round_records VALUES ('fixture', 'round', 'in_progress', 100, 'Paynes Valley');
+            CREATE TABLE round_slots (slot_id, round_uuid, name);
+            INSERT INTO round_slots VALUES (1, 'fixture', 'Alex');
+            CREATE TABLE shots (id, record_uuid, slot_id, player, mulligan, is_putt);
+            CREATE TABLE shot_tracks (shot_id, gspro_shot_id);
+            CREATE TABLE lines (record_uuid, kind, aired_at REAL);
+            CREATE TABLE rounds (round_uuid, holes_played, scores, players);
+            CREATE TABLE cloud_uploads (uuid, revision);
+        """)
+
+        def launch(*a, stdout, **kw):
+            (tmp_path / "ready").touch()
+            print("booth: Booth on air", file=stdout, flush=True)
+            return Mock(poll=lambda: None)
+
+        def booth_tick(_seconds):
+            entries = json.loads((tmp_path / "currentRound.dat").read_bytes())
+            if entries and not conn.execute("SELECT 1 FROM shots").fetchone():
+                conn.execute("INSERT INTO shots VALUES (1, 'fixture', 1, 'Alex', 0, 0)")
+                conn.execute("INSERT INTO shot_tracks VALUES (1, ?)", (entries[0]["ShotID"],))
+                conn.execute("INSERT INTO lines VALUES ('fixture', 'opener', ?)", (began,))
+                with (tmp_path / "booth.log").open("a") as output:
+                    output.write(transcript)
+            lines = log.read_text().splitlines()
+            if "Round Is Complete" in lines or "End Round Button Click" in lines:
+                conn.execute("UPDATE round_records SET state='finished'")
+                conn.execute("""INSERT INTO rounds VALUES ('fixture', 1, '{"1":8}', '["Alex"]')""")
+                conn.execute("INSERT INTO cloud_uploads VALUES ('fixture', 1)")
+
+        monkeypatch.setattr(fake.subprocess, "Popen", launch)
+        monkeypatch.setattr(fake, "time", SimpleNamespace(time=lambda: 100, monotonic=itertools.count().__next__,
+                                                          sleep=booth_tick))
+        if mode == "partial":
+            with pytest.raises(TimeoutError, match="opener audio playback"):
+                fake.play(tmp_path, tmp_path, db, [], {}, staging=True, timeout=5)
+        else:
+            assert fake.play(tmp_path, tmp_path, db, [], {}, staging=True, timeout=5) == "fixture"
+        pickup = "ActivePlayer: 0  currentHole: 0  strokes: -1  Previous Score: 1"
+        assert (pickup in log.read_text().splitlines()) == (mode == "streamed")
 
 
 @pytest.mark.slow
