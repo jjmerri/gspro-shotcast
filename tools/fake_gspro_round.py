@@ -158,11 +158,24 @@ def stop_booth(proc):
             proc.send_signal(signal.SIGINT)
         try:
             proc.wait(timeout=8)
-        except subprocess.TimeoutExpired:
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
             proc.kill()
             proc.wait()
+            if isinstance(exc, KeyboardInterrupt):
+                raise
 
 
+@contextlib.contextmanager
+def interrupt_on_shutdown():
+    with contextlib.ExitStack() as restore:
+        if hasattr(signal, "SIGHUP"):
+            for sig in (signal.SIGHUP, signal.SIGTERM):
+                previous = signal.signal(sig, signal.default_int_handler)
+                restore.callback(signal.signal, sig, previous)
+        yield
+
+
+@interrupt_on_shutdown()
 def play(work, inputs, db, cmd, env, staging, timeout):
     tee, _ = load_screen(TEE)
     # The recorded tee has a second player's row below Alex. Remove its pixels,

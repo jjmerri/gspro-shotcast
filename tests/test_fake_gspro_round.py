@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import itertools
 import json
+import signal
 import sqlite3
 import sys
 import threading
@@ -104,6 +105,15 @@ def test_booth_shutdown(monkeypatch, platform, signal_call, hangs):
     fake.stop_booth(proc)
     expected = [call.poll(), signal_call, call.wait(timeout=8)]
     assert proc.mock_calls == expected + ([call.kill(), call.wait()] if hangs else [])
+
+
+def test_interrupted_booth_wait_kills_and_reaps_before_reraising():
+    proc = Mock()
+    proc.poll.return_value = None
+    proc.wait.side_effect = [KeyboardInterrupt, 0]
+    with pytest.raises(KeyboardInterrupt):
+        fake.stop_booth(proc)
+    assert proc.mock_calls[-3:] == [call.wait(timeout=8), call.kill(), call.wait()]
 
 
 def test_staging_is_fail_closed_before_inputs(tmp_path):
@@ -223,8 +233,17 @@ def test_staging_failure_quits_and_waits_for_its_upload(tmp_path, monkeypatch, c
         assert "Round fixture: admission/charging is UNVERIFIED" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("outcome", ["no_round", "uploaded", "stalled"])
-def test_unidentified_round_quits_and_drains_new_rounds(tmp_path, monkeypatch, outcome):
+@pytest.mark.parametrize("outcome,signame", [
+    ("no_round", None), ("uploaded", None), ("stalled", None),
+    ("stalled", "SIGHUP"), ("stalled", "SIGTERM"),
+])
+def test_unidentified_round_quits_and_drains_new_rounds(tmp_path, monkeypatch, request, outcome, signame):
+    if signame:
+        if fake.os.name != "posix":
+            pytest.skip("POSIX driver signals")
+        sig = getattr(signal, signame)
+        previous = signal.signal(sig, signal.SIG_IGN)  # Never terminate pytest on a regression.
+        request.addfinalizer(lambda: signal.signal(sig, previous))
     db, log = tmp_path / "season.db", tmp_path / "Player.log"
     with contextlib.closing(sqlite3.connect(db, isolation_level=None)) as conn:
         conn.executescript("""
@@ -249,6 +268,9 @@ def test_unidentified_round_quits_and_drains_new_rounds(tmp_path, monkeypatch, o
             nonlocal ticks
             if "End Round Button Click" not in log.read_text():
                 assert "Loading course Paynes Valley" in log.read_text()
+                if signame:
+                    signal.raise_signal(sig)
+                    pytest.fail(f"driver ignored {signame}")
                 raise KeyboardInterrupt   # opening tee wasn't identified
             assert not (proc.send_signal.called or proc.terminate.called)
             ticks += 1
@@ -267,6 +289,9 @@ def test_unidentified_round_quits_and_drains_new_rounds(tmp_path, monkeypatch, o
         assert ticks == {"no_round": 0, "uploaded": 2, "stalled": 4}[outcome]
         if outcome == "stalled":
             assert "waiting for quit and upload of rounds started during this run" in failure.value.__notes__[0]
+        if signame:
+            assert signal.getsignal(sig) == signal.SIG_IGN
+            proc.send_signal.assert_called_once_with(signal.SIGINT)
         proc.wait.assert_called_once_with(timeout=8)
 
 
