@@ -38,7 +38,8 @@ def test_published_pixels_replace_desktop_even_when_broken(tmp_path, monkeypatch
     assert "SHOTCAST_FIXTURE_FRAME" in caplog.text and str(path) in caplog.text
     monkeypatch.setattr(Screen, "_window_frame", lambda self: pytest.fail("captured a real window"))
     monkeypatch.setattr(Screen, "_sct_grab", lambda *a: pytest.fail("captured the desktop"))
-    for low_level in (lambda: screen._sct_grab(None, {}), lambda: screen._area(None), lambda: screen._mon(None)):
+    for low_level in (lambda: screen._sct_grab(None, {}), lambda: screen._area(None), lambda: screen._mon(None),
+                      lambda: screen._look_for_bars(None, 0)):
         with pytest.raises(RuntimeError, match="desktop capture is disabled"):
             low_level()
     region = screen.region("club")

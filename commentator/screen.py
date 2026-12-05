@@ -1350,7 +1350,7 @@ class _FrameScreen(Screen):
     def _no_desktop(self, *args, **kwargs) -> Never:
         raise RuntimeError("desktop capture is disabled in fixture mode")
 
-    _sct_grab = _area = _mon = _no_desktop
+    _sct_grab = _area = _mon = _look_for_bars = _no_desktop
 
     def grab(self, region: Region | None = None) -> Image.Image:
         frame = self._grab_full()
