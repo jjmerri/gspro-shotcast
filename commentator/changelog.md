@@ -4,6 +4,11 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.185
+
+### Stats page
+- In alternate shot and scramble round summaries, each partner now gets their greens in regulation too, next to their fairways.
+
 ## 0.1.184
 
 ### Booth
