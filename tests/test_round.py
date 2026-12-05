@@ -3951,6 +3951,59 @@ def test_no_round_starts_from_a_tee_left_on_screen_after_end_round(tmp_path):
     assert e._is_round_start(tee)
 
 
+async def test_end_round_on_the_opening_tee_then_play_the_same_tee_again(tmp_path):
+    import asyncio
+
+    from commentator.models import RoundEndEvent, RoundStartEvent
+
+    e = _log_engine(tmp_path)
+    e.cfg.screen.hud_poll_seconds = e.cfg.commentary.preshot_settle_seconds = 0
+    e.cfg.screen.send_images = e.cfg.health.enabled = e.cfg.backup.enabled = False
+    e._snap_hole = lambda hud: None
+    frames, idle = asyncio.Queue(), asyncio.Event()
+
+    class Screen:
+        last_read_seconds = last_capture_seconds = 0.0
+
+        async def read_hud_async(self, parts):
+            if "player_box" not in parts:
+                return Hud(lie="tee")
+            if frames.empty():
+                idle.set()
+            return await frames.get()
+
+    async def show(*huds):
+        idle.clear()
+        for hud in huds:
+            frames.put_nowait(hud)
+        await asyncio.wait_for(idle.wait(), 2)   # watcher has processed every frame
+        while not e._events.empty():
+            event = e._events.get_nowait()
+            if isinstance(event, RoundStartEvent):
+                await e.handle_round_start(event)
+            elif isinstance(event, RoundEndEvent):
+                await e.handle_round_end(event)
+
+    e.screen = Screen()
+    tee = Hud(player_text="MikeD E Shot 1 400 YDS", shot_number=1, score_to_par="E", to_pin="400 yards")
+    e.gspro.enter_course("wynn_gsp", "Wynn")
+    watcher = asyncio.create_task(e._watch_hud())
+    try:
+        await show(tee, tee)
+        first = e.round
+        assert first and not first.ended
+        e.gspro.end_round()
+        await show(tee, tee, Hud())   # stale tee in the menus, then a blank loading screen
+        assert e.round is first and first.ended
+        e.gspro.enter_course("wynn_gsp", "Wynn")
+        await show(tee, tee)
+        assert not e.round.ended and e.round.uuid != first.uuid
+    finally:
+        watcher.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await watcher
+
+
 def test_booth_started_mid_round_joins_it_without_an_opener(tmp_path):
     e = _log_engine(tmp_path)
     tee = Hud(player_text="MikeD E Shot 1 400 YDS", shot_number=1, score_to_par="E", to_pin="400 yards")

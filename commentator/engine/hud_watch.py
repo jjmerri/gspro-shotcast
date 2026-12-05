@@ -24,6 +24,7 @@ class HudWatchMixin:
         holes = self._hole_watch = HoleWatch()
         undo = None   # (banner, hole number, number read, shots so far) before the last hole change
         last_setup = candidate = None
+        course_entries = self.gspro.course_entries
         candidate_since = 0.0
         candidate_stamp: tuple | None = None
         setup_seq = moved_on = 0
@@ -142,6 +143,10 @@ class HudWatchMixin:
 
             # The player box only changes once the previous ball has stopped, so a new
             # (shot number, distance) that holds steady is a player addressing the next shot.
+            if self.gspro.course_entries != course_entries:
+                # The same opening tee is new after a course load, not while it lingers after End Round.
+                course_entries = self.gspro.course_entries
+                last_setup, candidate, moved_on = None, None, 0
             setup = (_box_player(hud.player_text), hud.shot_number, hud.to_pin)
             # A mulligan puts the player box back exactly as it was, so the re-hit's setup would read as
             # the one already handled. It's a new setup when, after a swing, the box moved on to that
