@@ -1334,6 +1334,54 @@ class Screen:
         return img
 
 
+class _FrameScreen(Screen):
+    """Read only the published PNG. Missing or incomplete frames must never trigger desktop capture."""
+
+    def __init__(self, cfg: ScreenConfig, path: str) -> None:
+        super().__init__(cfg)
+        self.path = path
+
+    def _grab_full(self) -> Image.Image:
+        with Image.open(self.path, formats=["PNG"]) as img:
+            return img.convert("RGB")
+
+    _window_frame = _grab_full
+
+    def grab(self, region: Region | None = None) -> Image.Image:
+        frame = self._grab_full()
+        return self.crop(frame, region) if region else frame
+
+    def grab_boxes(self, names: tuple[str, ...] | list[str]) -> dict[str, Image.Image]:
+        frame = self._grab_full()
+        return {name: self.crop(frame, region) for name in names if (region := self.region(name)) is not None}
+
+    def burst(self, region: Region, frames: int, interval: float) -> list[Image.Image]:
+        out = []
+        for i in range(frames):
+            if i:
+                time.sleep(interval)
+            out.append(self.grab(region))
+        return out
+
+    def monitor_size(self) -> tuple[int, int]:
+        return self._grab_full().size
+
+    view_size = monitor_size
+
+    def monitor_rect(self) -> tuple[int, int, int, int]:
+        return (0, 0, *self.monitor_size())
+
+    gspro_view = monitor_rect
+
+    def gspro_showing(self) -> bool:
+        return True
+
+
+def booth_screen(cfg: ScreenConfig) -> Screen:
+    path = os.environ.get("SHOTCAST_FIXTURE_FRAME")
+    return Screen(cfg) if path is None else _FrameScreen(cfg, path)
+
+
 class HudBuffer:
     """The last few seconds of the HUD boxes that name a shot, grabbed a couple of times a second while
     `active()` says so (a round is on). Some setups hide the player box (and the club box) the

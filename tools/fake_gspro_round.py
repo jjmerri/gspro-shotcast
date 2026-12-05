@@ -1,0 +1,260 @@
+"""Run one solo hole through a real booth, without a simulator.
+
+    python -m tools.fake_gspro_round --model llama3.2
+
+Local: needs the booth's capture/OCR extra and Ollama on loopback. Console speech,
+transcript and season DB are in the private run directory printed at startup.
+Stage 1 is a drive then a pickup at double par, not eight swings.
+
+Staging (owner only): use a dedicated, already paired Mac account and test bay,
+with streaming off, commentary and the opener enabled. In the profile config set
+source.type=gspro_log, gspro_log_truth=true, and source.gspro_log to the absolute
+<profile home>/fake-gspro-input/Player.log. That directory must NOT exist.
+Set SHOTCAST_CLOUD_PREVIEW=1 and supply --mode staging --allowlist FILE
+--hole-budget 1 --player-budget 1. FILE is an independently provisioned JSON object
+with origin (exact HTTPS staging origin), tenant (ID) and bay ("id:..." or "name:...").
+Never pair, reset, switch profiles, or reuse a simulator directory. To run again,
+move the previous fake-gspro-input aside yourself. A refusal is a failed scenario.
+"""
+
+import argparse
+import contextlib
+import gzip
+import json
+import os
+from pathlib import Path
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+from PIL import Image
+
+from commentator import cloud
+from commentator.config import DEFAULT_REGIONS, load_config
+from commentator.fixtures import load_screen
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests" / "fixtures"
+TEE = FIXTURES / "screens" / "3.1.6.20-1920x1080-tee"
+
+
+def rows(db, sql, args=()):
+    with contextlib.closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+        return conn.execute(sql, args).fetchall()
+
+
+def check_target(prof, allowed, holes, players):
+    if (holes, players) != (1, 1):
+        raise ValueError("stage 1 requires explicit budgets of one hole and one player")
+    if not prof or not prof.connected or not prof.bound:
+        raise ValueError("a healthy, pre-paired test profile is required")
+    target = {"origin": prof.origin, "tenant": prof.bound[1], "bay": cloud.bay_of(prof.rec)}
+    if (not all(target.values()) or not prof.origin.startswith("https://") or target != allowed):
+        raise ValueError("profile is not the allowlisted staging origin, tenant and bay")
+
+
+def staging_inputs(prof):
+    folder = prof.home / "fake-gspro-input"
+    cfg = load_config(prof.config)
+    if (cfg.source.type != "gspro_log" or not cfg.source.gspro_log_truth or not cfg.screen.ocr
+            or cfg.source.gspro_log != str(folder / "Player.log") or cfg.live.enabled):
+        raise ValueError("staging profile must read only the dedicated fake input, with OCR and no stream")
+    if rows(prof.db, """
+        SELECT 1 FROM round_records r LEFT JOIN cloud_uploads u ON u.uuid=r.uuid
+        WHERE r.kind='round' AND (r.state='in_progress' OR coalesce(u.revision,0)=0) LIMIT 1"""):
+        raise ValueError("staging profile has an active round or pending upload")
+    return folder
+
+
+def drive():
+    with gzip.open(FIXTURES / "round_files" / "single_1696.dat.gz", "rt", encoding="utf-8-sig") as f:
+        original = json.load(f)[0]
+    # Keep the real launch and path, not the recording's identifiers or other players' data.
+    entry = {k: original[k] for k in (
+        "ShotResult", "HoleResult", "Hole", "HoleShot", "DistanceToPin", "GlobalShotNumber",
+        "StartingSurface", "EndingSurface", "BallSpeed", "StartingPOS", "EndingPOS", "HolePar",
+        "TotalDistance", "ClubIndex", "activeShot")}
+    entry.update(PlayerName="Alex", UserGuid=str(uuid.uuid4()), ShotID=str(uuid.uuid4()),
+                 RoundID=uuid.uuid4().int % 2**31, CourseKey="paynes_valley_gsp",
+                 GhostData={k: original["GhostData"][k] for k in ("sp", "el", "az", "ts", "sa", "cy", "id")})
+    return entry
+
+
+def publish(path, contents):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(contents)
+    tmp.replace(path)
+
+
+def show(path, image):
+    tmp = path.with_suffix(".tmp")
+    image.save(tmp, format="PNG")
+    tmp.replace(path)
+
+
+def append(log, *lines):
+    with log.open("a", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def local_config(folder, port, model):
+    return {
+        "source": {"type": "gspro_log", "gspro_log": str(folder / "Player.log"), "club_feeds": False,
+                   "gspro_courses_dirs": []},
+        "llm": {"live": {"provider": "ollama", "model": model, "base_url": f"http://127.0.0.1:{port}"}},
+        "tts": {"provider": "console", "console_simulate_duration": True},
+        "commentary": {"interest_threshold": 0, "routine_comment_rate": 1, "opener": False, "closer": False,
+                       "preshot": False, "in_flight": False, "pre_reactions": False},
+        "backup": {"enabled": False}, "health": {"enabled": False}, "overlay": {"enabled": False},
+        "notify": {"provider": "none"},
+        "perf_log": False,
+    }
+
+
+def play(work, inputs, db, cmd, env, staging, timeout):
+    tee, _ = load_screen(TEE)
+    # The recorded tee has a second player's row below Alex. Remove its pixels,
+    # not its OCR result: the booth must actually see a solo round.
+    x, y, w, h = DEFAULT_REGIONS["others"].to_pixels(*tee.size)
+    tee.paste("black", (x, y, x + w, y + h))
+    frame = work / "frame.png"
+    blank = Image.new("RGB", tee.size)
+    show(frame, blank)
+    log, dat = inputs / "Player.log", inputs / "currentRound.dat"
+    tape = (FIXTURES / "logs" / "3.59.11-two-players-quit" / "output_log.txt").read_text().splitlines()
+    append(log, tape[0])
+    publish(dat, b"[]")
+    entry = drive()
+    ready = work / "ready"
+    env.update(SHOTCAST_FIXTURE_FRAME=str(frame), SHOTCAST_READY_FILE=str(ready),
+               PYTHONPATH=os.pathsep.join(map(str, [ROOT, ROOT / "scoring/src"])), PYTHONUNBUFFERED="1")
+    began = time.time()
+    output = work / "booth.log"
+    with output.open("w") as transcript:
+        proc = subprocess.Popen([sys.executable, "-m", "commentator", *cmd, "run"], cwd=work, env=env,
+                                stdin=subprocess.DEVNULL, stdout=transcript, stderr=subprocess.STDOUT)
+
+        def wait(label, probe, seconds=timeout):
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                if proc.poll() is not None:
+                    raise RuntimeError(f"booth exited ({proc.returncode}) waiting for {label}; see {output}")
+                if found := probe():
+                    return found
+                time.sleep(0.2)
+            raise TimeoutError(f"waiting for {label}; see {output}")
+
+        try:
+            wait("booth readiness", ready.exists)
+            if staging:
+                # The paired engine starts off air. Its first successful allowance sync
+                # switches commentary on; the CLI's earlier "On air" greeting does not.
+                wait("paired allowance sync", lambda: ": Booth on air\n" in output.read_text(errors="replace"))
+            append(log, *tape[1:3])
+            show(frame, tee)
+            opened = wait("opening tee", lambda: rows(db, """
+                SELECT uuid FROM round_records WHERE kind='round' AND state='in_progress'
+                AND started_at >= ? AND course='Paynes Valley'""", (began,)))
+            [(rid,)] = opened
+            if rows(db, "SELECT name FROM round_slots WHERE round_uuid=?", (rid,)) != [("Alex",)]:
+                raise RuntimeError("expected only Alex at the tee; refusing to fire")
+            if rows(db, "SELECT 1 FROM shots WHERE record_uuid=?", (rid,)):
+                raise RuntimeError("not a fresh opening tee; refusing to fire")
+            if staging and rows(db, "SELECT 1 FROM lines WHERE record_uuid=?", (rid,)):
+                raise RuntimeError("paired commentary before play; refusing to fire")
+            append(log, *tape[3:5])
+            time.sleep(1.2)  # impact snapshot precedes the write at rest
+            publish(dat, json.dumps([entry]).encode())
+            wait("the drive matched to GSPro's file", lambda: rows(db, """
+                SELECT 1 FROM shots s JOIN shot_tracks t ON t.shot_id=s.id JOIN round_slots p ON p.slot_id=s.slot_id
+                WHERE s.record_uuid=? AND t.gspro_shot_id=? AND s.player='Alex' AND NOT s.mulligan
+                AND NOT s.is_putt AND p.round_uuid=s.record_uuid AND p.name='Alex'""", (rid, entry["ShotID"])))
+            kind = "opener" if staging else "shot"
+            wait("aired " + kind, lambda: rows(db, """
+                SELECT 1 FROM lines WHERE record_uuid=? AND kind=? AND aired_at IS NOT NULL""", (rid, kind)))
+            # Real GSPro pickup: take the played stroke back in the score only, write
+            # the cap less one, then add the conceding stroke. There is no second fire.
+            append(log, tape[7], *[f"ActivePlayer: 0  currentHole: 0  strokes: {delta}  Previous Score: {prev}"
+                                   for delta, prev in [(-1, 1), (7, 0), (1, 7)]],
+                   "Round Is Complete", '[{"par":4,"active":true}]')
+            show(frame, blank)
+            card = wait("finished scorecard", lambda: rows(db, """
+                SELECT scores,players FROM rounds JOIN round_records ON uuid=round_uuid
+                WHERE uuid=? AND state='finished' AND holes_played=1""", (rid,)))
+            if (len(card) != 1 or json.loads(card[0][0]) != {"1": 8} or json.loads(card[0][1]) != ["Alex"]
+                    or rows(db, "SELECT count(*) FROM shots WHERE record_uuid=?", (rid,)) != [(1,)]):
+                raise RuntimeError(f"wrong card or stroke count for {rid}; see {output}")
+            if staging:
+                wait("upload of this round", lambda: rows(db, "SELECT 1 FROM cloud_uploads WHERE uuid=? "
+                                                         "AND revision=1", (rid,)), max(timeout, 240))
+            return rid
+        finally:
+            if proc.poll() is None:
+                proc.send_signal(signal.SIGINT)
+                try:
+                    proc.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--mode", choices=("local", "staging"), default="local")
+    parser.add_argument("--work-dir", type=Path, help="new private directory; never an existing one")
+    parser.add_argument("--model", default="llama3.2")
+    parser.add_argument("--ollama-port", type=int, default=11434)
+    parser.add_argument("--allowlist", type=Path)
+    parser.add_argument("--hole-budget", type=int)
+    parser.add_argument("--player-budget", type=int)
+    args = parser.parse_args(argv)
+    with contextlib.ExitStack() as held:
+        return run(args, held)
+
+
+def run(args, held):
+    staging = args.mode == "staging"
+    env = dict(os.environ)
+    if staging:
+        if os.environ.get(cloud.PREVIEW_ENV) != "1" or not args.allowlist:
+            raise ValueError("staging requires preview and an explicit --allowlist")
+        prof = cloud.locate()
+        allowed = json.loads(args.allowlist.read_text())
+        check_target(prof, allowed, args.hole_budget, args.player_budget)
+        # Don't drive anyone else's running booth. The child takes and rechecks its own lock.
+        held.enter_context(cloud.running(prof, "tray", wait=0))
+        with cloud.running(prof, "run", wait=0) as locked:
+            check_target(locked, allowed, args.hole_budget, args.player_budget)
+            inputs = staging_inputs(locked)
+            inputs.mkdir(mode=0o700)
+        env[cloud.EXPECT_ENV] = cloud.expectation(prof)
+        db, cmd = prof.db, []
+    else:
+        if any(x is not None for x in (args.allowlist, args.hole_budget, args.player_budget)):
+            raise ValueError("staging options are not local-mode inputs")
+        env.pop(cloud.PREVIEW_ENV, None)
+        env[cloud.EXPECT_ENV] = "self-hosted"
+    if args.work_dir:
+        work = args.work_dir.resolve()
+        work.mkdir(mode=0o700)
+    else:
+        work = Path(tempfile.mkdtemp(prefix="fake-gspro-"))
+    print(f"Booth artifacts: {work}", flush=True)
+    if not staging:
+        # A future always-enabled build also sees an empty local home, not the owner's profile.
+        env.update(HOME=str(work), LOCALAPPDATA=str(work), NO_PROXY="127.0.0.1,localhost")
+        inputs = work
+        config = work / "config.yaml"
+        config.write_text(json.dumps(local_config(inputs, args.ollama_port, args.model)))
+        db, cmd = work / "logs/season.db", ["-c", str(config)]
+    rid = play(work, inputs, db, cmd, env, staging, timeout=120)
+    print(f"{rid}: Alex, hole 1, one file-matched drive, commentary aired, pickup for 8")
+    return rid
+
+
+if __name__ == "__main__":
+    main()

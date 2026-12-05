@@ -58,6 +58,7 @@ commentator = ["*.html", "*.md", "*.ps1", "stats_vendor/*/*", "stats_app/*", "st
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+markers = ["slow: integration tests that run the booth with real OCR"]
 testpaths = ["tests", "scoring/tests"]
 pythonpath = ["scoring/src", "."]   # this checkout's scoring package, whatever the venv maps
 # In parallel, one worker per core (-n0 runs serially: quicker for one test); tests.cloud_isolation

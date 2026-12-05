@@ -97,7 +97,7 @@ def _build_recording_engine(cfg: Config, unavailable: str | None = None):
     from .engine import Engine
     from .league import League
     from .llm.base import LLMClient
-    from .screen import Screen
+    from .screen import booth_screen
     from .sources import build_source
     from .speech import SpeechQueue
     from .tts.console_tts import ConsoleTTS
@@ -112,7 +112,7 @@ def _build_recording_engine(cfg: Config, unavailable: str | None = None):
     return Engine(
         cfg=cfg, league=League.load(cfg.league_file), source=build_source(cfg),
         live_llm=off, segment_llm=off, speech=SpeechQueue(cfg, ConsoleTTS()),
-        screen=Screen(cfg.screen) if cfg.source.type != "replay" and cfg.screen.ocr else None,
+        screen=booth_screen(cfg.screen) if cfg.source.type != "replay" and cfg.screen.ocr else None,
         await_preshot=cfg.source.type == "replay",
         store=_store(cfg) if cfg.source.type != "replay" else None,
         health=_health(cfg), commentary_unavailable=unavailable,
@@ -124,7 +124,7 @@ def _build_paired_engine(cfg: Config, ai):
     from .engine.paired import PairedEngine, PairedSpeech
     from .league import League
     from .llm import build_llm
-    from .screen import Screen
+    from .screen import booth_screen
     from .sources import build_source
     from .tts import build_tts
 
@@ -132,7 +132,7 @@ def _build_paired_engine(cfg: Config, ai):
     return PairedEngine(
         ai=ai, cfg=cfg, league=League.load(cfg.league_file), source=build_source(cfg),
         **clients, round_llm=clients["segment_llm"], speech=PairedSpeech(cfg, build_tts(cfg.tts, ai=ai)),
-        screen=Screen(cfg.screen) if cfg.screen.ocr or cfg.screen.send_images else None,
+        screen=booth_screen(cfg.screen) if cfg.screen.ocr or cfg.screen.send_images else None,
         store=_store(cfg), health=_health(cfg),
     )
 
@@ -141,7 +141,7 @@ def _build_live_engine(cfg: Config):
     from .engine import Engine
     from .league import League
     from .llm import build_llm
-    from .screen import Screen
+    from .screen import booth_screen
     from .sources import build_source
     from .speech import SpeechQueue
     from .tts import build_tts
@@ -164,7 +164,7 @@ def _build_live_engine(cfg: Config):
         news_llm=build_llm(cfg.llm.news) if cfg.llm.news and cfg.asides_on else None,
         chat_llm=_chat_llm(cfg),
         speech=SpeechQueue(cfg, build_tts(cfg.tts)),
-        screen=Screen(cfg.screen) if needs_screen else None,
+        screen=booth_screen(cfg.screen) if needs_screen else None,
         await_preshot=cfg.source.type == "replay",
         # Replays are made-up shots; only live play goes into the season.
         store=_store(cfg) if cfg.source.type != "replay" else None,
