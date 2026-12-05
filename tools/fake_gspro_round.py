@@ -178,6 +178,8 @@ def play(work, inputs, db, cmd, env, staging, timeout):
     output = work / "booth.log"
     with output.open("w") as transcript:
         proc = subprocess.Popen([sys.executable, "-m", "commentator", *cmd, "run"], cwd=work, env=env,
+                                start_new_session=os.name != "nt",
+                                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
                                 stdin=subprocess.DEVNULL, stdout=transcript, stderr=subprocess.STDOUT)
 
         def wait(label, probe, seconds=timeout):

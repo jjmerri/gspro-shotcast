@@ -162,7 +162,8 @@ def test_existing_work_dir_does_not_claim_staging_inputs(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("uploads", [False, True])
-def test_staging_failure_quits_and_waits_for_its_upload(tmp_path, monkeypatch, capsys, uploads):
+@pytest.mark.parametrize("platform,interrupt", [("posix", False), ("posix", True), ("nt", True)])
+def test_staging_failure_quits_and_waits_for_its_upload(tmp_path, monkeypatch, capsys, uploads, platform, interrupt):
     db = tmp_path / "season.db"
     with contextlib.closing(sqlite3.connect(db)) as conn:
         conn.executescript("""
@@ -172,11 +173,22 @@ def test_staging_failure_quits_and_waits_for_its_upload(tmp_path, monkeypatch, c
             CREATE TABLE cloud_uploads (uuid, revision);
             INSERT INTO cloud_uploads VALUES ('other', 1);
             CREATE TABLE round_slots (round_uuid, name);
+            CREATE TABLE shots (record_uuid);
+            CREATE TABLE lines (record_uuid);
         """)
+        if interrupt:
+            conn.execute("INSERT INTO round_slots VALUES ('fixture', 'Alex')")
+            conn.commit()
         proc = Mock()
         proc.poll.return_value = None
 
-        def launch(*a, stdout, **kw):
+        group_flag = 0x200  # CREATE_NEW_PROCESS_GROUP is not defined on POSIX.
+        monkeypatch.setattr(fake.subprocess, "CREATE_NEW_PROCESS_GROUP", group_flag, raising=False)
+        monkeypatch.setattr(fake, "os", SimpleNamespace(name=platform, pathsep=fake.os.pathsep))
+
+        def launch(*a, stdout, start_new_session, creationflags, **kw):
+            assert start_new_session == (platform != "nt")
+            assert creationflags == (group_flag if platform == "nt" else 0)
             (tmp_path / "ready").touch()
             print("booth: Booth on air", file=stdout, flush=True)
             return proc
@@ -184,8 +196,11 @@ def test_staging_failure_quits_and_waits_for_its_upload(tmp_path, monkeypatch, c
         slept = []
 
         def on_wait(seconds):
-            assert "End Round Button Click" in (tmp_path / "Player.log").read_text().splitlines()
-            assert not proc.wait.called
+            log = (tmp_path / "Player.log").read_text()
+            if "End Round Button Click" not in log:
+                assert interrupt and "Shot Fired!" in log
+                raise KeyboardInterrupt
+            assert not (proc.send_signal.called or proc.terminate.called or proc.wait.called)
             slept.append(seconds)
             if len(slept) == 1:
                 conn.execute("UPDATE round_records SET state='abandoned' WHERE uuid='fixture'")
@@ -196,7 +211,8 @@ def test_staging_failure_quits_and_waits_for_its_upload(tmp_path, monkeypatch, c
         monkeypatch.setattr(fake.subprocess, "Popen", launch)
         monkeypatch.setattr(fake, "time", SimpleNamespace(time=lambda: 100, monotonic=lambda: len(slept) * 100,
                                                           sleep=on_wait))
-        with pytest.raises(RuntimeError, match="expected only Alex") as failure:
+        error = pytest.raises(KeyboardInterrupt) if interrupt else pytest.raises(RuntimeError, match="expected only Alex")
+        with error as failure:
             fake.play(tmp_path, tmp_path, db, [], {}, staging=True, timeout=10)
         assert len(slept) == (2 if uploads else 3)
         if not uploads:
