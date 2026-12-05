@@ -4026,6 +4026,109 @@ def test_a_tee_shot_struck_before_the_first_setup_read_still_starts_the_round(tm
     assert not e._is_round_start(tee) and e._should_join(tee)
 
 
+def test_a_round_started_after_a_quick_first_swing_takes_the_tee_shot(tmp_path):
+    # Jason, Bethpage: his opening drive came 14 s before the booth's first setup read started the
+    # round, recorded with none open (practice, on its own); the round never had his first stroke.
+    e = _log_engine(tmp_path)
+    g = e.gspro
+    g.mode, g.first_hole, g.current_hole = "course", 0, 0
+    g.shots_since_course = g.live_shots_since_course = g.fires = 1
+    drive = ShotRecord("Jason", Shot(carry=250.0), "Hole 1, par 4", Hud(), [], shot_number=1)
+    drive.shot_id = e.store.record_shot(player="Jason", hole="Hole 1, par 4", shot=Shot(club="Dr", timestamp=0),
+                                        before=Hud(), after=Hud(), tags=[], carry_game_yards=None,
+                                        total_yards=None, offline_yards=None, course="Bethpage Black")
+    practice = e.store.db.execute("SELECT record_uuid FROM shots WHERE id = ?", (drive.shot_id,)).fetchone()[0]
+    gimme = e.store.record_gimme(drive.shot_id, 0.5)   # it stopped inside the circle: its putt, conceded
+    e._fire_rows[1] = (drive.shot_id, drive, None, None)
+    r = Round(league=e.league, gspro_players=["Jason", "Andy"], course="Bethpage Black", scheduled_format=None)
+    r.slot_names = ["Jason", "Andy"]
+    r.is_league = True
+    e._start_round(r)
+    assert (drive.round_id, drive.hole_seq) == (r.id, 1) and r.shot_floor == drive.shot_id - 1
+    got = [tuple(x) for x in e.store.db.execute("SELECT record_uuid, is_league FROM shots ORDER BY id")]
+    assert [x[0] for x in got] == [r.uuid, r.uuid] and got[0][1] == got[1][1] == int(r.is_league)
+    assert not e.store.db.execute("SELECT 1 FROM round_records WHERE uuid = ?", (practice,)).fetchone()
+
+
+def test_a_quick_first_swing_is_not_taken_by_a_round_joined_later_or_elsewhere(tmp_path):
+    e = _log_engine(tmp_path)
+    g = e.gspro
+    g.mode, g.first_hole, g.current_hole, g.fires = "course", 0, 2, 9
+    g.shots_since_course = g.live_shots_since_course = 1   # on hole 3 already: a round under way, joined
+    drive = ShotRecord("Jason", Shot(carry=250.0), "Hole 3, par 4", Hud(), [], shot_number=1)
+    e._fire_rows[9] = (None, drive, None, None)
+    r = Round(league=e.league, gspro_players=["Jason"], course="Bethpage Black", scheduled_format=None)
+    e._start_round(r)
+    assert drive.round_id is None and e._opening_fire is None
+    # On the opening hole, but GSPro's log has it as his second stroke there: not the opener.
+    e2 = _log_engine(tmp_path / "2")
+    g = e2.gspro
+    g.mode, g.first_hole, g.current_hole, g.fires = "course", 0, 0, 1
+    g.shots_since_course = g.live_shots_since_course = 1
+    g._fire_info[1] = {"player": None, "hole": 0, "score": 2}
+    second = ShotRecord("Jason", Shot(carry=150.0), "Hole 1, par 4", Hud(), [])
+    e2._fire_rows[1] = (None, second, None, None)
+    e2._start_round(Round(league=e2.league, gspro_players=["Jason"], course="Bethpage Black", scheduled_format=None))
+    assert second.round_id is None
+    # Andy's drive taken, then a swing after it GSPro had as a stroke 2: neither (the round's record
+    # would take every shot from the first one taken).
+    e3 = _log_engine(tmp_path / "3")
+    g = e3.gspro
+    g.mode, g.first_hole, g.current_hole, g.fires = "course", 0, 0, 2
+    g.shots_since_course = g.live_shots_since_course = 2
+    g._fire_info[2] = {"player": None, "hole": 0, "score": 2}
+    tee, again = (ShotRecord("Andy", Shot(carry=c), "Hole 1, par 4", Hud(), []) for c in (250.0, 90.0))
+    e3._fire_rows[1], e3._fire_rows[2] = (None, tee, None, None), (None, again, None, None)
+    e3._start_round(Round(league=e3.league, gspro_players=["Andy", "Jason"], course="X", scheduled_format=None))
+    assert tee.round_id is None and again.round_id is None
+    # One on hole 3 by its score line, its fire's hole gone from the log's memory: not the opener.
+    e4 = _log_engine(tmp_path / "4")
+    g = e4.gspro
+    g.mode, g.first_hole, g.current_hole, g.fires = "course", 0, 0, 1
+    g.shots_since_course = g.live_shots_since_course = 1
+    elsewhere = ShotRecord("Andy", Shot(carry=250.0), "Hole 3, par 4", Hud(), [], log_hole=3)
+    e4._fire_rows[1] = (None, elsewhere, None, None)
+    e4._start_round(Round(league=e4.league, gspro_players=["Andy"], course="X", scheduled_format=None))
+    assert elsewhere.round_id is None
+    # A range swing recorded after the drive, out of order: the round's record would take it too.
+    e5 = _log_engine(tmp_path / "5")
+    g = e5.gspro
+    g.mode, g.first_hole, g.current_hole, g.fires = "course", 0, 0, 1
+    g.shots_since_course = g.live_shots_since_course = 1
+
+    def stored(course):
+        return e5.store.record_shot(player="Andy", hole="Hole 1, par 4", shot=Shot(club="Dr", timestamp=0),
+                                    before=Hud(), after=Hud(), tags=[], carry_game_yards=None, total_yards=None,
+                                    offline_yards=None, course=course)
+    tee = ShotRecord("Andy", Shot(carry=250.0), "Hole 1, par 4", Hud(), [], shot_number=1)
+    tee.shot_id = stored("X")
+    stored("Range")
+    e5._fire_rows[1] = (tee.shot_id, tee, None, None)
+    e5._start_round(r := Round(league=e5.league, gspro_players=["Andy"], course="X", scheduled_format=None))
+    assert tee.round_id is None
+    assert e5.store.db.execute("SELECT record_uuid FROM shots WHERE id = ?", (tee.shot_id,)).fetchone()[0] != r.uuid
+
+
+def test_a_quick_first_swing_recorded_after_its_round_started_is_its_opener(tmp_path):
+    e = _log_engine(tmp_path)
+    g = e.gspro
+    g.mode, g.first_hole, g.current_hole, g.fires = "course", 0, 0, 1
+    g.shots_since_course = g.live_shots_since_course = 1
+    r = Round(league=e.league, gspro_players=["Jason", "Andy"], course="Bethpage Black", scheduled_format=None)
+    e._start_round(r)
+    # No stroke number read, and by the time it's recorded the log has moved on and so has the round.
+    drive = ShotRecord("Jason", Shot(carry=250.0), "Hole 1, par 4", Hud(), [], log_hole=1, lie_before="fairway")
+    g._fire_info[1] = {"player": None, "score": 1}
+    e._fire_rows[1] = (None, drive, None, None)
+    r.seq = 2
+    e._adopt_late_shot(1)
+    assert (drive.round_id, drive.hole_seq, drive.shot_number, drive.lie_before) == (r.id, 1, 1, "tee")
+    later = ShotRecord("Jason", Shot(carry=250.0), "Hole 1, par 4", Hud(), [], shot_number=2)
+    e._fire_rows[2] = (None, later, None, None)
+    e._adopt_late_shot(2)   # a fire after the round started: the shot handler's
+    assert later.round_id is None
+
+
 async def test_joining_takes_the_start_and_current_hole_from_the_log(tmp_path):
     from commentator.models import RoundStartEvent
 

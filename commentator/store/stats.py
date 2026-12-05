@@ -72,6 +72,9 @@ class StatsMixin:
     def last_shot_id(self) -> int:
         return self.db.execute("SELECT COALESCE(MAX(id), 0) FROM shots").fetchone()[0]
 
+    def shot_ids_from(self, first: int) -> list[int]:
+        return [i for (i,) in self.db.execute("SELECT id FROM shots WHERE id >= ?", (first,))]
+
     def week_ctp(self, courses: list[str], holes: list[int], since: str, before_id: int | None = None,
                  team_of: Callable[[str], str | None] | None = None) -> dict[int, tuple[str, float]]:
         """The closest league tee shot on each closest-to-the-pin hole of this course since `since`

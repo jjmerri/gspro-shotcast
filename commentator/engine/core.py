@@ -603,6 +603,7 @@ class Engine(HudWatchMixin,
         self._new_round_struck: int | None = None
         self._range_exits_seen = 0
         self._opening_fire: tuple[int, int] | None = None   # (round id, its first fire): see _adopt_opening_shots
+        self._quick_fires: tuple[int, set[int]] | None = None   # (round id, fires due): see _adopt_quick_openers
         # Shot handlers run in the background (the wait for the ball at rest and the reaction mustn't block the loop); keep
         # references so they aren't garbage-collected mid-flight.
         self._shot_tasks: set[asyncio.Task] = set()

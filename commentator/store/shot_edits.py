@@ -61,14 +61,22 @@ class ShotEditsMixin:
         """A shot recorded before its round started, now taken into it: the round's league/practice
         context and format, whether the stats can credit its player, and (`hole`, `course`) where it
         was when it was labelled with the last round's. Into the round's `record` too, once it has one
-        (before, its start takes in its opening shots)."""
+        (before, its start takes in its opening shots). Its gimme (a putt conceded off it) goes with it."""
         if shot_id is not None:
-            self.db.execute("UPDATE shots SET is_league = ?, fmt = ?, attributed = ?, shared_ball = ?,"
-                            " hole = coalesce(?, hole), course = coalesce(?, course), is_tournament = ? WHERE id = ?",
-                            (int(is_league), fmt, int(attributed), int(shared_ball), hole, course,
-                             int(is_tournament), shot_id))
-            self.records.take(shot_id, record)
+            for sid in [shot_id, *self.gimmes_of([shot_id])]:
+                self.db.execute("UPDATE shots SET is_league = ?, fmt = ?, attributed = ?, shared_ball = ?,"
+                                " hole = coalesce(?, hole), course = coalesce(?, course), is_tournament = ? WHERE id = ?",
+                                (int(is_league), fmt, int(attributed), int(shared_ball), hole, course,
+                                 int(is_tournament), sid))
+                self.records.take(sid, record)
             self.db.commit()
+
+    def gimmes_of(self, shot_ids: list[int]) -> list[int]:
+        """The gimmes recorded off these shots (each its putt, conceded)."""
+        marks = ", ".join("?" * len(shot_ids))
+        return [i for (i,) in self.db.execute(
+            f"SELECT id FROM shots WHERE outcome = 'gimme' AND derived_from IN (SELECT uid FROM shots WHERE id IN ({marks}))",
+            shot_ids)]
 
     def mark_tournament(self, after_id: int, record: str | None = None) -> int:
         """A round found to be a tournament one after it started (GSPro's first SGT sync follows its

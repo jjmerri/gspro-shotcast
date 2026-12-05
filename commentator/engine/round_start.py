@@ -110,9 +110,11 @@ class RoundStartMixin:
         self._new_round_struck, self._range_exits_seen = None, self.gspro.range_exits
         self._card_join = False   # a round's on: a scorecard seen before it doesn't join another after it
         self._round_course_entries = self.gspro.course_entries   # its course, for _courses_at_round_end
-        self._opening_fire = None
+        self._opening_fire = self._quick_fires = None
         if struck:
             self._adopt_opening_shots(r)
+        else:
+            self._adopt_quick_openers(r)
         self.state.recent_lines.words.reset()
         r.shot_floor = self.store.last_shot_id()
         if adopted := [v[0] for v in self._fire_rows.values() if v[0] is not None and v[1].round_id == r.id]:
@@ -870,12 +872,59 @@ class RoundStartMixin:
         if n:
             log.info("Round %s: %s shot(s) struck before it started, from its opening drive, are its own", r.id, n)
 
+    def _adopt_quick_openers(self, r: Round) -> None:
+        """A round started at its first setup read after a quick first swing (_is_round_start): the
+        opening tee shot(s) GSPro logged on this course, all seen live on the hole it starts on, recorded
+        before it with no round open (as practice), are this round's; one still being recorded is taken as
+        it's recorded (_adopt_late_shot). All or none: the round's record takes every shot from the
+        first one taken (begin_round), so one that wasn't an opener keeps them all out."""
+        g = self.gspro
+        n = g.shots_since_course
+        if not (self._log_rounds and g.mode == "course" and n and self._teed_off_before_setup()
+                and n <= max(len(r.roster), 1)):
+            return
+        fires = range(g.fires - n + 1, g.fires + 1)
+        if any(f in self._fire_rows and not self._quick_opener(f) for f in fires):
+            log.info("Round %s: a shot GSPro logged on this course before it started wasn't an opening tee shot:"
+                     " none of them are taken", r.id)
+            return
+        # Only they (and their gimmes), of the rows recorded since the first: the round's record takes them all.
+        ids = {self._fire_rows[f][0] for f in fires if f in self._fire_rows} - {None}
+        if ids and ids | set(self.store.gimmes_of(list(ids))) != set(self.store.shot_ids_from(min(ids))):
+            log.info("Round %s: another shot was recorded among its opening tee shots: none of them are taken", r.id)
+            return
+        self._quick_fires = (r.id, {f for f in fires if f not in self._fire_rows})
+        if k := sum(self._adopt_quick(r, f) for f in fires if f in self._fire_rows):
+            log.info("Round %s: %s opening tee shot(s) struck before the first setup read are its own", r.id, k)
+
+    def _adopt_quick(self, r: Round, fire: int) -> bool:
+        shot_id, rec, _, _ = self._fire_rows[fire]
+        if rec.shot_number is None:   # the HUD missed it; GSPro's log has nothing against stroke 1 (_quick_opener)
+            rec.shot_number, rec.lie_before = 1, "tee"   # (not a lie guessed from where it was struck)
+            self.store.set_shot_start(shot_id, 1, "tee")
+        return self._adopt_row(r, fire, self.gspro.first_hole)   # (on the opening hole, by _quick_opener)
+
+    def _quick_opener(self, fire: int) -> bool:
+        """Nothing GSPro logged of this fire, or the booth recorded, says a later stroke or another hole."""
+        g = self.gspro
+        info, rec = g.fire_info(fire), self._fire_rows[fire][1]
+        hole = info.get("hole")
+        if hole is None and rec.log_hole is not None:
+            hole = rec.log_hole - 1
+        return rec.shot_number in (None, 1) and info.get("score") in (None, 1) and hole in (None, g.first_hole)
+
     def _adopt_late_shot(self, fire: int) -> None:
-        r, o = self.round, self._opening_fire
+        r, o, q = self.round, self._opening_fire, self._quick_fires
+        if q and r is not None and not r.ended and r.id == q[0] and fire in q[1]:
+            q[1].discard(fire)
+            if self._quick_opener(fire) and self._adopt_quick(r, fire):
+                log.info("Round %s: an opening tee shot struck before it started, recorded since, is its own", r.id)
+            return
         if o and r is not None and not r.ended and r.id == o[0] and fire >= o[1] and self._adopt_row(r, fire):
             log.info("Round %s: a shot struck before it started, recorded since, is its own", r.id)
 
-    def _adopt_row(self, r: Round, fire: int) -> bool:
+    def _adopt_row(self, r: Round, fire: int, hole: int | None = None) -> bool:
+        """`hole`: the course hole (0-based) it's known to be on, where GSPro's log no longer says."""
         g = self.gspro
         shot_id, rec, _, _ = self._fire_rows[fire]
         if rec.round_id not in (None, r.id):
@@ -883,7 +932,7 @@ class RoundStartMixin:
         # A drive whose handler only got to it once the round was open is the round's already, but its
         # hole, par and course were read before the log left the range all the same.
         attached = rec.round_id == r.id
-        hole = g.fire_info(fire).get("hole")
+        hole = g.fire_info(fire).get("hole", hole)
         if attached and shot_id is not None and shot_id in self._file_pins.values():
             hole = None   # GSPro's round file has filed it (_file_hole_check): its hole stands
         else:
