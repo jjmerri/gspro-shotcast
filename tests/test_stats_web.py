@@ -10,6 +10,7 @@ import pytest
 
 from commentator import stats_site, stats_web
 from commentator.models import Line
+from commentator.sources.gspro_log import M_TO_YD
 from commentator.store import Store
 
 PARS = {str(h): p for h, p in zip(range(1, 10), [4, 4, 3, 5, 4, 3, 4, 5, 4])}   # par 36
@@ -1149,6 +1150,72 @@ def test_an_unused_scramble_ball_into_a_penalty_area_isnt_scored_to_where_it_was
     # Its hazard entry is a penalty unless GSPro's track has it finish dry.
     assert stats_web._own_sg({**r, "tags": "[]", "hazard_x": 5.0}, None) is None
     assert stats_web._own_sg({**r, "tags": "[]", "hazard_x": 5.0, "track_penalty": 0}, None) is not None
+    # Where its track stopped, from the cup: scored on the lie it was read to finish on, not water.
+    r = {**r, "tags": "[]", "finish_yards": None, "lie_after": None, "track_finish": 15.0, "track_lie": None}
+    assert stats_web._own_sg(r, None) is None
+    assert stats_web._own_sg({**r, "track_lie": "rough"}, None) is not None
+    assert stats_web._own_sg({**r, "track_lie": "water"}, None) is None
+
+
+def test_an_unused_scramble_putt_missed_with_no_finish_read_is_scored_by_where_its_track_stopped(tmp_path):
+    path, db = _db(tmp_path)
+    _team_round(db, "scramble", {h: PARS[str(h)] for h in range(1, 10)})
+    s = {"course": "Pebble", "hole": "Hole 1, par 4", "fmt": "scramble", "shared_ball": 1}
+    _shot(db, "Ann", ts=1, club="DR", shot_number=1, lie_before="tee", to_pin_yards=400, finish_yards=150,
+          lie_after="fairway", picked=1, **s)
+    _shot(db, "Bob", ts=2, club="9I", shot_number=2, lie_before="fairway", to_pin_yards=150, finish_yards=5,
+          lie_after="green", picked=1, **s)
+    _shot(db, "Ann", ts=3, club="PT", shot_number=3, is_putt=1, lie_before="green", to_pin_yards=5,
+          outcome="missed", picked=0, **s)
+    _shot(db, "Bob", ts=4, club="PT", shot_number=3, is_putt=1, lie_before="green", to_pin_yards=5,
+          outcome="holed", picked=1, **s)
+    # (world metres, the cup at 100, 0, 50; the approach stopped 5 yd from it, 3 short and 4 above,
+    # Ann's putt 1 m past)
+    for sid, x, y in ((2, 100 - 3 / M_TO_YD, 4 / M_TO_YD), (3, 101.0, 0), (4, 100.0, 0)):
+        db.execute("INSERT INTO shot_tracks (shot_id, gspro_shot_id, end_x, end_y, end_z, lie_after)"
+                   " VALUES (?, ?, ?, ?, 50, 'green')", (sid, f"g{sid}", x, y))
+    db.execute("INSERT INTO hole_layouts (session_id, ts, course, hole, pin_x, pin_y, pin_z)"
+               " VALUES (1, 9, 'Pebble', 1, 100, 0, 50)")
+    db.execute("INSERT INTO logged_pins (session_id, ts, x, y, z) VALUES (1, 0, 300, 0, 50)")
+    db.commit()
+
+    def ann():
+        with stats_web.connect(path) as ro:
+            return stats_web.summary(ro)["rounds"][0]["summary"]["players"][0]["sg"]["putting"]
+    missed = ann()
+    assert missed < 0
+    # The cup is where the ball holed there stopped, at a pin GSPro logged; no other stroke need fit it.
+    db.execute("UPDATE shots SET finish_yards = NULL WHERE id = 2")
+    db.commit()
+    assert ann() == missed
+    # (a ball filed as holed away from any pin, an old round's pick-up: not the cup)
+    db.execute("UPDATE shot_tracks SET end_x = 90 WHERE shot_id = 4")
+    db.commit()
+    assert ann() == 0.0
+    # The pin GSPro logged for the hole, one the approach's finish fits; the ball holed there untracked too.
+    db.execute("UPDATE shots SET finish_yards = 5 WHERE id = 2")
+    db.commit()
+    assert ann() == missed
+    db.execute("DELETE FROM shot_tracks WHERE shot_id = 4")
+    db.commit()
+    assert ann() == missed
+    # (the same pin read again, its last digits apart)
+    db.execute("INSERT INTO logged_pins (session_id, ts, x, y, z) VALUES (1, 0, 100.051, 0, 50)")
+    db.commit()
+    assert ann() == missed
+    # (an approach read as finishing at its gimme's radius doesn't say where the pin is)
+    db.execute("UPDATE shots SET gimme_yards = 5 WHERE id = 4")
+    db.commit()
+    assert ann() == 0.0
+    db.execute("UPDATE shots SET gimme_yards = NULL")
+    # Two pins it fits, or none: not known, so not scored.
+    db.execute("INSERT INTO logged_pins (session_id, ts, x, y, z) VALUES (1, 0, 100 - 6 / ?, 0, 50)", (M_TO_YD,))
+    db.commit()
+    assert ann() == 0.0
+    db.execute("DELETE FROM logged_pins")
+    db.execute("UPDATE hole_layouts SET pin_x = 110")
+    db.commit()
+    assert ann() == 0.0
 
 
 def test_a_scramble_stroke_whose_ball_cant_be_told_stands_in_by_one_of_its_balls_as_no_partners():

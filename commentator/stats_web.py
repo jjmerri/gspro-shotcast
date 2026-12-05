@@ -27,6 +27,7 @@ from urllib.parse import unquote, urlparse
 from . import changelog, handicap_index
 from . import night_totals as N
 from . import season_analytics as A
+from .sources.gspro_log import M_TO_YD
 from .round_record import (_late_gimmes, in_play, player_round_of, recorded, reuse, round_groups, round_rows,
                            round_shots, shot_rounds, unsettled)
 from .store import DRIVE_SQL, is_drive
@@ -813,8 +814,9 @@ def _penalized(r: dict) -> bool:
 
 
 def _own_sg(r: dict, usual: float | None) -> float | None:
-    """A scramble ball the team didn't play on: strokes gained to where it stopped, or None when that
-    isn't known (a missed putt, a ball into a penalty area)."""
+    """A scramble ball the team didn't play on: strokes gained to where it stopped (a missed putt with
+    no finish read: as far from the cup as its track says, `track_finish`), or None when that isn't
+    known (a ball into a penalty area)."""
     if _penalized(r):
         return None
     start = A.expected(r["lie_before"] or ("green" if r["is_putt"] else None), r["to_pin_yards"])
@@ -826,9 +828,54 @@ def _own_sg(r: dict, usual: float | None) -> float | None:
         end = A._gimme_end(r["gimme_yards"], usual)
     elif r["finish_yards"] is not None and r["lie_after"]:
         end = A.expected(r["lie_after"], r["finish_yards"])
+    elif r.get("track_finish") is not None and (lie := r["lie_after"] or r["track_lie"]) and lie != "water":
+        end = A.expected(lie, r["track_finish"])
     else:
         return None
     return None if end is None else start - end - 1
+
+
+CUP_FIT_YD = 0.5   # a pin is the hole's when its strokes' finishes read this close to their distances from it
+SAME_PIN_M = 0.1   # pins logged this close are one
+RELIEF_LIES = {"cart path", "structure"}   # a ball stopped on one is played from a drop
+HOLED_PIN_M = 0.5   # a ball holed stops this close to the pin
+
+
+def _cup(db: sqlite3.Connection, seg: list[dict]) -> tuple[float, float, float] | None:
+    """Where a team's hole was cut (GSPro's world x, y, z): where a ball holed there stopped, at a pin
+    GSPro logged for that session (the hole's layout, or a pin it set up), or with none, the one such
+    pin every stroke there with a finish read and a track's end fits (at least one). None when that
+    isn't known, or two places fit."""
+    no = next((A._hole_no(o["hole"]) for o in seg if A._hole_no(o["hole"])), None)
+    session, course = seg[0]["session_id"], seg[0]["course"]
+    have = {t for (t,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'"
+                                     " AND name IN ('hole_layouts', 'logged_pins')")}
+    pins = []
+    if no is not None and "hole_layouts" in have:
+        pins += db.execute("SELECT pin_x, pin_y, pin_z FROM hole_layouts WHERE session_id = ? AND course = ?"
+                           " COLLATE NOCASE AND hole = ? AND pin_x IS NOT NULL", (session, course, no)).fetchall()
+    if "logged_pins" in have:
+        pins += db.execute("SELECT x, y, z FROM logged_pins WHERE session_id = ?", (session,)).fetchall()
+    # (an old round's pick-up was filed as holed where it stopped, away from the pin)
+    holed = [(o["track_end_x"], o["track_end_y"], o["track_end_z"]) for o in seg
+             if o["outcome"] == "holed" and o["track_end_x"] is not None]
+    holed = [h for h in holed if any(math.dist(h, p) <= HOLED_PIN_M for p in pins)]
+    # (not a finish read as a gimme's radius, which only says the ball was inside it, nor one off a
+    # free drop's setup, nor a stroke left out as misread)
+    radii = {o["gimme_yards"] for o in seg if o["gimme_yards"]}
+    fits = [((o["track_end_x"], o["track_end_y"], o["track_end_z"]), o["finish_yards"]) for o in seg
+            if o["track_end_x"] is not None and o["finish_yards"] is not None and o["outcome"] != "holed"
+            and o["finish_yards"] not in radii and not o["left_out"]
+            and not {o["lie_after"], o["track_lie"]} & RELIEF_LIES]
+    if not holed and not fits:
+        return None
+    # (GSPro's distances count the rise and fall too)
+    good = [tuple(p) for p in holed or pins
+            if all(abs(math.dist(end, p) * M_TO_YD - yd) <= CUP_FIT_YD for end, yd in fits)]
+    # (the same pin, read twice, can differ in its last digits)
+    if good and all(math.dist(p, q) <= SAME_PIN_M for p in good for q in good):
+        return good[0]
+    return None
 
 
 def _team_round(db: sqlite3.Connection, r: dict[str, Any], sides: int, alone: bool,
@@ -845,12 +892,16 @@ def _team_round(db: sqlite3.Connection, r: dict[str, Any], sides: int, alone: bo
     # (GSPro's track of a stroke has no end when a penalty followed, NULL with no track: an older season
     # has none)
     tracked = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'shot_tracks'").fetchone()
-    track = ("CASE WHEN t.shot_id IS NOT NULL THEN t.end_x IS NULL END", " LEFT JOIN shot_tracks t ON t.shot_id = s.id") \
-        if tracked else ("NULL", "")
+    # (and where it stopped, in GSPro's world metres, and on what)
+    cols = ("track_end_x", "track_end_y", "track_end_z", "track_lie")
+    track = ("CASE WHEN t.shot_id IS NOT NULL THEN t.end_x IS NULL END AS track_penalty, t.end_x AS track_end_x,"
+             " t.end_y AS track_end_y, t.end_z AS track_end_z, t.lie_after AS track_lie",
+             " LEFT JOIN shot_tracks t ON t.shot_id = s.id") \
+        if tracked else (", ".join(f"NULL AS {c}" for c in ("track_penalty", *cols)), "")
     for i in range(0, len(ids), 500):
         chunk = ids[i:i + 500]
         rows += [dict(x) for x in db.execute(
-            f"SELECT s.*, sess.date, {track[0]} AS track_penalty"
+            f"SELECT s.*, sess.date, {track[0]}"
             f" FROM shots s JOIN sessions sess ON sess.id = s.session_id{track[1]}"
             f" WHERE s.id IN ({','.join('?' * len(chunk))}) AND s.mulligan = 0", chunk)]
     rows.sort(key=lambda x: (x["session_id"], x["ts"], x["id"]))
@@ -866,6 +917,13 @@ def _team_round(db: sqlite3.Connection, r: dict[str, Any], sides: int, alone: bo
             or (sides == 1 and (not x["attributed"] or x["player"] in (None, "unknown")))]
     scramble = r["format"] == "scramble"
     segments = _hole_segments(rows)
+    for seg in segments:
+        # (a missed putt with no finish read: how far from the cup it stopped)
+        cup = _cup(db, seg) if scramble and tracked else None
+        for o in seg:
+            o["track_finish"] = None if cup is None or o["track_end_x"] is None or not o["is_putt"] \
+                or o["outcome"] not in (None, "missed") \
+                else math.dist((o["track_end_x"], o["track_end_y"], o["track_end_z"]), cup) * M_TO_YD
 
     def which(seg: list[dict]) -> tuple:
         no = next((A._hole_no(o["hole"]) for o in seg if A._hole_no(o["hole"])), None)
