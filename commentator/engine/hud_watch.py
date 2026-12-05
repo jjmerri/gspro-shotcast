@@ -24,7 +24,7 @@ class HudWatchMixin:
         holes = self._hole_watch = HoleWatch()
         undo = None   # (banner, hole number, number read, shots so far) before the last hole change
         last_setup = candidate = None
-        course_entries = self.gspro.course_entries
+        course_entries = None
         candidate_since = 0.0
         candidate_stamp: tuple | None = None
         setup_seq = moved_on = 0
@@ -64,6 +64,12 @@ class HudWatchMixin:
                 card_up = hud.scorecard_open
             self._check_log_round()
             self._check_round_idle()
+            log_ready = self._follower is None or self._follower.primed
+            if log_ready and course_entries is not None and self.gspro.course_entries != course_entries:
+                if self.round and not self.round.ended and (self._round_end_queued or self.round.closing):
+                    continue   # keep the entry pending until the new tee can open its own round
+                last_setup, candidate, moved_on = None, None, 0
+            setup = (_box_player(hud.player_text), hud.shot_number, hud.to_pin)
             if self._log_rounds and self.gspro.mode in ("range", "menu"):
                 # GSPro logs nothing on Tee Off from a course's own range, so its log can still say
                 # range (or menus) at the first tee. An opening tee on screen, held for two polls and
@@ -75,7 +81,7 @@ class HudWatchMixin:
                 if not hud.shot_number and not hud.scorecard_open:
                     # Fires counted before the read: one during it is after this sighting of the range.
                     away_seen, tee_polls, away_fires = True, 0, poll_fires
-                elif away_seen and _opening_tee(hud) and self.gspro.fires == away_fires:
+                elif away_seen and setup != last_setup and _opening_tee(hud) and self.gspro.fires == away_fires:
                     tee_polls += 1
                     if tee_polls >= 2:
                         self._tee_seen_unlogged(hud)
@@ -84,6 +90,9 @@ class HudWatchMixin:
                     tee_polls = 0
             else:
                 away_at, away_seen, tee_polls = None, False, 0
+            if log_ready:
+                # Include any entry inferred from this HUD so only a log entry can re-arm the same tee.
+                course_entries = self.gspro.course_entries
             self._note_practice(hud.player_text, hud.shot_number)
             if self._on_range() or self._practice:
                 # The range (and practice mode) isn't a round: no holes, no setups, no round start. Forget
@@ -143,11 +152,6 @@ class HudWatchMixin:
 
             # The player box only changes once the previous ball has stopped, so a new
             # (shot number, distance) that holds steady is a player addressing the next shot.
-            if self.gspro.course_entries != course_entries:
-                # The same opening tee is new after a course load, not while it lingers after End Round.
-                course_entries = self.gspro.course_entries
-                last_setup, candidate, moved_on = None, None, 0
-            setup = (_box_player(hud.player_text), hud.shot_number, hud.to_pin)
             # A mulligan puts the player box back exactly as it was, so the re-hit's setup would read as
             # the one already handled. It's a new setup when, after a swing, the box moved on to that
             # player's next stroke (seen even once: the take-back can follow within a second) and then

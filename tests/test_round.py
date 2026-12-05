@@ -3951,7 +3951,8 @@ def test_no_round_starts_from_a_tee_left_on_screen_after_end_round(tmp_path):
     assert e._is_round_start(tee)
 
 
-async def test_end_round_on_the_opening_tee_then_play_the_same_tee_again(tmp_path):
+@pytest.fixture
+async def tee_watcher(tmp_path):
     import asyncio
 
     from commentator.models import RoundEndEvent, RoundStartEvent
@@ -3977,31 +3978,99 @@ async def test_end_round_on_the_opening_tee_then_play_the_same_tee_again(tmp_pat
         for hud in huds:
             frames.put_nowait(hud)
         await asyncio.wait_for(idle.wait(), 2)   # watcher has processed every frame
+        events = []
         while not e._events.empty():
             event = e._events.get_nowait()
+            events.append(event)
             if isinstance(event, RoundStartEvent):
                 await e.handle_round_start(event)
             elif isinstance(event, RoundEndEvent):
                 await e.handle_round_end(event)
+        return events
 
     e.screen = Screen()
-    tee = Hud(player_text="MikeD E Shot 1 400 YDS", shot_number=1, score_to_par="E", to_pin="400 yards")
-    e.gspro.enter_course("wynn_gsp", "Wynn")
+    tee = Hud(player_text="MikeD E Shot 1 400 YDS", shot_number=1, score_to_par="E", to_pin="400 yards", par=4)
     watcher = asyncio.create_task(e._watch_hud())
     try:
-        await show(tee, tee)
-        first = e.round
-        assert first and not first.ended
-        e.gspro.end_round()
-        await show(tee, tee, Hud())   # stale tee in the menus, then a blank loading screen
-        assert e.round is first and first.ended
-        e.gspro.enter_course("wynn_gsp", "Wynn")
-        await show(tee, tee)
-        assert not e.round.ended and e.round.uuid != first.uuid
+        yield e, tee, show
     finally:
         watcher.cancel()
         with pytest.raises(asyncio.CancelledError):
             await watcher
+
+
+async def test_end_round_on_the_opening_tee_then_play_the_same_tee_again(tee_watcher):
+    e, tee, show = tee_watcher
+    e.gspro.enter_course("wynn_gsp", "Wynn")
+    await show(tee, tee)
+    first = e.round
+    assert first and not first.ended
+    e.gspro.end_round()
+    await show(tee, tee, Hud())   # stale tee in the menus, then a blank loading screen
+    assert e.round is first and first.ended
+    e.gspro.enter_course("wynn_gsp", "Wynn")
+    await show(tee, tee)
+    assert not e.round.ended and e.round.uuid != first.uuid
+
+
+async def test_priming_the_log_after_the_tee_settles_does_not_repeat_the_preshot(tee_watcher, tmp_path):
+    from commentator.models import PreShotEvent
+    from commentator.sources.gspro_log import GsproLogFollower
+
+    e, tee, show = tee_watcher
+    path = tmp_path / "Player.log"
+    path.write_text("Selected Course: wynn_gsp\nLoading course Wynn\n")
+    e._follower = GsproLogFollower(str(path), e.gspro)
+    before = await show(tee, tee)
+    assert sum(isinstance(ev, PreShotEvent) for ev in before) == 1
+    e._follower._prime()
+    after = await show(tee, tee)
+    assert not any(isinstance(ev, PreShotEvent) for ev in after)
+
+
+async def test_blank_then_stale_opening_tee_does_not_restart_an_ended_round(tee_watcher):
+    from commentator.sources.gspro_log import LogEvent
+
+    e, tee, show = tee_watcher
+    e.gspro.enter_course("wynn_gsp", "Wynn")
+    await show(tee, tee)
+    first = e.round
+    e.gspro.end_round()
+    await show(Hud())
+    assert first.ended
+    await show(tee, tee, tee, tee)   # long enough to infer a course and settle again
+    assert e.round is first
+    e.gspro.apply(LogEvent("course_display", display="Wynn"))   # a logged load, even without a selection
+    await show(tee, tee)
+    assert not e.round.ended and e.round.uuid != first.uuid
+
+
+async def test_same_tee_on_a_new_course_entry_waits_for_the_closing_round(tee_watcher):
+    import asyncio
+
+    from commentator.sources.gspro_log import LogEvent
+
+    e, tee, show = tee_watcher
+    e.gspro.apply(LogEvent("course", course="wynn_gsp"))
+    await show(tee, tee)
+    first = e.round
+    shot = asyncio.get_running_loop().create_future()
+    e._shot_tasks.add(shot)
+    e.gspro.end_round()
+    e._check_log_round()
+    closing = asyncio.create_task(e.handle_round_end(e._events.get_nowait()))
+    try:
+        await asyncio.sleep(0)   # End Round is waiting for the in-flight shot
+        assert first.closing and not first.ended
+        e.gspro.apply(LogEvent("course", course="wynn_gsp"))
+        await show(tee, tee)
+        assert e.round is first and not first.ended
+    finally:
+        shot.set_result(None)
+        await closing
+    assert first.ended
+    await show(tee, tee)
+    assert not e.round.ended and e.round.uuid != first.uuid
 
 
 def test_booth_started_mid_round_joins_it_without_an_opener(tmp_path):
