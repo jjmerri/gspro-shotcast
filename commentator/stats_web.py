@@ -29,7 +29,7 @@ from . import night_totals as N
 from . import season_analytics as A
 from .round_record import (_late_gimmes, in_play, player_round_of, recorded, reuse, round_groups, round_rows,
                            round_shots, shot_rounds, unsettled)
-from .store import DRIVE_SQL
+from .store import DRIVE_SQL, is_drive
 
 log = logging.getLogger(__name__)
 
@@ -664,7 +664,7 @@ def round_sg_from(m: dict[str, Any]) -> dict[str, Any]:
         "sg": {**{c: round(math.fsum(m["cats"].get(c, ())), 2) for c in A.SG_CATEGORIES},
                "total": round(math.fsum(x for p in m["cats"].values() for x in p), 2)} if m["shots"] else None,
         "best_shot": m["best"],
-        "worst_shot": m["worst"] if m["shots"] > 1 and m["worst"]["sg"] < 0 else None,
+        "worst_shot": m["worst"] if m["shots"] > 1 and m["worst"] is not None and m["worst"]["sg"] < 0 else None,
     }
 
 
@@ -705,6 +705,260 @@ def add_round_summaries(db: sqlite3.Connection, rounds_: list[dict[str, Any]], r
             "best_hole": card[0] if spread else None,
             "worst_hole": card[-1] if spread else None,
         }
+
+
+def _round_shot_ids(db: sqlite3.Connection) -> dict[int, list[int]]:
+    """Each round's shots, a putt conceded after it was recorded too (else its hole reads unfinished)."""
+    def run() -> dict[int, list[int]]:
+        out: dict[int, list[int]] = {}
+        for sid, rnd in _late_gimmes(db, round_groups(db)[0], shot_rounds(db)).items():
+            out.setdefault(rnd, []).append(sid)
+        return out
+    return reuse(db, ("round_shot_ids",), run)
+
+
+def _hole_segments(rows: list[dict]) -> list[list[dict]]:
+    """A team's strokes split into its holes, in order (as holes_of keys them, but with partners'
+    strokes under one number). A row is its hole's by the hole's number or its label without the
+    number (partners on different tees label one hole differently; the number can be read late)."""
+    out: list[list[dict]] = []
+    ids: list[tuple[tuple, set, set]] = []   # each hole's (session, course), numbers and labels
+
+    def same(i: int, r: dict) -> bool:
+        where, nums, labels = ids[i]
+        no = A._hole_no(r["hole"])
+        return where == (r["session_id"], r["course"]) and (no in nums if no and nums else A._hole_key(r["hole"]) in labels)
+
+    def last(seg: list[dict]) -> int:
+        return max(o["shot_number"] or 0 for o in seg)
+
+    for r in rows:
+        n = r["shot_number"] or 0
+        # A stroke logged after later holes' (a conceded tap-in the booth put in afterwards) goes back
+        # to the hole it finishes.
+        # (a conceded tap-in can carry the number of the putt before it)
+        back = next((i for i in range(len(out) - 2, -1, -1) if n > 1 and same(i, r)
+                     and (n > last(out[i]) or (r["outcome"] == "gimme" and n == last(out[i])))
+                     and not any(o["outcome"] in ("holed", "gimme") for o in out[i])), None) \
+            if out and not same(len(out) - 1, r) else None
+        if back is None and (not out or not same(len(out) - 1, r) or (n == 1 and last(out[-1]) > 1)):
+            out.append([])
+            ids.append(((r["session_id"], r["course"]), set(), set()))
+        i = len(out) - 1 if back is None else back
+        out[i].append(r)
+        if no := A._hole_no(r["hole"]):
+            ids[i][1].add(no)
+        ids[i][2].add(A._hole_key(r["hole"]))
+    return out
+
+
+def _scramble_ball(hole: list[dict]) -> tuple[list[dict], set[int]]:
+    """A scramble hole's strokes the team played on, one per stroke number, and its gimme: the log's
+    pick, else the ball that holed, else the one whose finish fits where the next stroke was played from.
+    A stroke whose ball can't be told stands in by one of its balls (every partner played from the same
+    spot, so where the team's stroke began and ended is known): also returned, as no partner's."""
+    by_n: dict[int, list[dict]] = {}
+    unsure: set[int] = set()
+    # (the conceded tap-in comes after the team's last stroke, whatever number it was given)
+    gimme = next((r for r in hole if r["outcome"] == "gimme"), None)
+    for r in hole:
+        if r["shot_number"] and r["outcome"] != "gimme":
+            by_n.setdefault(r["shot_number"], []).append(r)
+    out = []
+    for n in sorted(by_n):
+        group = by_n[n]
+        pick = next((r for r in group if r.get("picked") == 1), None) \
+            or next((r for r in group if r["outcome"] in ("holed", "conceded")), None)
+        open_ = [r for r in group if r.get("picked") is None]
+        if pick is None and open_:
+            nxt = [r for r in by_n.get(n + 1, []) if r["outcome"] != "gimme"]
+            if len(open_) == 1:
+                pick = open_[0]
+            elif nxt and nxt[0]["to_pin_yards"] is not None:
+                to, lie = nxt[0]["to_pin_yards"], nxt[0]["lie_before"]
+                def fit(r: dict) -> tuple:
+                    return (abs(r["finish_yards"] - to) if r["finish_yards"] is not None else math.inf,
+                            r["lie_after"] != lie)
+                ranked = sorted(open_, key=fit)
+                pick = ranked[0]
+                # (only a finish where the next stroke was played from, and no other ball's as well: else
+                # it's not told)
+                if pick["finish_yards"] is None or abs(pick["finish_yards"] - to) > max(3.0, 0.1 * to) \
+                        or fit(ranked[1]) == fit(pick):
+                    pick = None
+        if pick is not None:
+            out.append(pick)
+        else:
+            stand_in = next((r for r in group if r["to_pin_yards"] is not None), group[0])
+            out.append(stand_in)
+            unsure.add(stand_in["id"])
+    return out + ([gimme] if gimme else []), unsure
+
+
+PENALTY_TAGS = {"in_water", "in_hazard", "out_of_bounds"}
+
+
+def _penalized(r: dict) -> bool:
+    """A ball that went into a penalty area or out of bounds: by its tags, else GSPro's track of it (a ball
+    can cross a hazard the log saw it enter and finish dry), else the log's hazard entry."""
+    try:
+        tags = set(json.loads(r.get("tags") or "[]"))
+    except (TypeError, ValueError):
+        tags = set()
+    if PENALTY_TAGS & tags:
+        return True
+    if r.get("track_penalty") is not None:
+        return bool(r["track_penalty"])
+    return r.get("hazard_x") is not None
+
+
+def _own_sg(r: dict, usual: float | None) -> float | None:
+    """A scramble ball the team didn't play on: strokes gained to where it stopped, or None when that
+    isn't known (a missed putt, a ball into a penalty area)."""
+    if _penalized(r):
+        return None
+    start = A.expected(r["lie_before"] or ("green" if r["is_putt"] else None), r["to_pin_yards"])
+    if start is None:
+        return None
+    if r["outcome"] == "holed":
+        end = 0.0
+    elif r["outcome"] == "conceded":
+        end = A._gimme_end(r["gimme_yards"], usual)
+    elif r["finish_yards"] is not None and r["lie_after"]:
+        end = A.expected(r["lie_after"], r["finish_yards"])
+    else:
+        return None
+    return None if end is None else start - end - 1
+
+
+def _team_round(db: sqlite3.Connection, r: dict[str, Any], sides: int, alone: bool,
+                usual: float | None) -> dict[str, Any] | None:
+    """A shared-ball side's round, from its shots: the team's strokes gained and best and worst shots
+    (the ball it played on), and each partner's own: in alternate shot the strokes they hit, in a
+    scramble every ball they hit, the ones the team didn't play on gaining to where they stopped. Also
+    each partner's fairways and drives. Partners' names as on record (side_players), else, the round's
+    only side of its format, whoever is named on its format's shots (`sides`: the round's sides)."""
+    ids = _round_shot_ids(db).get(r["round"], [])
+    if not ids:
+        return None
+    rows: list[dict] = []
+    # (GSPro's track of a stroke has no end when a penalty followed, NULL with no track: an older season
+    # has none)
+    tracked = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'shot_tracks'").fetchone()
+    track = ("CASE WHEN t.shot_id IS NOT NULL THEN t.end_x IS NULL END", " LEFT JOIN shot_tracks t ON t.shot_id = s.id") \
+        if tracked else ("NULL", "")
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        rows += [dict(x) for x in db.execute(
+            f"SELECT s.*, sess.date, {track[0]} AS track_penalty"
+            f" FROM shots s JOIN sessions sess ON sess.id = s.session_id{track[1]}"
+            f" WHERE s.id IN ({','.join('?' * len(chunk))}) AND s.mulligan = 0", chunk)]
+    rows.sort(key=lambda x: (x["session_id"], x["ts"], x["id"]))
+    names = list(r["side_players"] or [])
+    if not names and alone:
+        names = sorted({x["player"] for x in rows if x["fmt"] == r["format"] and x["attributed"]
+                        and x["player"] not in (None, "unknown", r["side"])})
+    if not names and sides != 1:
+        return None
+    mine = set(names) | {r["side"]}
+    # One side: every stroke is the team's, one GSPro couldn't put a name to too.
+    rows = [x for x in rows if x["player"] in mine
+            or (sides == 1 and (not x["attributed"] or x["player"] in (None, "unknown")))]
+    scramble = r["format"] == "scramble"
+    segments = _hole_segments(rows)
+
+    def which(seg: list[dict]) -> tuple:
+        no = next((A._hole_no(o["hole"]) for o in seg if A._hole_no(o["hole"])), None)
+        return seg[0]["session_id"], seg[0]["course"], no or A._hole_key(seg[0]["hole"])
+    # (a hole started again: the try left unfinished isn't its partners' either)
+    dropped = {x["id"] for i, seg in enumerate(segments)
+               if not any(o["outcome"] in ("holed", "gimme") for o in seg)
+               and any(which(later) == which(seg) for later in segments[i + 1:]) for x in seg}
+    picks = [_scramble_ball(seg) if scramble else (seg, set()) for seg in segments]
+    # (one label per hole, so holes_of keeps a hole's strokes together whoever's tee they're from)
+    ball = []
+    for seg, (got, _) in zip(segments, picks):
+        for x in got:
+            # (a conceded tap-in can carry the number of the putt before it: it's the stroke after)
+            n = x["shot_number"]
+            if x["outcome"] == "gimme" and ball and ball[-1]["hole"] == seg[0]["hole"] and n is not None \
+                    and ball[-1]["shot_number"] is not None and n <= ball[-1]["shot_number"]:
+                n = ball[-1]["shot_number"] + 1
+            ball.append({**x, "hole": seg[0]["hole"], "shot_number": n})
+    unsure = set().union(*(u for _, u in picks))
+    hole_of = {x["id"]: A._hole_no(x["hole"]) or next((A._hole_no(o["hole"]) for o in seg if A._hole_no(o["hole"])), None)
+               for seg in segments for x in seg}
+    # (a played ball's lie where it stopped, if not read, is where the team played the next stroke from)
+    played_to = {x["id"]: nxt["lie_before"] for got, _ in picks for x, nxt in zip(got, got[1:])
+                 if x["id"] not in unsure}
+
+    def lie_after(x: dict) -> str | None:
+        # (after a penalty, the next stroke is from the drop: not where this one finished)
+        return x["lie_after"] or ("penalty" if _penalized(x) else None) or played_to.get(x["id"])
+    team_sg = A.strokes_gained(A.holes_of([{**x, "player": r["side"]} for x in ball]), usual)
+    # (a stand-in's is the team's alone: its partner may not have hit the ball played)
+    sg_of = {s["shot_id"]: s for s in team_sg if s["shot_id"] not in unsure}
+    by_id = {x["id"]: x for x in rows}
+    totals: dict[tuple, dict[str, Any]] = {}
+
+    def add(who: str, st: dict, cat: str, sg: float, ranked: bool = True) -> None:
+        # (the team's say who hit it, when that's known)
+        brief = None if not ranked else {
+            **_shot_brief(st, {"hole": hole_of.get(st["id"])}, {"category": cat, "sg": sg}),
+            **({"player": st["player"]} if not who and st["attributed"] and st["player"] in names else {})}
+        add_round_sg(totals, {(who,): {"cats": {cat: [sg]}, "shots": 1, "best": brief, "worst": brief}})
+    for s in team_sg:
+        # (a stand-in's ball isn't known to be the one played: the team's stroke counts, but isn't ranked)
+        add("", by_id[s["shot_id"]], s["category"], s["sg"], s["shot_id"] not in unsure)
+    for x in rows:
+        # (a partner's own: the swings known to be theirs, not a shared profile's)
+        if x["player"] not in names or not x["attributed"] or x["outcome"] == "gimme" or x["left_out"] \
+                or x["id"] in dropped:
+            continue
+        if x["id"] in sg_of:
+            add(x["player"], x, sg_of[x["id"]]["category"], sg_of[x["id"]]["sg"])
+        elif scramble and (sg := _own_sg(x, usual)) is not None:
+            add(x["player"], x, A._category(x, A._par_of(x["hole"])), sg)
+    team = round_sg_from(totals[("",)]) if ("",) in totals else None
+    partners = []
+    for name in names:
+        own = [x for x in rows if x["player"] == name and x["attributed"] and x["outcome"] != "gimme"
+               and not x["left_out"] and x["id"] not in dropped]
+        tee = [x for x in own if x["shot_number"] == 1 and (A._par_of(x["hole"]) or 0) >= 4 and lie_after(x)]
+        drives = [d for x in own if is_drive(x["club"], x["is_putt"], x["shot_number"], x["lie_before"], x["to_pin_yards"])
+                  and (d := x["total_yards"] or x["carry_game_yards"] or x["carry_raw"])]
+        got = round_sg_from(totals[(name,)]) if (name,) in totals else None
+        vs = [{"label": "Fairways", "round": _pct(sum(lie_after(x) == "fairway" for x in tee), len(tee)),
+               "of": "fir_pct", "better": 1, "fmt": "pct"},
+              {"label": "Avg drive", "round": round(math.fsum(drives) / len(drives)) if drives else None,
+               "of": "avg_drive", "better": 1, "fmt": "yd"}]
+        vs = [v for v in vs if v["round"] is not None]
+        if got or vs:
+            partners.append({"name": name, "vs": vs, **(got or {"sg": None, "best_shot": None, "worst_shot": None})})
+    if not team and not partners:
+        return None
+    return {"vs": [], **(team or {"sg": None, "best_shot": None, "worst_shot": None}), "players": partners}
+
+
+def add_team_summaries(db: sqlite3.Connection, rounds_: list[dict[str, Any]], people: list[dict[str, Any]],
+                       usual: float | None) -> None:
+    """A shared-ball side's round of nine holes or more gets a `summary` (as add_round_summaries'), the
+    team's (_team_round), with its partners' under `players`, each against their own season."""
+    season = {p["name"]: p for p in people}
+    sides = reuse(db, ("round_facts",), lambda: _round_facts(db))["sides"]
+    of_format = Counter((r["round"], r["format"]) for r in rounds_)
+    for r in rounds_:
+        if r["format"] not in SHARED_BALL or not _counts(r["played"]):
+            continue
+        got = reuse(db, ("team_round", r["id"], usual), lambda r=r: _team_round(db, r, sides[r["round"]], of_format[(r["round"], r["format"])] == 1, usual)) \
+            or {"vs": [], "sg": None, "best_shot": None, "worst_shot": None, "players": []}   # (its card's holes still)
+        card = sorted(r["card"], key=lambda c: c["score"] - c["par"])
+        spread = len(card) > 1 and card[0]["score"] - card[0]["par"] != card[-1]["score"] - card[-1]["par"]
+        if not (spread or got["sg"] or got["players"]):
+            continue
+        r["summary"] = {**got, "best_hole": card[0] if spread else None, "worst_hole": card[-1] if spread else None,
+                        "players": [{**p, "vs": [{**v, "season": (season.get(p["name"]) or {}).get(v["of"])}
+                                                 for v in p["vs"]]} for p in got["players"]]}
 
 
 def players(db: sqlite3.Connection, context: str | None = None,
@@ -1272,6 +1526,7 @@ def summary(db: sqlite3.Connection, context: str | None = None,
     has_league, has_tournament = _round_kinds(db)
     rounds_ = rounds(db, context, gimmes)
     add_round_summaries(db, rounds_, fam["rounds"], people)
+    add_team_summaries(db, rounds_, people, usual)
     return {"context": context or "all", "last_session": last, "has_league": has_league,
             "has_tournament": has_tournament, "gimme_ft": usual,
             "players": people,

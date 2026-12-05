@@ -74,14 +74,20 @@ def test_a_rounds_details_leave_the_lists_and_a_context_keeps_only_what_it_has_o
                             "penalties": 0, "summary": {"vs": [{"label": "Greens", "round": 50.0, "of": "gir_pct",
                                                                 "season": season}], "sg": {"total": sg}}}]}
     details, bodies = {}, {"all": body(40.0, 1.5), "league": body(45.0, 1.5), "practice": body(30.0, -0.5)}
+    # A team format's partners' season figures go too, the page takes those from its players as well.
+    for b in bodies.values():
+        b["rounds"][0]["summary"]["players"] = [{"name": "Ann", "vs": [{"label": "Fairways", "round": 50.0,
+                                                                        "of": "fir_pct", "season": 60.0}]}]
     for name, b in bodies.items():
         stats_site.split_rounds(name, b, details)
     assert all(b["rounds"] == [{"id": 7, "round": 7, "date": "2026-11-15", "gross": 36}] for b in bodies.values())
     row = details[7]["row"]
     # the season's figure is the page's (its players'), so only practice's own strokes gained differ
-    assert row["summary"] == {"vs": [{"label": "Greens", "round": 50.0, "of": "gir_pct"}], "sg": {"total": 1.5}}
+    ann = [{"name": "Ann", "vs": [{"label": "Fairways", "round": 50.0, "of": "fir_pct"}]}]
+    assert row["summary"] == {"vs": [{"label": "Greens", "round": 50.0, "of": "gir_pct"}], "sg": {"total": 1.5},
+                              "players": ann}
     assert row["ctx"] == {"practice": {"summary": {"vs": [{"label": "Greens", "round": 50.0, "of": "gir_pct"}],
-                                                   "sg": {"total": -0.5}}}}
+                                                   "sg": {"total": -0.5}, "players": ann}}}
     assert row["card"] == [{"hole": 1, "par": 4, "score": 3}] and row["penalties"] == 0
 
 
