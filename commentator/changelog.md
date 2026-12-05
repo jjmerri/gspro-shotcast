@@ -4,11 +4,21 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.184
+
+### Booth
+- A new Tone setting (Settings > Booth > Tone): keep the friendly broadcast, or have the booth roast the golf. It never swears or gets personal.
+- A round's first tee shot, hit before the booth has finished starting the round, now stays in the round instead of being filed as practice.
+
+### Stats page
+- Alternate shot and scramble rounds now get a round summary: the team's strokes gained, best and worst shots and holes, and a toggle to see each partner's own, against their season.
+- In a scramble, a partner's missed putts the team didn't play now count in their putting strokes gained, so it no longer reads too high.
+- A few past rounds whose first tee shot was filed as practice get it back.
+
 ## 0.1.183
 
 ### Booth
 - With a Shotcast booth, the commentary for each shot starts a little sooner: the app keeps its connection to the booth open between shots.
-- A new Tone setting (Settings > Booth > Tone): keep the friendly broadcast, or have the booth roast the golf. It never swears or gets personal.
 
 ### Stats page
 - In alternate shot, a long putt that drops after the booth has moved on now counts as holed (and shows up in the records, like the longest putt), and a putt that stops short now counts as missed.
