@@ -878,13 +878,30 @@ def _cup(db: sqlite3.Connection, seg: list[dict]) -> tuple[float, float, float] 
     return None
 
 
+def _green_tries(own: list[dict], lie_after: Callable[[dict], str | None]) -> list[bool]:
+    """A partner's greens in regulation, hit or not: the strokes they hit at a green from off it in
+    regulation, the hole's last such (its par less two; in alternate shot, theirs when it's their
+    turn) or an earlier one that found it. Not one whose start or finish isn't known (a chip from the
+    green isn't a try, so neither is a stroke that may have been one, as the season's count skips)."""
+    out = []
+    for x in own:
+        par, n = A._par_of(x["hole"]), x["shot_number"]
+        if not par or n is None or x["is_putt"] or x["lie_before"] in (None, "green") or n > par - 2:
+            continue
+        hit = x["outcome"] == "holed" or lie_after(x) == "green"
+        if hit or (n == par - 2 and lie_after(x)):
+            out.append(hit)
+    return out
+
+
 def _team_round(db: sqlite3.Connection, r: dict[str, Any], sides: int, alone: bool,
                 usual: float | None) -> dict[str, Any] | None:
     """A shared-ball side's round, from its shots: the team's strokes gained and best and worst shots
     (the ball it played on), and each partner's own: in alternate shot the strokes they hit, in a
     scramble every ball they hit, the ones the team didn't play on gaining to where they stopped. Also
-    each partner's fairways and drives. Partners' names as on record (side_players), else, the round's
-    only side of its format, whoever is named on its format's shots (`sides`: the round's sides)."""
+    each partner's fairways, greens (_green_tries) and drives. Partners' names as on record
+    (side_players), else, the round's only side of its format, whoever is named on its format's shots
+    (`sides`: the round's sides)."""
     ids = _round_shot_ids(db).get(r["round"], [])
     if not ids:
         return None
@@ -946,9 +963,12 @@ def _team_round(db: sqlite3.Connection, r: dict[str, Any], sides: int, alone: bo
     unsure = set().union(*(u for _, u in picks))
     hole_of = {x["id"]: A._hole_no(x["hole"]) or next((A._hole_no(o["hole"]) for o in seg if A._hole_no(o["hole"])), None)
                for seg in segments for x in seg}
-    # (a played ball's lie where it stopped, if not read, is where the team played the next stroke from)
+    # (a played ball's lie where it stopped, if not read, is where the team played the next stroke from:
+    # the very next, or the tap-in conceded there, which can carry this one's number)
     played_to = {x["id"]: nxt["lie_before"] for got, _ in picks for x, nxt in zip(got, got[1:])
-                 if x["id"] not in unsure}
+                 if x["id"] not in unsure and x["shot_number"] is not None and nxt["shot_number"] is not None
+                 and (nxt["shot_number"] - x["shot_number"]
+                      in ((0, 1) if nxt["outcome"] == "gimme" else (1,)))}
 
     def lie_after(x: dict) -> str | None:
         # (after a penalty, the next stroke is from the drop: not where this one finished)
@@ -983,11 +1003,13 @@ def _team_round(db: sqlite3.Connection, r: dict[str, Any], sides: int, alone: bo
         own = [x for x in rows if x["player"] == name and x["attributed"] and x["outcome"] != "gimme"
                and not x["left_out"] and x["id"] not in dropped]
         tee = [x for x in own if x["shot_number"] == 1 and (A._par_of(x["hole"]) or 0) >= 4 and lie_after(x)]
+        greens = _green_tries(own, lie_after)
         drives = [d for x in own if is_drive(x["club"], x["is_putt"], x["shot_number"], x["lie_before"], x["to_pin_yards"])
                   and (d := x["total_yards"] or x["carry_game_yards"] or x["carry_raw"])]
         got = round_sg_from(totals[(name,)]) if (name,) in totals else None
         vs = [{"label": "Fairways", "round": _pct(sum(lie_after(x) == "fairway" for x in tee), len(tee)),
                "of": "fir_pct", "better": 1, "fmt": "pct"},
+              {"label": "Greens", "round": _pct(sum(greens), len(greens)), "of": "gir_pct", "better": 1, "fmt": "pct"},
               {"label": "Avg drive", "round": round(math.fsum(drives) / len(drives)) if drives else None,
                "of": "avg_drive", "better": 1, "fmt": "yd"}]
         vs = [v for v in vs if v["round"] is not None]

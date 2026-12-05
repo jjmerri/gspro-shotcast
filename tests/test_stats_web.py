@@ -1071,7 +1071,7 @@ def _team_round(db, fmt, scores):
 
 def test_a_scramble_is_summed_up_for_the_team_and_each_partner_by_every_ball_they_hit(tmp_path):
     path, db = _db(tmp_path)
-    _player_round(db, "Ann", {h: PARS[str(h)] for h in range(1, 10)}, fir_hit=3, fir_tries=6)
+    _player_round(db, "Ann", {h: PARS[str(h)] for h in range(1, 10)}, fir_hit=3, fir_tries=6, gir_hit=3, gir_tries=9)
     _team_round(db, "scramble", {h: PARS[str(h)] for h in range(1, 10)} | {1: 3})
     s = {"course": "Pebble", "hole": "Hole 1, par 4", "fmt": "scramble", "shared_ball": 1}
     _shot(db, "Ann", ts=1, club="DR", shot_number=1, lie_before="tee", to_pin_yards=400, finish_yards=150,
@@ -1095,8 +1095,9 @@ def test_a_scramble_is_summed_up_for_the_team_and_each_partner_by_every_ball_the
     assert (ann["name"], ann["sg"]["total"], ann["worst_shot"]["id"]) == ("Ann", 0.27, 3)
     assert (bob["name"], bob["sg"]["total"], bob["best_shot"]["id"], bob["worst_shot"]["id"]) == ("Bob", -0.01, 4, 2)
     assert "player" not in ann["best_shot"]
-    assert [(v["label"], v["round"], v["season"]) for v in ann["vs"]] == [("Fairways", 100.0, 50.0), ("Avg drive", 250, 250)]
-    assert [(v["label"], v["round"]) for v in bob["vs"]] == [("Fairways", 0.0), ("Avg drive", 230)]
+    assert [(v["label"], v["round"], v["season"]) for v in ann["vs"]] == \
+        [("Fairways", 100.0, 50.0), ("Greens", 100.0, 33.3), ("Avg drive", 250, 250)]
+    assert [(v["label"], v["round"]) for v in bob["vs"]] == [("Fairways", 0.0), ("Greens", 100.0), ("Avg drive", 230)]
 
 
 def test_a_scramble_hole_started_again_leaves_the_try_given_up_out_of_its_partners_stats(tmp_path):
@@ -1281,6 +1282,22 @@ def test_a_lone_scramble_side_with_no_roster_takes_its_partners_from_its_shots(t
         assert stats_web.summary(ro)["rounds"][0]["summary"]["sg"] == m["sg"]
 
 
+def test_a_partners_greens_are_the_shots_they_hit_at_the_green_in_regulation():
+    def row(n, par=4, **kw):
+        return {"hole": f"Hole 1, par {par}", "shot_number": n, "is_putt": 0, "lie_before": "fairway",
+                "outcome": None, "lie_after": "rough", **kw}
+    tries = lambda rows: stats_web._green_tries(rows, lambda x: x["lie_after"])
+    # The par 4's second, on the green or not; the par 3's tee shot.
+    assert tries([row(2, lie_after="green"), row(2), row(1, par=3, lie_before="tee")]) == [True, False, False]
+    # A par 5 reached in two; not one short of it then (the third's the try), nor a putt or a chip on.
+    assert tries([row(2, par=5, lie_after="green"), row(2, par=5), row(3, par=5, outcome="holed")]) == [True, True]
+    assert tries([row(3, lie_after="green"), row(2, lie_before="green", lie_after="green"),
+                  row(2, is_putt=1, lie_after="green")]) == []
+    # Where it finished or started not known: not one; out of play, a miss.
+    assert tries([row(2, lie_after=None), row(2, lie_after="penalty"), row(2, lie_before=None, lie_after="green")]) \
+        == [False]
+
+
 def test_a_team_holes_tap_in_numbered_as_the_putt_before_it_still_finishes_the_hole(tmp_path):
     path, db = _db(tmp_path)
     _team_round(db, "alternate", {h: PARS[str(h)] for h in range(1, 10)})
@@ -1327,7 +1344,29 @@ def test_an_alternate_shot_round_gives_each_partner_the_strokes_they_hit_and_a_s
     assert ann["sg"]["total"] + bob["sg"]["total"] == pytest.approx(m["sg"]["total"], abs=0.02)
     assert {ann["best_shot"]["id"], ann["worst_shot"]["id"]} <= {1, 3}
     assert {bob["best_shot"]["id"], bob["worst_shot"]["id"]} <= {2, 4}
-    assert [v["label"] for v in bob["vs"]] == []        # Bob hit no tee shot nor drive
+    # Bob hit no tee shot nor drive; the approach in regulation was his
+    assert [(v["label"], v["round"]) for v in bob["vs"]] == [("Greens", 100.0)]
+    # (its finish not read: where the team putted from next, but not past a stroke missing in between)
+    db.execute("UPDATE shots SET lie_after = NULL WHERE id = 2")
+    db.commit()
+    with stats_web.connect(path) as ro:
+        assert stats_web.summary(ro)["rounds"][0]["summary"]["players"][1]["vs"][0]["round"] == 100.0
+    db.execute("UPDATE shots SET shot_number = 5 WHERE id = 3")
+    db.commit()
+    with stats_web.connect(path) as ro:
+        assert stats_web.summary(ro)["rounds"][0]["summary"]["players"][1]["vs"] == []
+    # (nor past one missing before a tap-in conceded, which may carry the number before it or its own)
+    db.execute("UPDATE shots SET shot_number = 4, outcome = 'gimme' WHERE id = 3")
+    db.commit()
+    with stats_web.connect(path) as ro:
+        assert stats_web.summary(ro)["rounds"][0]["summary"]["players"][1]["vs"] == []
+    for n in (2, 3):
+        db.execute("UPDATE shots SET shot_number = ? WHERE id = 3", (n,))
+        db.commit()
+        with stats_web.connect(path) as ro:
+            assert stats_web.summary(ro)["rounds"][0]["summary"]["players"][1]["vs"][0]["round"] == 100.0
+    db.execute("UPDATE shots SET lie_after = 'green' WHERE id = 2")
+    db.execute("UPDATE shots SET shot_number = 3, outcome = NULL WHERE id = 3")
     # A tee ball's lie not read is where the team played on from.
     db.execute("UPDATE shots SET lie_after = NULL WHERE id = 1")
     db.commit()
