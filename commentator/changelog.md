@@ -4,6 +4,11 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.186
+
+### Stats page
+- In a round summary, fairways and greens show how many as well as the percent (like 3/9), for each partner too.
+
 ## 0.1.185
 
 ### Stats page
