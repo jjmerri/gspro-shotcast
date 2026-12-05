@@ -1560,7 +1560,7 @@ function roundSummary(r) {
   const fmt = { to_par: toPar, pct: v => v + "%", num: v => v.toFixed(2), yd: v => v + " yd" };
   const vs = m.vs.map(v => {
     const cls = v.season == null ? "" : (v.round - v.season) * v.better > 0 ? "good" : (v.round - v.season) * v.better < 0 ? "bad" : "";
-    return `<div class="card"><div class="k">${v.label}</div><div class="v ${cls}">${fmt[v.fmt](v.round)}</div><div class="sub">season ${v.season == null ? "–" : fmt[v.fmt](v.season)}</div></div>`;
+    return `<div class="card"><div class="k">${v.label}</div><div class="v ${cls}">${fmt[v.fmt](v.round)}${v.count ? ` <span class="sub">${frac(v.count)}</span>` : ""}</div><div class="sub">season ${v.season == null ? "–" : fmt[v.fmt](v.season)}</div></div>`;
   }).join("");
   const sg = m.sg ? `<p class="sub">Strokes gained this round: ${Object.entries(SG_LABELS).map(([k, label]) =>
     `${label.toLowerCase()} <b class="${m.sg[k] >= 0 ? "good" : "bad"}">${signed(m.sg[k], 1)}</b>`).join(" · ")}</p>` : "";
