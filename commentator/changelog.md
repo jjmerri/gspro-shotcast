@@ -4,6 +4,11 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.188
+
+### Booth
+- If you quit on the first tee or GSPro restarts, playing the same tee again now starts a fresh round and keeps your drive on the new card.
+
 ## 0.1.187
 
 ### Booth

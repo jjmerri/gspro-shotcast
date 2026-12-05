@@ -3951,6 +3951,165 @@ def test_no_round_starts_from_a_tee_left_on_screen_after_end_round(tmp_path):
     assert e._is_round_start(tee)
 
 
+@pytest.fixture
+async def tee_watcher(tmp_path):
+    import asyncio
+
+    from commentator.models import RoundEndEvent, RoundStartEvent
+
+    e = _log_engine(tmp_path)
+    e.cfg.screen.hud_poll_seconds = e.cfg.commentary.preshot_settle_seconds = 0
+    e.cfg.screen.send_images = e.cfg.health.enabled = e.cfg.backup.enabled = False
+    e._snap_hole = lambda hud: None
+    frames, idle = asyncio.Queue(), asyncio.Event()
+
+    class Screen:
+        last_read_seconds = last_capture_seconds = 0.0
+
+        async def read_hud_async(self, parts):
+            if "player_box" not in parts:
+                return Hud(lie="tee")
+            if frames.empty():
+                idle.set()
+            return await frames.get()
+
+    async def show(*huds):
+        idle.clear()
+        for hud in huds:
+            frames.put_nowait(hud)
+        await asyncio.wait_for(idle.wait(), 2)   # watcher has processed every frame
+        events = []
+        while not e._events.empty():
+            event = e._events.get_nowait()
+            events.append(event)
+            if isinstance(event, RoundStartEvent):
+                await e.handle_round_start(event)
+            elif isinstance(event, RoundEndEvent):
+                await e.handle_round_end(event)
+        return events
+
+    e.screen = Screen()
+    tee = Hud(player_text="MikeD E Shot 1 400 YDS", shot_number=1, score_to_par="E", to_pin="400 yards", par=4)
+    watcher = asyncio.create_task(e._watch_hud())
+    try:
+        yield e, tee, show
+    finally:
+        watcher.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await watcher
+
+
+async def test_end_round_on_the_opening_tee_then_play_the_same_tee_again(tee_watcher):
+    e, tee, show = tee_watcher
+    e.gspro.enter_course("wynn_gsp", "Wynn")
+    await show(tee, tee)
+    first = e.round
+    assert first and not first.ended
+    e.gspro.end_round()
+    await show(tee, tee, Hud())   # stale tee in the menus, then a blank loading screen
+    assert e.round is first and first.ended
+    e.gspro.enter_course("wynn_gsp", "Wynn")
+    await show(tee, tee)
+    assert not e.round.ended and e.round.uuid != first.uuid
+
+
+async def test_priming_the_log_after_the_tee_settles_does_not_repeat_the_preshot(tee_watcher, tmp_path):
+    from commentator.models import PreShotEvent
+    from commentator.sources.gspro_log import GsproLogFollower
+
+    e, tee, show = tee_watcher
+    path = tmp_path / "Player.log"
+    path.write_text("Selected Course: wynn_gsp\nLoading course Wynn\n")
+    e._follower = GsproLogFollower(str(path), e.gspro)
+    before = await show(tee, tee)
+    assert sum(isinstance(ev, PreShotEvent) for ev in before) == 1
+    e._follower._prime()
+    after = await show(tee, tee)
+    assert not any(isinstance(ev, PreShotEvent) for ev in after)
+
+
+async def test_blank_then_stale_opening_tee_does_not_restart_an_ended_round(tee_watcher):
+    from commentator.sources.gspro_log import LogEvent
+
+    e, tee, show = tee_watcher
+    e.gspro.enter_course("wynn_gsp", "Wynn")
+    await show(tee, tee)
+    first = e.round
+    e.gspro.end_round()
+    await show(Hud())
+    assert first.ended
+    await show(tee, tee, tee, tee)   # long enough to infer a course and settle again
+    assert e.round is first
+    e.gspro.apply(LogEvent("course_display", display="Wynn"))   # a logged load, even without a selection
+    await show(tee, tee)
+    assert not e.round.ended and e.round.uuid != first.uuid
+
+
+@pytest.mark.parametrize("yards", [400, 410], ids=["same-tee", "different-tee"])
+async def test_tee_on_a_new_course_entry_waits_for_the_closing_round(tee_watcher, yards):
+    import asyncio
+    from dataclasses import replace
+
+    from commentator.models import PreShotEvent, RoundStartEvent
+    from commentator.sources.gspro_log import LogEvent
+
+    e, tee, show = tee_watcher
+    e.gspro.apply(LogEvent("course", course="wynn_gsp"))
+    await show(tee, tee)
+    first = e.round
+    next_tee = replace(tee, player_text=f"MikeD E Shot 1 {yards} YDS", to_pin=f"{yards} yards")
+    shot = asyncio.get_running_loop().create_future()
+    e._shot_tasks.add(shot)
+    e.gspro.end_round()
+    e._check_log_round()
+    closing = asyncio.create_task(e.handle_round_end(e._events.get_nowait()))
+    try:
+        await asyncio.sleep(0)   # End Round is waiting for the in-flight shot
+        assert first.closing and not first.ended
+        e.gspro.apply(LogEvent("course", course="wynn_gsp"))
+        during = await show(next_tee, next_tee)
+        assert not any(isinstance(ev, (RoundStartEvent, PreShotEvent)) for ev in during)
+        assert e.round is first and not first.ended
+    finally:
+        shot.set_result(None)
+        await closing
+    assert first.ended
+    after = await show(next_tee, next_tee, next_tee, next_tee)
+    assert [(type(ev), ev.hud.to_pin) for ev in after if isinstance(ev, (RoundStartEvent, PreShotEvent))] == [
+        (RoundStartEvent, next_tee.to_pin), (PreShotEvent, next_tee.to_pin)]
+    assert not e.round.ended and e.round.uuid != first.uuid
+
+
+async def test_course_entry_after_a_failed_close_retries_the_tee_at_the_deadline(tee_watcher, monkeypatch):
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from commentator.models import PreShotEvent
+
+    e, tee, show = tee_watcher
+    e.gspro.enter_course("wynn_gsp", "Wynn")
+    await show(tee, tee)
+    first = e.round
+    monkeypatch.setattr(e, "_log_name_summary", Mock(side_effect=RuntimeError("summary failed")))
+    e.gspro.end_round()
+    with pytest.raises(RuntimeError, match="summary failed"):
+        await show(Hud())
+    assert e._round_end_queued and not first.ended and not first.closing
+
+    e.gspro.enter_course("wynn_gsp", "Wynn")
+    fresh = replace(tee, player_text="MikeD E Shot 1 410 YDS", to_pin="410 yards")
+    await show(fresh, fresh)
+    assert e.round is first
+
+    # The same tee after a quiet gap qualifies as a restart even though the old round never closed.
+    e.cfg.commentary.round_restart_idle_seconds = e.cfg.commentary.wrap_wait_seconds
+    monotonic = time.monotonic
+    monkeypatch.setattr(time, "monotonic", lambda: monotonic() + e.cfg.commentary.wrap_wait_seconds + 2)
+    after = await show(fresh, fresh)
+    assert any(isinstance(ev, PreShotEvent) and ev.hud.to_pin == fresh.to_pin for ev in after)
+    assert not e.round.ended and e.round.uuid != first.uuid
+
+
 def test_booth_started_mid_round_joins_it_without_an_opener(tmp_path):
     e = _log_engine(tmp_path)
     tee = Hud(player_text="MikeD E Shot 1 400 YDS", shot_number=1, score_to_par="E", to_pin="400 yards")
