@@ -321,7 +321,8 @@ def main(argv=None):
     parser.add_argument("--recording", type=Path)
     parser.add_argument("--holes", choices=["1-9"])
     parser.add_argument("--setup-at", nargs=3, type=float, metavar=("PLAYERS", "MATCH", "LOAD"))
-    parser.add_argument("--session-start", type=float, help="default: rec-YYYYMMDD-HHMMSS in local time")
+    parser.add_argument("--session-start", type=float, metavar="EPOCH",
+                        help="if omitted, interpret rec-YYYYMMDD-HHMMSS in this machine's local time")
     parser.add_argument("--video-offset", type=float, help="seconds to add to DB time minus recording epoch")
     parser.add_argument("--game-crop", help="game viewport W:H:X:Y inside the recorded frame")
     args = parser.parse_args(argv)

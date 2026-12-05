@@ -13,8 +13,19 @@ import pytest
 
 from commentator.round_file import tracks
 from commentator.sources.gspro_log import build_state, parse_events
+from commentator.store import Store
 from tools import fake_gspro_replay as replay
 from tools import fake_gspro_round as driver
+
+
+def test_child_overrides_both_proxy_bypass_lists_and_removes_proxies(monkeypatch, tmp_path):
+    proxies = ["http_proxy", "https_proxy", "all_proxy"]
+    for key in [*proxies, "no_proxy"]:
+        monkeypatch.setenv(key, "inherited")
+        monkeypatch.setenv(key.upper(), "inherited")
+    env = replay.replay_env(tmp_path)
+    assert env["no_proxy"] == env["NO_PROXY"] == "*"
+    assert not any(key.lower() in proxies for key in env)
 
 
 def test_timeline_includes_stream_delay_and_keeps_rest_independent_of_idle_time():
@@ -73,14 +84,43 @@ def test_log_tape_counts_a_retee_and_a_gimme_without_phantom_fires():
     assert state.fires == 2 and state.penalties(0) == 1 and state.hole_scores == {(1, 0): 4}
     with pytest.raises(ValueError, match="not a fire"):
         replay.fire_lines(b | {"outcome": "gimme"})
-    assert "ActivePlayer" not in "\n".join(replay.result_lines(b, entry | {"Hole": 3}, True, None))
+    withheld = replay.result_lines(b, entry | {"Hole": 4}, True, None)
+    assert [event.kind for event in parse_events("\n".join(withheld))] == ["all_holed_out"]
     end, layout = parse_events("\n".join(replay.completion(SimpleNamespace(pars=dict.fromkeys(range(1, 10), 4)))))
     assert end.kind == "round_complete" and layout.active == [True] * 9
 
 
-def test_replay_rejects_staging_before_reading_private_inputs():
+@pytest.mark.parametrize(("slot", "stroke"), [("s", 2), (None, 3)])
+def test_gimme_at_wrong_stroke_or_without_slot_is_a_mismatch(tmp_path, slot, stroke):
+    path = tmp_path / "season.db"
+    with contextlib.closing(Store(str(path))) as store:
+        store.db.execute("""INSERT INTO round_slots (round_uuid,slot_id,seat,name,player,matched_by)
+                            VALUES ('r','s',1,'B','B','booth')""")
+        store.db.execute("""INSERT INTO shots
+            (record_uuid, session_id, ts, slot_id, player, hole, shot_number, outcome, is_putt)
+            VALUES ('r', ?, 10, ?, 'B', 'Hole 1', ?, 'gimme', 1)""", (store.session_id, slot, stroke))
+        store.db.commit()
+    nine = SimpleNamespace(course="Test", markers={}, scores={}, slots=[dict(seat=1, name="B", player="B")],
+                           shots=[dict(id=9, seat=1, player="B", hole="Hole 1", shot_number=3, outcome="gimme", is_putt=1)])
+    problems = replay.compare(nine, path, "r", {})["mismatches"]
+    assert any(p["check"].startswith("gimme") and p["expected"] == 1 and p["observed"] == 0
+               and p["hole"] == 1 and p["seat"] == 1 for p in problems)
+    assert any(p["check"] == "row/putt totals" for p in problems) == (slot is None)
+
+
+@pytest.mark.parametrize(("lie", "putter", "putts"), [("fringe", 1, 1), ("green", 0, 2), (None, 1, 2)])
+def test_team_card_putts_use_start_lie_and_count_concession_once(lie, putter, putts):
+    swing = dict(hole="Hole 1", shot_number=2, lie_before=lie, lie_after="green", is_putt=putter, outcome="conceded")
+    gimme = swing | dict(shot_number=3, lie_before="green", is_putt=1, outcome="gimme")
+    for shots in ([swing], [swing, gimme], [swing | {"outcome": None}]):
+        assert replay.team_card_putts(SimpleNamespace(shots=shots, scores={1: 3})) == putts
+
+
+def test_replay_rejects_staging_before_reading_private_inputs(capsys):
     with pytest.raises(SystemExit):
-        driver.main(["--mode", "staging", "--replay-round", "missing.db", "record"])
+        driver.main(["--mode", "staging", "--replay-round", "missing.db", "record", "--recording", "recording",
+                     "--holes", "1-9", "--setup-at", "1", "2", "3"])
+    assert "recorded replay is local only" in capsys.readouterr().err
 
 
 @pytest.mark.slow

@@ -32,12 +32,12 @@ from tools.fake_gspro_round import (
 )
 
 NINE = range(1, 10)
-CARD_ONLY = 4
+CARD_ONLY = 5
 
 
 def hole_no(label):
     if not (m := re.match(r"Hole (\d+)\b", label or "")):
-        raise ValueError(f"unrecognized hole label: {label!r}")
+        raise ValueError("unrecognized hole label")
     return int(m[1])
 
 
@@ -50,7 +50,7 @@ class Nine:
     scores: dict[int, int]
     pars: dict[int, int]
     pins: dict[int, tuple[float, float, float]]
-    markers: dict[int, tuple[float, float, float, float]]
+    markers: dict[int, tuple[float, float, float, float] | None]
     started: float
 
 
@@ -80,14 +80,15 @@ def load_nine(db, rid):
         for s in shots:
             if s["seat"] is None or s["mulligan"] or (s["outcome"] != "gimme" and
                     (not s["ball_speed"] or s["start_x"] is None or s["end_x"] is None or not s["rest_ts"])):
-                raise ValueError(f"cannot reconstruct {s['hole']} stroke {s['shot_number']} from recorded track")
+                raise ValueError(f"cannot reconstruct hole {hole_no(s['hole'])}, seat {s['seat']} from recorded track")
         pins = {h: (x, y, z) for h, x, y, z in c.execute("""SELECT hole,pin_x,pin_y,pin_z FROM hole_layouts
             WHERE session_id=? AND course=? AND ts BETWEEN ? AND ? ORDER BY ts""",
             (rec["session_id"], rec["course"], rec["started_at"], rec["ended_at"] + 5))}
-        # Course maps are cached across rounds. Compare only known marker pairs, not the artwork.
-        markers = {h: (bx, by, px, py) for h, bx, by, px, py in c.execute("""
-            SELECT hole,ball_x,ball_y,pin_x,pin_y FROM hole_images WHERE course=? AND hole BETWEEN 1 AND 9
-            AND pin_x IS NOT NULL AND ball_x IS NOT NULL AND ts <= ? ORDER BY ts""", (rec["course"], rec["ended_at"]))}
+        # An older cached map is not evidence of the tee/pin positions in this recording.
+        markers = {h: tuple(xy) if current and None not in xy else None for h, current, *xy in c.execute("""
+            SELECT hole,session_id=? AND ts BETWEEN ? AND ?,ball_x,ball_y,pin_x,pin_y
+            FROM hole_images WHERE course=? AND hole BETWEEN 1 AND 9 AND ts <= ? ORDER BY ts""",
+            (rec["session_id"], rec["started_at"], rec["ended_at"], rec["course"], rec["ended_at"]))}
         return Nine(rec["course"], rec["folder"], slots, shots, scores, pars, pins, markers, rec["started_at"])
 
 
@@ -209,12 +210,35 @@ def fixture_model():
             thread.join()
 
 
+def replay_env(work):
+    env = {k: v for k, v in os.environ.items() if k.lower() not in {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}}
+    env.pop(cloud.PREVIEW_ENV, None)
+    return {**env, "HOME": str(work), "LOCALAPPDATA": str(work), "NO_PROXY": "*", "no_proxy": "*",
+            cloud.EXPECT_ENV: "self-hosted"}
+
+
+def team_card_putts(nine):
+    total = 0
+    for h, score in nine.scores.items():
+        shots = [s for s in nine.shots if hole_no(s["hole"]) == h]
+        swings = [s for s in shots if s["outcome"] != "gimme"]
+        green = sum(s["lie_before"] == "green" or (s["lie_before"] is None and bool(s["is_putt"])) for s in swings)
+        total += green
+        # The replay has no pickups. Count strokes on the card beyond the last swing once
+        # the ball reached the green, even if the source never materialized a gimme row.
+        last = max(swings, key=lambda s: s["shot_number"])
+        if (green or any(s["is_putt"] for s in swings) or last["lie_after"] == "green"
+                or last["outcome"] == "conceded" or any(s["outcome"] == "gimme" for s in shots)):
+            total += max(0, score - last["shot_number"])
+    return total
+
+
 def compare(nine, db, rid, ids):
     problems = []
 
-    def check(label, wanted, got):
+    def check(label, wanted, got, **location):
         if wanted != got:
-            problems.append(f"{label}: expected {wanted}, observed {got}")
+            problems.append(dict(check=label, expected=wanted, observed=got, **location))
 
     def name(s):
         return " ".join(s.casefold().split()) if s else s
@@ -230,7 +254,7 @@ def compare(nine, db, rid, ids):
         try:
             return hole_no(label)
         except ValueError:
-            return label  # report an unreadable stored hole alongside the expected one
+            return None
 
     actual = {key: (seat, player, observed_hole(h), n, putt, out, mul)
               for seat, player, h, n, putt, out, mul, key in played if key}
@@ -238,35 +262,37 @@ def compare(nine, db, rid, ids):
     for s in nine.shots:
         if s["id"] in ids:
             h, n = hole_no(s["hole"]), s["shot_number"]
-            check(f"hole {h} swing {n} (seat, player, hole, stroke, putt, outcome, mulligan)",
+            check(f"swing {n} (seat, player, hole, stroke, putt, outcome, mulligan)",
                   (s["seat"], s["player"], h, n, s["is_putt"], s["outcome"], 0),
-                  actual.get(ids[s["id"]]))
-    for label, field in (("shot rows", None), ("putts (including gimmes)", "is_putt"), ("gimmes", "gimme")):
-        want = Counter((s["player"], hole_no(s["hole"])) for s in nine.shots
-                       if not field or (s["outcome"] == "gimme" if field == "gimme" else s[field]))
-        got = Counter((p, observed_hole(h)) for _, p, h, _, putt, out, mul, _ in played
-                      if not mul and (not field or (out == "gimme" if field == "gimme" else putt)))
-        for key in want.keys() | got.keys():
-            check(f"{label}, {key}", want[key], got[key])
+                  actual.get(ids[s["id"]]), hole=h, seat=s["seat"])
+    want = Counter((s["seat"], s["player"], hole_no(s["hole"]), s["shot_number"])
+                   for s in nine.shots if s["outcome"] == "gimme")
+    got = Counter((seat, p, observed_hole(h), n) for seat, p, h, n, _, out, mul, _ in played
+                  if not mul and out == "gimme")
+    for key in want.keys() | got.keys():
+        seat, player, h, n = key
+        check(f"gimme stroke {n} for {player}", want[key], got[key], hole=h, seat=seat)
     cards = rows(db, """SELECT format,players,holes,holes_played,complete,gross,scores,hole_pars,putts FROM rounds
                         WHERE round_uuid=?""", (rid,))
     check("number of team cards", 1, len(cards))
     for fmt, players, holes, finished, complete, gross, scores, pars, putts in cards:
         check("team card", ("alternate", sorted(s["player"] for s in nine.slots), 9, 9, 1, sum(nine.scores.values())),
               (fmt, sorted(json.loads(players or "[]")), holes, finished, complete, gross))
-        check("team card putts", sum(s["is_putt"] for s in nine.shots), putts)
+        check("team card putts", team_card_putts(nine), putts)
         for label, expected, data in (("score", nine.scores, scores), ("par", nine.pars, pars)):
             got = {int(h): v for h, v in json.loads(data or "{}").items()}
             for h in expected.keys() | got.keys():
-                check(f"hole {h} {label}", expected.get(h), got.get(h))
+                check(label, expected.get(h), got.get(h), hole=h)
     check("aired local commentary", True, bool(rows(db, """SELECT 1 FROM lines WHERE record_uuid=?
           AND kind='shot' AND aired_at IS NOT NULL LIMIT 1""", (rid,))))
     markers = {h: xy for h, *xy in rows(db, """SELECT hole,ball_x,ball_y,pin_x,pin_y FROM hole_images
         WHERE course=? AND hole BETWEEN 1 AND 9""", (nine.course,))}
     for h, expected in nine.markers.items():
+        if expected is None:
+            continue
         got = markers.get(h)
         if got is None or any(v is None or abs(v - e) > 0.02 for e, v in zip(expected, got)):
-            problems.append(f"hole {h} tee minimap (2% tolerance): expected {expected}, observed {got}")
+            check("tee minimap (2% tolerance)", expected, got, hole=h)
     totals = {}
     for s in nine.slots:
         seat = s["seat"]
@@ -274,9 +300,12 @@ def compare(nine, db, rid, ids):
         got = [x for x in played if x[0] == seat and not x[6]]
         totals[seat] = {"expected_rows_putts": [len(expected), sum(x["is_putt"] for x in expected)],
                         "actual_rows_putts": [len(got), sum(x[4] for x in got)]}
+        check("row/putt totals", totals[seat]["expected_rows_putts"], totals[seat]["actual_rows_putts"], seat=seat)
+    unchecked = sum(x is None for x in nine.markers.values())
     return {"mismatches": problems, "by_seat": totals, "expected_scores": nine.scores,
             "observed_scores": [json.loads(c[6] or "{}") for c in cards], "file_matches": len(actual),
-            "tee_maps": sorted(markers)}
+            "tee_maps": sorted(markers), "markers_checked": len(nine.markers) - unchecked,
+            "markers_unchecked": unchecked}
 
 
 def play_nine(work, inputs, db, src, nine, epoch, args, cmd, env):
@@ -297,19 +326,14 @@ def play_nine(work, inputs, db, src, nine, epoch, args, cmd, env):
     publish(dat, b"[]")
     players, match, load = args.setup_at
     show_at(players, "PLAYERS")
-    card_read = False
+    ocr_score = None
     began = time.monotonic()
     with output.open("w") as transcript, contextlib.ExitStack() as held:
         proc = start_booth(work, cmd, env, transcript)
         held.callback(stop_booth, proc)
 
         def wait(label, probe, seconds=90):
-            try:
-                return wait_for(proc, output, f"{label} at {state}", probe, seconds)
-            except TimeoutError as exc:
-                last = output.read_text(errors="replace").splitlines()[-1:]
-                exc.add_note(f"Last booth observation: {last}; {len(entries)} file strokes published")
-                raise
+            return wait_for(proc, output, f"{label} at {state}", probe, seconds)
 
         def logged(text):
             return text in output.read_text(errors="replace")
@@ -327,7 +351,7 @@ def play_nine(work, inputs, db, src, nine, epoch, args, cmd, env):
             h, n = hole_no(s["hole"]), s["shot_number"]
             times = frame_times(s["ts"], s["rest_ts"], epoch, args.video_offset or 0)
             last = i + 1 == len(swings) or hole_no(swings[i + 1]["hole"]) != h
-            label = f"hole {h} shot {n}"
+            label = f"hole {h} seat {s['seat']} shot {n}"
             show_at(times["address"], f"{label} address", moving=bool(s["is_putt"]))
             if i == 0:
                 [(rid,)] = wait("opening tee", lambda: rows(db, """SELECT uuid FROM round_records
@@ -348,27 +372,38 @@ def play_nine(work, inputs, db, src, nine, epoch, args, cmd, env):
                 show_at(times["card"], f"hole {h} scorecard")
                 time.sleep(6)  # card reread interval >5 s
                 if h == CARD_ONLY:
-                    # Don't mistake a shot estimate (or a later card reread) for this OCR fallback.
+                    # Observe the read now, independently of the score eventually stored.
                     try:
-                        wait("withheld hole score from card OCR", lambda: re.search(
-                            rf"Round \d+ scorecard: .*?\b{h}: {nine.scores[h]}\b", output.read_text(errors="replace")), 15)
-                        card_read = True
-                    except TimeoutError as exc:
-                        print(exc, flush=True)  # keep playing; this is a finding, not a synchronization failure
+                        read = wait("withheld hole score from card OCR", lambda: re.search(
+                            rf"Round \d+ scorecard: .*?\b{h}: (\d+)\b", output.read_text(errors="replace")), 15)
+                        ocr_score = int(read[1])
+                    except TimeoutError:
+                        pass  # reported below as a missing OCR score; still check the stored card
                 print(f"Hole {h}: played through shot {n}", flush=True)
         append(log, *completion(nine))
         wait("finished nine", lambda: rows(db, """SELECT 1 FROM round_records r JOIN rounds ON round_uuid=r.uuid
              WHERE uuid=? AND state='finished'""", (rid,)))
     minutes = (time.monotonic() - began) / 60
     report = compare(nine, db, rid, ids)
-    if not card_read:
-        report["mismatches"].append(f"hole {CARD_ONLY}: withheld log score not confirmed by scorecard OCR")
-    report.update(round=rid, minutes=minutes, fires=len(swings), card_only_hole_read=card_read)
     problems = report["mismatches"]
-    print(f"{minutes:.2f} minutes per nine; {len(swings)} fires; {len(problems)} mismatches.", flush=True)
-    (work / "result.json").write_text(json.dumps(report, indent=2))
+    if ocr_score != nine.scores[CARD_ONLY]:
+        problems.append(dict(check="withheld score OCR", hole=CARD_ONLY, expected=nine.scores[CARD_ONLY], observed=ocr_score))
+    for h in re.findall(r"the scorecard read \d+ on hole (\d+) for .*?, GSPro's log says \d+; keeping the log's",
+                        output.read_text(errors="replace")):
+        problems.append(dict(check="scorecard disagreed with tape", hole=int(h)))
+    cards = report["observed_scores"]
+    stored = cards[0].get(str(CARD_ONLY)) if len(cards) == 1 else None
+    report.update(round=rid, minutes=minutes, fires=len(swings), withheld_hole=CARD_ONLY,
+                  ocr_read=ocr_score, stored_score=stored)
+    result = work / "result.json"
+    result.write_text(json.dumps(report, indent=2))
+    print(f"Hole {CARD_ONLY}: OCR read {ocr_score if ocr_score is not None else 'missing'}; "
+          f"stored score {stored if type(stored) is int else 'missing'}.", flush=True)
+    summary = f"{minutes:.2f} minutes per nine; {len(swings)} fires; {len(problems)} mismatches"
     if problems:
-        raise AssertionError("Recorded truth differs:\n" + "\n".join(problems) + f"\nSee {output}")
+        locations = {" ".join(f"{k} {p[k]}" for k in ("hole", "seat") if type(p.get(k)) is int) for p in problems}
+        raise AssertionError(f"{summary} ({', '.join(sorted(loc or 'round' for loc in locations))}); see {result}")
+    print(f"{summary}; see {result}", flush=True)
     return rid
 
 
@@ -390,9 +425,6 @@ def replay(args):
         raise ValueError("private work directory must be outside the checkout and source fixture directories")
     work = new_work_dir(args.work_dir)
     print(f"Private replay artifacts: {work}", flush=True)
-    env = {**os.environ, "HOME": str(work), "LOCALAPPDATA": str(work), "NO_PROXY": "127.0.0.1,localhost",
-           cloud.EXPECT_ENV: "self-hosted"}
-    env.pop(cloud.PREVIEW_ENV, None)
     league = work / "league.json"
     league.write_text(json.dumps({"teams": [{"name": "Replay", "players": [
         {"name": s["player"], "gspro_name": s["name"]} for s in nine.slots]}]}))
@@ -403,4 +435,4 @@ def replay(args):
         cfg["putt_read"] = {"enabled": True}
         config = work / "config.yaml"
         config.write_text(json.dumps(cfg))
-        return play_nine(work, work, work / "logs/season.db", src, nine, epoch, args, ["-c", str(config)], env)
+        return play_nine(work, work, work / "logs/season.db", src, nine, epoch, args, ["-c", str(config)], replay_env(work))
