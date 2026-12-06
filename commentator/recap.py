@@ -61,7 +61,7 @@ def footage(reels: dict[str, dict], team_reel: dict[str, str], players: dict[str
     key): team -> {key, moments, ats}. A reel two teams share (one round, a side each) gives each the
     shots its players hit; one of a single team's, all of them (a name the league file spells
     differently still counts) but another team's players' (a round shared that the other team has
-    since played again). `ats`: where every moment of the reel starts, for where a clip has to end.
+    since played again). `ats`: where every moment of the reel starts (and a paired one's putt), for where a clip has to end.
     `finish`: the round's last shot, cut on its own (highlights._finish), when it's the team's."""
     shared = {k for k in team_reel.values() if list(team_reel.values()).count(k) > 1}
     out: dict[str, dict] = {}
@@ -71,7 +71,9 @@ def footage(reels: dict[str, dict], team_reel: dict[str, str], players: dict[str
             continue
         names = {p.casefold() for p in players.get(team, [])}
         others = {p.casefold() for t, ps in players.items() if t != team for p in ps} - names
-        moments = [m for m in reel["moments"] if isinstance(m, dict) and isinstance(m.get("at"), (int, float))
+        # (a paired moment's recap clip shows its approach alone: told as that)
+        moments = [{**m, "what": m["alone"]} if isinstance(m.get("alone"), str) else m for m in reel["moments"]
+                   if isinstance(m, dict) and isinstance(m.get("at"), (int, float))
                    and (who := str(m.get("player") or "").casefold()) not in others
                    and (key not in shared or who in names)]
         f = reel.get("finish")
@@ -79,8 +81,9 @@ def footage(reels: dict[str, dict], team_reel: dict[str, str], players: dict[str
                 and (who := str(f.get("player") or "").casefold()) not in others and (key not in shared or who in names)):
             f = None
         if moments or f:
-            out[team] = {"key": key, "moments": moments, "cuts": reel.get("cuts"), "ats": sorted(m["at"] for m in reel["moments"]
-                                                                       if isinstance(m.get("at"), (int, float))),
+            ats = sorted(a for m in reel["moments"] if isinstance(m, dict) for a in (m.get("at"), m.get("then_at"))
+                         if isinstance(a, (int, float)))
+            out[team] = {"key": key, "moments": moments, "cuts": reel.get("cuts"), "ats": ats,
                          **({"finish": f} if f else {})}
     return out
 
