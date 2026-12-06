@@ -4,6 +4,11 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.189
+
+### Stats page
+- Highlight reels play an approach that set up a birdie or eagle together with the putt that holed it, and count a close approach from 175 yards or more as a bigger moment.
+
 ## 0.1.188
 
 ### Booth
