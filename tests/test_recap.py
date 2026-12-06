@@ -158,6 +158,16 @@ def test_a_reel_two_teams_share_gives_each_its_own_players_shots():
     assert "finish" not in found["Aces"]
 
 
+def test_a_paired_moment_is_told_by_its_approach_alone():
+    reels = {"7": {"moments": [{"at": 4.0, "then_at": 16.0, "id": 1, "player": "Mike", "hole": 18, "level": 9, "bad": False,
+                                "what": "Mike stuffs it to 10 ft from 192 yd, and holes the 10 ft putt for eagle on 18",
+                                "alone": "Mike stuffs it to 10 ft from 192 yd on 18 to set up eagle"}]}}
+    found = recap.footage(reels, {"Aces": "7"}, {})["Aces"]
+    (m,) = found["moments"]
+    assert m["what"] == "Mike stuffs it to 10 ft from 192 yd on 18 to set up eagle"   # (its clip's the approach)
+    assert found["ats"] == [4.0, 16.0]   # ...stopping before the putt
+
+
 def test_a_moment_moved_or_rescored_in_its_reel_rebuilds_the_recap():
     facts = recap.week_facts(_board(), 6, "2026-12-07")
     reels = {"7": {"cuts": [[1, 12.0, None, None]], "moments": _moments(("Mike", 0, 2, False))}}

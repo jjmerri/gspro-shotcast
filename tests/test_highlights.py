@@ -135,6 +135,179 @@ def _reel(*ts):
                         for i, t in enumerate(ts, 1)]}
 
 
+def test_an_approach_that_set_up_a_birdie_shows_with_the_putt_that_holed_it():
+    def hole(start, finish, putt_from, ts=0):
+        return [shot("Ann", 18, 1, ts + 10, par=5, lie="tee", total=230),
+                shot("Ann", 18, 2, ts + 20, par=5, to_pin=start, finish=finish),
+                shot("Ann", 18, 3, ts + 30, par=5, putt=True, to_pin=putt_from, outcome="holed")]
+    shots = hole(192, 3.4, 3.4)
+    (m,) = H.pick(shots)
+    assert m["what"] == "Ann stuffs it to 10 ft from 192 yd, and holes the 10 ft putt for eagle on 18"
+    assert (m["shot"]["id"], m["then"]["shot"]["id"], m["level"]) == (shots[1]["id"], shots[2]["id"], 9)
+    assert m["then"]["post"] == H.POST_PUTT
+    # No room for both clips: the putt on its own (the bigger one), and not the approach as well.
+    one = H.PRE + H.POST_SHOT + H.CLIP_SLACK + 1
+    assert [x["shot"]["ts"] for x in H.pick(shots, seconds=one)] == [30]
+    # A short putt after it isn't worth its own clip: the two on their own, as before.
+    short = hole(192, 1.5, 1.5)
+    assert [(x["shot"]["ts"], "then" in x) for x in H.pick(short)] == [(20, False), (30, False)]
+    # From 175 yd and up, a close one is a notch bigger.
+    assert [x["level"] for x in H.pick(short)][0] == 9
+    assert [x["level"] for x in H.pick(hole(150, 1.5, 1.5))][0] == 8
+    entry = H._entry(m)
+    assert entry["then"] == {"id": shots[2]["id"], "ts": 30, "post": H.POST_PUTT, "stop": None, "must": 0.0}
+    assert entry["alone"] == "Ann stuffs it to 10 ft from 192 yd on 18 to set up eagle"
+    assert "then" not in H._entry(H.pick(short)[0])
+    # Conceded from 190 yd: the gimme's level, and the notch on top.
+    given = hole(190, 0.7, 0.7)
+    given[1]["outcome"] = "conceded"
+    assert H.pick(given[:2])[0]["level"] == H.I.approach_gimme_level(190, 2.1) + 1
+    # A personal-best drive that set up the eagle isn't an approach: no pair (and no trouble).
+    drive = [shot("Ann", 3, 1, 10, lie="tee", total=270, to_pin=280, finish=10),
+             shot("Ann", 3, 2, 20, putt=True, to_pin=10, outcome="holed")]
+    assert not any("then" in x for x in H.pick(drive, before={"Ann": {"drive": (265, 40)}}))
+
+
+def test_an_alternate_shot_pair_is_the_sides_approach_and_putt():
+    shots = [shot("Ann", 5, 1, 10, lie="tee", total=250, fmt="alternate"),
+             shot("Ben", 5, 2, 20, to_pin=180, finish=4, fmt="alternate"),
+             shot("Ann", 5, 3, 30, putt=True, to_pin=4, outcome="holed", fmt="alternate")]
+    (m,) = H.pick(shots, sides={"Ann": 0, "Ben": 0})
+    assert m["what"] == "Ben stuffs it to 12 ft from 180 yd, and Ann holes the 12 ft putt for birdie on 5"
+    assert m["then"]["shot"]["id"] == shots[2]["id"]
+    # Another side's player between them: not theirs.
+    assert not any("then" in x for x in H.pick(shots, sides={"Ann": 0, "Ben": 1}))
+    # One side on the card, its players named: anyone else's stroke is no teammate's.
+    assert any("then" in x for x in H.pick(shots, roster=["Ann", "Ben"]))
+    assert not any("then" in x for x in H.pick(shots, roster=["Ann"]))
+    assert not any("then" in x for x in H.pick(shots, roster=[]))   # (nobody's known)
+    # Whose side, or which hole, unknown: no telling who set up whose putt.
+    assert not any("then" in x for x in H.pick(shots, sides={}))
+    for s in shots:
+        s["hole"] = "par 4, 400 yards"
+    assert not any("then" in x for x in H.pick(shots, sides={"Ann": 0, "Ben": 0}))
+    # An unknown player's stroke 2 as well: whose ball was played can't be told.
+    shots = [shot("Ann", 5, 2, 20, to_pin=180, finish=4, fmt="scramble"),
+             shot(None, 5, 2, 25, to_pin=180, finish=3, fmt="scramble", picked=1),
+             shot("Ben", 5, 3, 30, putt=True, to_pin=3, outcome="holed", fmt="scramble")]
+    assert not any("then" in x for x in H.pick(shots, sides={"Ann": 0, "Ben": 0}))
+    shots[1]["player"] = "Cal"   # ...or one whose side isn't known
+    assert not any("then" in x for x in H.pick(shots, sides={"Ann": 0, "Ben": 0}))
+    shots[1]["player"], shots[1]["picked"] = None, 0   # not the ball played: no doubt
+    assert any("then" in x for x in H.pick(shots, sides={"Ann": 0, "Ben": 0}))
+    shots[1].update(player="Cal", picked=1, fmt=None)   # someone with neither side nor format known
+    assert not any("then" in x for x in H.pick(shots, sides={"Ann": 0, "Ben": 0}))
+    # A shamble: past the tee, each plays their own ball (a partner's stroke 2 is no doubt).
+    shots = [shot(p, 5, 2, ts, to_pin=180, finish=f, fmt="best_ball") for p, ts, f in (("Ann", 20, 4), ("Ben", 25, 9))]
+    shots.append(shot("Ann", 5, 3, 30, putt=True, to_pin=4, outcome="holed", fmt="best_ball"))
+    for s in shots:
+        s["shared_ball"] = 1
+    assert any("then" in x for x in H.pick(shots, sides={"Ann": 0, "Ben": 0}))
+    # ...but its tee shot's shared: Ann's par-3 tee shot only if hers was the ball picked.
+    tee = [shot("Ann", 6, 1, 40, par=3, lie="tee", to_pin=180, finish=4, fmt="best_ball"),
+           shot("Ann", 6, 2, 50, par=3, putt=True, to_pin=3, outcome="holed", fmt="best_ball")]
+    for s in tee:
+        s["shared_ball"] = 1
+    assert not any("then" in x for x in H.pick(tee, sides={"Ann": 0}))
+    tee[0]["picked"] = 1
+    assert any("then" in x for x in H.pick(tee, sides={"Ann": 0}))
+    for s in tee:   # ...and a ball shared in no format known: no telling which it was
+        s["fmt"] = None
+    tee[0]["picked"] = None
+    assert not any("then" in x for x in H.pick(tee, sides={"Ann": 0}))
+    # Formats at odds on a hole: no telling whose ball the putt was.
+    shots = [shot(None, 5, 1, 10, lie="tee", total=250, fmt="scramble", picked=0),
+             shot("Ann", 5, 2, 20, to_pin=185, finish=8 / 3, fmt="shamble"),
+             shot("Ben", 5, 3, 30, putt=True, to_pin=8, outcome="holed", fmt="shamble")]
+    shots[0]["hole"] = "par 4, 400 yards"
+    assert not any("then" in x for x in H.pick(shots, sides={"Ann": 0, "Ben": 0}))
+    # A teammate's stroke with no format recorded still counts against a scramble's.
+    shots = [shot("Ann", 5, 2, 20, to_pin=180, finish=4, fmt="scramble"),
+             shot("Cal", 5, 2, 25, to_pin=180, finish=3, picked=1),
+             shot("Ben", 5, 3, 30, putt=True, to_pin=3, outcome="holed", fmt="scramble")]
+    assert not any("then" in x for x in H.pick(shots, sides={"Ann": 0, "Ben": 0, "Cal": 0}))
+    shots[1].update(fmt="scramble", shot_number=None, ts=15)   # ...as does one with no stroke number
+    assert not any("then" in x for x in H.pick(shots, sides={"Ann": 0, "Ben": 0, "Cal": 0}))
+    shots[1]["player"] = None   # ...whoever's
+    assert not any("then" in x for x in H.pick(shots, sides={"Ann": 0, "Ben": 0}))
+    shots[1].update(player="Cal", shot_number=2, hole="par 4, 400 yards")   # ...or one on a hole not known
+    assert not any("then" in x for x in H.pick(shots, sides={"Ann": 0, "Ben": 0, "Cal": 0}))
+    shots[0]["fmt"] = None   # (its format, too, could be any hole's: Ann's own putt still no pair)
+    shots[2].update(fmt=None, player="Ann")
+    assert not any("then" in x for x in H.pick(shots, sides={"Ann": 0, "Ben": 0, "Cal": 0}))
+    for s in shots:   # ...nor, with no hole known, a player's own approach and putt
+        s["hole"] = "par 4, 400 yards"
+    shots[1]["fmt"] = "scramble"
+    assert not any("then" in x for x in H.pick(shots, sides={"Ann": 0, "Ben": 0, "Cal": 0}))
+    # ...and so does one when the player's tee shot went unmarked.
+    shots = [shot("Ann", 5, 1, 10, lie="tee", total=250),
+             shot("Ann", 5, 2, 20, to_pin=180, finish=3, fmt="scramble"),
+             shot("Ben", 5, 2, 25, to_pin=180, finish=4, fmt="scramble", picked=1),
+             shot("Ann", 5, 3, 30, putt=True, to_pin=4, outcome="holed", fmt="scramble")]
+    assert not any("then" in x for x in H.pick(shots, sides={"Ann": 0, "Ben": 0}))
+    shots[1]["fmt"] = shots[3]["fmt"] = None   # (Ann's strokes all unmarked, her partner's a scramble's)
+    assert not any("then" in x for x in H.pick(shots, sides={"Ann": 0, "Ben": 0}))
+    shots[2]["player"] = None   # ...or an unknown player's
+    assert not any("then" in x for x in H.pick(shots[1:]))
+    shots[2]["player"] = "Cal"   # ...or one with no side
+    assert not any("then" in x for x in H.pick(shots[1:], sides={"Ann": 0}))
+    # A discarded, unknown player's tee shot the hole's only sign of a scramble: still one.
+    shots = [shot(None, 8, 1, 10, lie="tee", total=250, fmt="scramble", picked=0),
+             shot("Ann", 8, 2, 20, to_pin=180, finish=4),
+             shot("Ben", 8, 2, 25, to_pin=180, finish=3, picked=1),
+             shot("Ann", 8, 3, 30, putt=True, to_pin=3, outcome="holed")]
+    assert not any("then" in x for x in H.pick(shots))
+    # A shamble's tee shot unmarked, but her partner's shows the ball was shared off the tee.
+    tee = [shot("Ann", 7, 1, 40, par=3, lie="tee", to_pin=180, finish=4),
+           shot("Ben", 7, 1, 45, par=3, lie="tee", to_pin=180, finish=3, fmt="best_ball", picked=1),
+           shot("Ann", 7, 2, 50, par=3, putt=True, to_pin=3, outcome="holed", fmt="best_ball")]
+    tee[1]["shared_ball"] = tee[2]["shared_ball"] = 1
+    assert not any("then" in x for x in H.pick(tee, sides={"Ann": 0, "Ben": 0}))
+    for s in tee:   # ...or a shamble's recorded as such with no shared mark
+        s.update(fmt="shamble", shared_ball=0)
+    assert not any("then" in x for x in H.pick(tee, sides={"Ann": 0, "Ben": 0}))
+
+
+def test_a_paired_moments_putt_is_cut_right_after_it():
+    s3 = FakeS3(_stream(60))
+    reel = _reel(1020, 1150)
+    reel["moments"][0]["then"] = {"id": 9, "ts": 1100, "post": 12.0}
+    H.sync(s3, "b", "", {7: reel}, clock=lambda: 1300)
+    pl = s3.objects[ROOT + "reels/7/reel.m3u8"].decode()
+    assert [ln.split("/")[1] for ln in pl.splitlines() if ln.startswith("s1/")] == \
+        [f"stream{i}.ts" for i in [5, 6, 7, 25, 26, 27, 38, 39, 40]]
+    entry = json.loads(s3.objects[ROOT + "reels.json"])["reels"]["7"]
+    assert [m["at"] for m in entry["moments"]] == [4.0, 26.0] and entry["duration"] == 36.0   # one moment for both
+    assert entry["moments"][0]["then_at"] == 16.0   # (where a recap of the approach alone stops)
+    reel["moments"][0]["then"]["post"] = 20.0   # the putt's clip longer: cut again
+    assert H.sync(s3, "b", "", {7: reel}, clock=lambda: 1300)["added"] == 1
+    reel["moments"][0]["then"]["ts"] = 1120   # the putt's elsewhere: cut again
+    assert H.sync(s3, "b", "", {7: reel}, clock=lambda: 1300)["added"] == 1
+    reel["moments"][0]["alone"] = "said again"   # the same cut: its words redone
+    assert H.sync(s3, "b", "", {7: reel}, clock=lambda: 1300)["added"] == 0
+    assert json.loads(s3.objects[ROOT + "reels.json"])["reels"]["7"]["moments"][0]["alone"] == "said again"
+    # Another moment between the approach and its putt: played after the putt, a part of its own.
+    between = _reel(1020, 1060)
+    between["moments"][0]["then"] = {"id": 9, "ts": 1100, "post": 12.0}
+    H.sync(s3, "b", "", {8: between}, clock=lambda: 1300)
+    pl = s3.objects[ROOT + "reels/8/reel.m3u8"].decode()
+    assert [ln.split("/")[1] for ln in pl.splitlines() if ln.startswith("s1/")] == \
+        [f"stream{i}.ts" for i in [5, 6, 7, 25, 26, 27, 15, 16, 17]]
+    assert [m["at"] for m in json.loads(s3.objects[ROOT + "reels.json"])["reels"]["8"]["moments"]] == [4.0, 28.0]
+    # ...even one that starts in the putt's first segment.
+    between = _reel(1020, 1101)
+    between["moments"][0]["then"] = {"id": 9, "ts": 1103, "post": 12.0}
+    H.sync(s3, "b", "", {10: between}, clock=lambda: 1300)
+    first, other = json.loads(s3.objects[ROOT + "reels.json"])["reels"]["10"]["moments"]
+    assert first["then_at"] < other["at"]
+    # ...and so when the putt's clip runs on from the approach's.
+    near = _reel(1020, 1028)
+    near["moments"][0].update(post=21.0, then={"id": 9, "ts": 1036, "post": 12.0})
+    H.sync(s3, "b", "", {9: near}, clock=lambda: 1300)
+    pl = s3.objects[ROOT + "reels/9/reel.m3u8"].decode()
+    assert pl.count("#EXT-X-DISCONTINUITY") == 1
+
+
 def test_a_reel_is_cut_from_the_stream_with_a_break_between_moments():
     s3 = FakeS3(_stream(60))   # 240 s from 1000
     assert H.sync(s3, "b", "", {7: _reel(1020, 1026, 1150)}, clock=lambda: 1300) == {"kept": 1, "added": 1, "removed": 0}

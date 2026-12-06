@@ -22,7 +22,7 @@ import bisect
 import json
 import re
 from dataclasses import dataclass
-from typing import Literal
+from typing import Callable, Literal
 
 from shotcast_scoring import excitement as I
 
@@ -55,6 +55,8 @@ REST_MAX = 60.0           # (a rest_ts further after its shot than this is none)
 REACTION_SECONDS = 30.0   # a reaction (logged with no shot) is to the last shot this recently before it
 FLIGHT_SECONDS = 15.0     # ...and a flight line to the one this recently
 CLOSE_FROM_YARDS, CLOSE_FEET = 100.0, 15.0          # the booth's close_approach_* defaults
+LONG_APPROACH_YARDS = 175.0   # an approach stopped that close from this far out is a notch bigger
+PAIR_BONUS = 0.5          # an approach that set up a birdie or better, with the putt that holed it, as one
 BIG_DRIVE_YARDS = 300.0   # a round's longest drive from here is a moment
 SHORT_MISS_FEET = 4.0     # a putt missed from inside this is a bad moment
 OFFLINE_MISS_YARDS = 45.0  # ...and a full shot this far off line
@@ -185,6 +187,7 @@ def _good(s: dict, par: int | None, hole: int | None, longest: dict | None) -> t
         level = I.stuffed_level(feet)
         if s["outcome"] == "conceded" or (s["gimme_yards"] and finish <= s["gimme_yards"]):
             level = max(level, I.approach_gimme_level(start, feet))
+        level += start >= LONG_APPROACH_YARDS
         return level, f"{who} stuffs it to {max(1, round(feet))} ft from {round(start)} yd{on}", POST_SHOT
     if start and (s["outcome"] == "conceded" or (s["gimme_yards"] and finish <= s["gimme_yards"])):
         level = I.short_game_gimme_level(start, lie, feet)
@@ -353,19 +356,101 @@ def _post(post: float, at: dict, last: dict, talk: tuple | None, timing: Timing 
     return {"post": rel(end), "stop": None if stop is None else rel(max(stop, must)), "must": rel(must)}
 
 
+def _struck(m: dict) -> set[int]:
+    """The shots a moment shows (by identity): its own, and with `then`, the putt after it."""
+    return {id(m["shot"])} | ({id(m["then"]["shot"])} if "then" in m else set())
+
+
+def _pairs(pool: list[dict], holes: list[list[dict]], longest: dict | None, side: Callable, played: list[dict]) -> list[dict]:
+    """An approach the booth rated a big one (MIN_LEVEL and up) that set up a birdie or better, and the
+    putt from beyond OK_PUTT_FEET that holed it (the next stroke: with one ball between partners, the
+    side's, whoever hit it), as one moment: the approach's clip, then the putt's (`then`), a notch more
+    than either. Picking it rules out the two on their own, and the other way round. Its `alone`: the
+    approach's own words, for a clip of it on its own (a league recap's). Never a guess: with one ball
+    between partners (as any stroke on the hole, `played`'s, anyone's, has it), two strokes of the same
+    number that could have been the one played, or a shamble's tee shot not known to be picked, and
+    there's none. `played`: the round's strokes bar mulligans and those left out, whoever's."""
+    good = {id(m["shot"]): m for m in pool if not m["bad"]}
+    runs: dict[tuple, list[dict]] = {}
+    hit: dict[tuple, int] = {}   # (side, hole, stroke): how many struck, whatever the format
+    marks: dict[int | None, tuple[set, bool]] = {}   # hole: its strokes' formats, and whether a ball was shared
+    unseen = set()   # (hole, stroke) struck by someone whose side's unknown: any of theirs could be the ball played
+    adrift = False   # a stroke struck on a hole not known: it could be any side's, on any hole
+    for s in played:
+        number = _hole(s["hole"])
+        fmts, shared = marks.get(number, (set(), False))
+        marks[number] = (fmts | {s["fmt"] or ""}, shared or bool(s["shared_ball"]))
+        adrift = adrift or number is None and s["picked"] != 0 and s["outcome"] != "gimme"
+        if s["picked"] != 0 and s["outcome"] != "gimme" and (
+                not s["player"] or s["player"] == "unknown" or side(s["player"]) is None):
+            unseen.add((number, s["shot_number"]))
+    if None in marks:   # (a stroke on a hole not known: its format could be any hole's)
+        marks = {k: (fmts | marks[None][0], shared or marks[None][1]) for k, (fmts, shared) in marks.items()}
+    for i, hole in enumerate(holes):
+        team, number = side(hole[0]["player"]), _hole(hole[-1]["hole"])
+        struck = [s for s in hole if s["outcome"] != "gimme" and s["picked"] != 0]
+        if team is not None and number is not None:
+            for s in struck:
+                hit[(team, number, s["shot_number"])] = hit.get((team, number, s["shot_number"]), 0) + 1
+        if number is None:   # (a hole not known: whose ball, in what format, can't be told)
+            continue
+        fmts, shared = marks.get(number, (set(), False))
+        if shared and fmts <= {""} or len(fmts - {""}) > 1:   # (a ball shared in no format known, or
+            # formats at odds: a shamble's, or one ball all the way?)
+            continue
+        if fmts & set(NOT_PUTT_COUNTED):
+            if team is not None:
+                runs.setdefault(("side", team, number), []).extend(struck)
+        else:   # (a shamble's too: shared off the tee, then each player's own ball)
+            runs[("hole", i)] = [s for s in struck if not ((shared or "shamble" in fmts) and s["shot_number"] == 1 and s["picked"] != 1)]
+    out = []
+    for key, run in runs.items():
+        if not run:
+            continue
+        if key[0] == "side":
+            run.sort(key=lambda s: (s["ts"] or 0, s["id"] or 0))
+            sure = lambda n: hit.get((key[1], key[2], n), 0) == 1 and not {(key[2], n), (key[2], None)} & unseen \
+                and (key[1], key[2], None) not in hit and not adrift   # (an unnumbered stroke could be any)
+        else:
+            sure = lambda n: True
+        par, number = _par(run[0]["hole"]), _hole(run[-1]["hole"])
+        for a, b in zip(run, run[1:]):
+            ma, mb = good.get(id(a)), good.get(id(b))
+            if not (ma and mb and not a["is_putt"] and b["is_putt"] and b["outcome"] == "holed" and par
+                    and a["shot_number"] and b["shot_number"] == a["shot_number"] + 1
+                    and sure(a["shot_number"]) and sure(b["shot_number"])
+                    and b["shot_number"] - par <= -1 and ma["level"] >= MIN_LEVEL
+                    and (b["to_pin_yards"] or 0) * 3 > OK_PUTT_FEET and (g := _good(a, par, number, longest))
+                    and " stuffs it " in g[1]):
+                continue
+            on = f" on {number}" if number else ""
+            name = _ordinal_score(b["shot_number"] - par)
+            putter = f"{b['player']} " if b["player"] != a["player"] else ""
+            out.append({**ma, "level": max(ma["level"], mb["level"]), "score": max(ma["score"], mb["score"]) + PAIR_BONUS,
+                        "what": f"{g[1].removesuffix(on)}, and {putter}holes the {round(b['to_pin_yards'] * 3)} ft putt"
+                                f"{f' for {name}' if name else ''}{on}",
+                        "alone": ma["what"], "then": {k: mb[k] for k in ("shot", "post", "stop", "must")}})
+    return out
+
+
 def pick(shots: list[dict], most: int = MAX_MOMENTS, sides: dict[str, int] | None = None,
          seconds: float = REEL_SECONDS,
-         before: dict[str, dict] | None = None, talk: tuple | None = None, timing: Timing = APP) -> list[dict]:
+         before: dict[str, dict] | None = None, talk: tuple | None = None, timing: Timing = APP, *,
+         roster: list[str] | None = None) -> list[dict]:
     """A round's highlight moments, in the order they happened. Picked best first (the booth's
     excitement, a notch more for a shot that set up a birdie or better; solid shots, OK_*, fill in), a
     player's next pick past the others' and a hole's next counting for a little less, so one hot hand
     or a scramble's chips on one hole don't fill it: at most `most`, two a hole, one bad one a player,
-    and no more bad ones than good. `shots` are the round's, in
+    and no more bad ones than good. An approach that set up a birdie or better can show with the putt
+    that holed it, as one moment (_pairs; its `then`: the putt's shot and clip). `shots` are the round's, in
     order (dicts with the shots table's columns); mulligans and strokes left out of the stats are skipped.
     `before`: each player's bests before the round (_bests), for a personal best to count as a big one.
     `sides`: each player's side, when the round had more than one (a team's one ball is holed by
-    whoever holed it; with a player's side unknown, nobody else's result counts for theirs)."""
+    whoever holed it; with a player's side unknown, nobody else's result counts for theirs). `roster`: with
+    no `sides`, the one side's players (none known: []): anyone else's strokes are no side's, for a
+    pair (_pairs)."""
     shots = [{**DEFAULTS, **s} for s in shots]
+    played = [s for s in shots if not s["mulligan"] and not s["left_out"]]   # (_pairs: anyone's)
     shots = [s for s in shots if not s["mulligan"] and not s["left_out"] and s["player"] and s["player"] != "unknown"]
     holes = _holes(shots)
     wet = {i for h in holes for i in _penalties(h)}
@@ -425,19 +510,22 @@ def pick(shots: list[dict], most: int = MAX_MOMENTS, sides: dict[str, int] | Non
                     post += max(0.0, s["ts"] - at["ts"])
                 pool.append({"shot": at, "level": b[0], "score": b[0] - 0.25, "what": b[1], **_post(post, at, s, talk, timing), "bad": True,
                              "hole": number if number is not None else -i})
+    pool += _pairs(pool, holes, longest, side if roster is None or sides is not None else
+                   (lambda p: 0 if p in roster else None), played)
     picked: list[dict] = []
     per_player = dict.fromkeys({m["shot"]["player"] for m in pool}, 0)   # (one with nothing to show: no say)
     per_hole: dict[int, list[dict]] = {}
     bad_by: set[str] = set()
     used = 0.0
-    clip = lambda m: timing.pre + m["post"] + timing.clip_slack
+    clip = lambda m: timing.pre + m["post"] + timing.clip_slack + (
+        timing.pre + m["then"]["post"] + timing.clip_slack if "then" in m else 0.0)
     while len(picked) < most:
         best, best_score = None, MIN_FINAL
         for m in pool:
             who, on = m["shot"]["player"], per_hole.get(m["hole"], [])
             # (a bad one only behind as many good ones: the reel's never mostly mistakes)
             if m in picked or len(on) >= 2 or (m["bad"] and (who in bad_by or len(bad_by) >= len(picked) - len(bad_by))) \
-                    or any(x["shot"] is m["shot"] for x in on) or used + clip(m) > seconds:
+                    or any(_struck(x) & _struck(m) for x in on) or used + clip(m) > seconds:
                 continue
             # (against the player with fewest: a solo round isn't held back)
             score = m["score"] - 0.75 * (per_player[who] - min(per_player.values())) - 1.0 * len(on)
@@ -551,5 +639,8 @@ def turn_shot(shots: list[dict], hole: int, want: str, timing: Timing = APP) -> 
 
 
 def entry(m: dict) -> dict:
+    then = m.get("then")
     return {"id": m["shot"]["id"], "ts": m["shot"]["ts"], "player": m["shot"]["player"], "hole": _hole(m["shot"]["hole"]),
-            "what": m["what"], "bad": m["bad"], "level": m["level"], "post": m["post"], "stop": m["stop"], "must": m["must"]}
+            "what": m["what"], "bad": m["bad"], "level": m["level"], "post": m["post"], "stop": m["stop"], "must": m["must"],
+            **({"alone": m["alone"], "then": {"id": then["shot"]["id"], "ts": then["shot"]["ts"], "post": then["post"],
+                                              "stop": then["stop"], "must": then["must"]}} if then else {})}

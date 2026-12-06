@@ -339,7 +339,9 @@ beat; then, to fill in, solid ones: a par-or-better putt from beyond 6 ft, a gre
 their best. The booth's own excitement scale picks them, with a player's or a hole's next pick
 counting for a little less so one player or one hole doesn't fill the reel, and at most one bad
 shot a player, never more bad than good: a penalty, a missed short putt, a three-putt (shown from
-its first putt), a shot far off line). Each runs on till the booth is done talking about it (its
+its first putt), a shot far off line). An approach stopped close from 175+ yd counts a notch more,
+and one the booth called a big one that set up a birdie or better shows with the putt (from beyond
+6 ft) that holed it, as one moment: the approach's clip, then the putt's. Each runs on till the booth is done talking about it (its
 call, any reaction, or with neither its flight lines; timed from when the booth logged each line as
 playing and for how long, or from its words in a round from before that), and stops before
 whatever the booth says next (the next shot's setup, a segment, banter) or the next swing; and a reel
