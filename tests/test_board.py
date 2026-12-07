@@ -245,7 +245,13 @@ def test_live_ctp_compares_with_the_week(tmp_path):
     assert "Mike's 9 feet 2 inches is still the closest this week." in far
 
 
-def test_week_board_facts_for_opener_closer_and_standings(tmp_path):
+def test_week_board_facts_for_opener_closer_and_standings(tmp_path, monkeypatch):
+    import types
+
+    from commentator.engine import week as week_mod
+
+    # Before week 6's deadline (2026-12-06), so it isn't final for its deadline passing.
+    monkeypatch.setattr(week_mod, "time", types.SimpleNamespace(strftime=lambda f: "2026-12-01"))
     league = League(LEAGUE_DATA)
     e = _engine(tmp_path, league)
     e.history.seasons, e.history.current_year = [{"year": 2026, "points_table": POINTS}], 2026
