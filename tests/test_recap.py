@@ -37,6 +37,10 @@ def test_every_team_with_footage_gets_a_moment_and_the_leaders_more_within_the_b
         [("Aces", 1, 70.0), ("Duffers", 2, 60.0), ("Hackers", 3, 50.0), ("Yips", 4, 40.0)]
     # Aces were last after week 5: a big mover.
     assert {s["team"]: s["was"] for s in facts["standings"]}["Aces"] == 4
+    # Week 5's recap, with week 6 also final: the standings week 5 left, none of week 6's points.
+    five = recap.week_facts(_board(before={"Aces": 4, "Duffers": -3, "Hackers": 0, "Yips": 2}), 5, "2026-12-07")
+    assert [(s["team"], s["points"], s["place"], s["was"]) for s in five["standings"]] == \
+        [("Duffers", 70.0, 1, None), ("Hackers", 60.0, 2, None), ("Yips", 50.0, 3, None), ("Aces", 40.0, 4, None)]
     found = {
         "Aces": {"key": "1", "moments": _moments(("Mike", 0, 2, False), ("Sarah", 30, 4, False), ("Mike", 60, 3, False),
                                                  ("Sarah", 90, 2, False)), "ats": [0, 30, 60, 90]},

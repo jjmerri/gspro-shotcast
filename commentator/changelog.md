@@ -4,6 +4,12 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.192
+
+### Stats page
+- A week's recap shows the standings as that week left them, even when a later week was due the same day.
+- The home page's league weeks link only their own recaps, not the latest one.
+
 ## 0.1.191
 
 ### Stats page

@@ -1851,6 +1851,30 @@ console.log(JSON.stringify(seen));
     assert got[5] == [4]                   # a league.json from before dates: its one week
 
 
+def test_the_home_tab_links_only_the_shown_dates_recaps():
+    import re
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("needs node")
+    page = (Path(__file__).parent.parent / "commentator" / "stats_web.html").read_text(encoding="utf-8")
+    fns = "".join(re.search(pat, page, re.S).group(0) for pat in (
+        r"\nconst recapList = .*?\n", r"\nconst recapBtn = .*?\n", r"\nconst weekRecaps = .*?\n};\n"))
+    recaps = {"2026-12-06-w1": {"week": 1, "end_date": "2026-12-06", "built": "a"},
+              "2026-12-06-w2": {"week": 2, "end_date": "2026-12-06", "built": "b"}}
+    script = "const esc = s => String(s);" + f"const state = {{recaps: {json.dumps(recaps)}}};" + fns + """
+const keys = h => [...h.matchAll(/data-recap="([^"]+)"/g)].map(m => m[1]);
+console.log(JSON.stringify([keys(weekRecaps({date: "2026-12-06", weeks: [{week: 1}, {week: 2}]})),
+                            weekRecaps({date: "2027-01-03", weeks: [{week: 3}, {week: 4}]}), weekRecaps(null)]));
+"""
+    got = json.loads(subprocess.run([node], input=script, capture_output=True, encoding="utf-8", check=True).stdout)
+    # Weeks 3 and 4, not recapped yet: no link, not the latest week's.
+    assert got == [["2026-12-06-w2", "2026-12-06-w1"], "", ""]
+
+
 def test_the_pages_tab_switch_leaves_a_back_entry():
     import re
     import shutil
