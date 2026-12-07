@@ -131,6 +131,53 @@ def _holes(shots: list[dict]) -> list[list[dict]]:
     return out
 
 
+def _balls(shots: list[dict]) -> list[list[dict]]:
+    """_holes, with a conceded tap-in numbered as the putt before it kept on that ball (the stroke after)."""
+    out: list[list[dict]] = []
+    last: dict[str, list[dict]] = {}
+    for h in _holes(shots):
+        p, g = last.get(h[0]["player"]), h[0]
+        if p is not None and g["outcome"] == "gimme" and _hole(p[-1]["hole"]) == _hole(g["hole"]) \
+                and p[-1]["outcome"] not in ("holed", "gimme") and g["shot_number"] and p[-1]["shot_number"] \
+                and g["shot_number"] <= p[-1]["shot_number"]:
+            p.extend(h)
+            continue
+        out.append(h)
+        last[g["player"]] = h
+    return out
+
+
+def _gross(run: list[dict]) -> int | None:
+    """A ball's strokes on its hole, its last's number (a tap-in numbered as the putt before it: one
+    more); None when that isn't known."""
+    n = run[-1]["shot_number"]
+    if not n:
+        return None
+    if len(run) > 1 and run[-1]["outcome"] == "gimme" and run[-2]["shot_number"] and n <= run[-2]["shot_number"]:
+        return run[-2]["shot_number"] + 1
+    return n
+
+
+def _team_ball(run: list[dict]) -> list[dict]:
+    """A team ball's strokes on its hole in stroke order (picks not logged: each stroke's attempts, the one
+    that finished it, conceded or holed, last; a partner's miss is often logged after it); as struck when
+    a stroke's number isn't known."""
+    if any(not s["shot_number"] for s in run):
+        return run
+    rank = {"conceded": 1, "holed": 2, "gimme": 2}
+    return sorted(run, key=lambda s: (s["shot_number"], rank.get(s["outcome"], 0), s["ts"], s["id"]))
+
+
+def _team_gross(run: list[dict]) -> int | None:
+    """A team ball's strokes on its hole (`run`: all of them, in order): its last struck's number, or the
+    stroke after for a gimme (numbered as the putt before it, or as whoever's slot it was given in);
+    None when a stroke's number isn't known."""
+    struck = [s["shot_number"] for s in run if s["outcome"] != "gimme"]
+    if not struck or None in struck or 0 in struck:
+        return None
+    return max(max(struck) + 1, run[-1]["shot_number"] or 0) if run[-1]["outcome"] == "gimme" else max(struck)
+
+
 def _good(s: dict, par: int | None, hole: int | None, longest: dict | None) -> tuple[int, str, float] | None:
     """(excitement level, what happened, seconds of stream after it) for a shot worth a highlight."""
     who, on = s["player"], f" on {hole}" if hole else ""
@@ -307,7 +354,8 @@ def _post(post: float, at: dict, last: dict, talk: tuple | None) -> dict:
     """The stretch of stream after `at` (seconds): `post`, or on till the booth's done talking about
     the shots from `at` to `last`; and where the booth logged its lines, `stop` before whatever it says
     next or the next swing, though never before `must` (its own lines' end, or the ball at rest; None:
-    no stop). Where the ball's known to have stopped (its rest_ts, or a gimme), it's over at `must`."""
+    no stop). Where the ball's known to have stopped (its rest_ts, or a gimme), it's over at `must`, and
+    `rest` is when that shows (for a recap's clip, played muted, to run till it has)."""
     if not talk:
         return {"post": post, "stop": None, "must": 0.0}
     spoken, swings, *more = talk
@@ -340,7 +388,8 @@ def _post(post: float, at: dict, last: dict, talk: tuple | None) -> dict:
     if settled is not None:
         cap = max(cap, rest)   # (never before a long roll's known stop)
     rel = lambda t: round(min(cap, t) + TALK_LAG - at["ts"], 1)
-    return {"post": rel(end), "stop": None if stop is None else rel(max(stop, must)), "must": rel(must)}
+    return {"post": rel(end), "stop": None if stop is None else rel(max(stop, must)), "must": rel(must),
+            **({"rest": rel(rest)} if settled is not None else {})}
 
 
 def _struck(m: dict) -> set[int]:
@@ -531,21 +580,30 @@ def pick(shots: list[dict], most: int = MAX_MOMENTS, sides: dict[str, int] | Non
 
 def finish(shots: list[dict], talk: tuple | None = None) -> dict | None:
     """The shot that finished a round, for a league recap to close on (not one of its reel's moments):
-    the last struck on the round's last hole that holed out, or left a gimme. None if it wasn't finished."""
+    the last struck on the round's last hole that holed out, or left a gimme; best ball, of the ball that
+    scored best there, the one the team's card took (the last struck, between balls that scored the same,
+    or when one's score isn't known). None if it wasn't finished."""
     shots = [{**DEFAULTS, **s} for s in shots]
     shots = [s for s in shots if not s["mulligan"] and not s["left_out"] and s["player"] and s["player"] != "unknown"]
-    number = _hole(shots[-1]["hole"]) if shots else None
+    # (the last hole struck on: a gimme's row can be logged long after, its hole's when it was given)
+    struck = [s for s in shots if s["outcome"] != "gimme"]
+    number = _hole(struck[-1]["hole"]) if struck else None
     if number is None:
         return None
     ends = []
-    for h in _holes(shots):
+    team = (struck[-1]["fmt"] or "").lower() in NOT_PUTT_COUNTED or struck[-1]["shared_ball"]
+    # (one ball between partners, its strokes theirs in turn: a gimme's given whichever's slot it is)
+    for h in [_team_ball([s for s in shots if _hole(s["hole"]) == number and s["picked"] != 0])] if team else _balls(shots):
         struck = [s for s in h if s["outcome"] != "gimme"]
-        if _hole(h[-1]["hole"]) == number and h[-1]["outcome"] in ("holed", "gimme") and struck:
+        if h and _hole(h[-1]["hole"]) == number and h[-1]["outcome"] in ("holed", "gimme") and struck:
             ends.append((h, struck[-1]))
     if not ends:
         return None
-    hole, s = max(ends, key=lambda e: (e[1]["ts"], e[1]["id"]))
-    result = _result(hole, _par(hole[0]["hole"]))
+    # (aggregate: every ball counted, so the last holed finished it; one unknown: the balls can't be compared)
+    gross = {id(h): _team_gross(h) if team else _gross(h) for h, _ in ends}
+    known = (ends[0][0][0]["fmt"] or "").lower() == "best_ball" and None not in gross.values()
+    hole, s = max(ends, key=lambda e: (-gross[id(e[0])] if known else 0, e[1]["ts"], e[1]["id"]))
+    result = gross[id(hole)] - par if gross[id(hole)] and (par := _par(hole[0]["hole"])) else None
     score = (_ordinal_score(result) or {1: "bogey", 2: "double bogey"}.get(result, "")) if result is not None else ""
     end = (f" for {score}" if score else "") + " to finish"
     if s["outcome"] == "holed" and s["is_putt"] and s["to_pin_yards"]:
@@ -561,8 +619,10 @@ def finish(shots: list[dict], talk: tuple | None = None) -> dict | None:
 # A team's shot that a league week's lead turned on, for its recap (recap.turn_moments): the shared
 # package's, used by Shotcast Cloud too (it reads only a round's shots).
 turn_shot = shared.turn_shot
+counted_players = shared.counted_players
 LONG_PUTT_FEET = shared.LONG_PUTT_FEET   # a putt holed from this far is worth showing where a lead turned
 TURN_POST = shared.TURN_POST             # seconds of stream after a turn's shot, for the booth to catch up over
+SWING_SG = shared.SWING_SG               # strokes gained (or lost) a shot needs to be the one a team's hole swung on
 
 
 def cut_alone(client: Any, bucket: str, prefix: str, moments: list[dict],
@@ -589,8 +649,16 @@ def _entry(m: dict) -> dict:
     then = m.get("then")
     return {"id": m["shot"]["id"], "ts": m["shot"]["ts"], "player": m["shot"]["player"], "hole": _hole(m["shot"]["hole"]),
             "what": m["what"], "bad": m["bad"], "level": m["level"], "post": m["post"], "stop": m["stop"], "must": m["must"],
+            **({"rest": m["rest"]} if m.get("rest") is not None else {}),
             **({"alone": m["alone"], "then": {"id": then["shot"]["id"], "ts": then["shot"]["ts"], "post": then["post"],
                                               "stop": then["stop"], "must": then["must"]}} if then else {})}
+
+
+def _settled(m: dict) -> dict:
+    """{settled: seconds after a cut moment's `at` its ball shows at rest}, where that was logged (its
+    `rest`); else {}. A recap plays its clips muted: one runs on till then, not just through its talk."""
+    rest = m.get("rest")
+    return {"settled": round(max(0.0, rest - SHOT_SHOWS + WATCH_LEAD), 1)} if isinstance(rest, (int, float)) else {}
 
 
 def _cut_of(m: dict) -> list:
@@ -856,7 +924,8 @@ def sync(client: Any, bucket: str, prefix: str, reels: dict[int, dict], season_f
         if old_entry and old_entry.get("cuts") == cuts:
             # The same stretches of stream: only what's said about them can have changed.
             entry = {**old_entry, **meta,
-                     "moments": [{**o, **{k: m[k] for k in ("player", "hole", "what", "alone", "bad", "level") if k in m}}
+                     "moments": [{**{k: v for k, v in o.items() if k != "settled"},
+                                  **{k: m[k] for k in ("player", "hole", "what", "alone", "bad", "level") if k in m}, **_settled(m)}
                                  for o, m in zip(old_entry.get("moments") or [], reel["moments"])], "cuts": cuts}
         elif (cut := _cut(client, bucket, root, recordings, playlists, reel, now)) is not None:
             parts, moments = cut
@@ -924,19 +993,22 @@ def _finish(client: Any, bucket: str, root: str, recordings: list[dict], playlis
             f: dict | None, entry: dict, now: float) -> dict:
     """The reel's entry with its round's finish (rounds()'s) cut on its own, under reels/<key>/finish/
     (finish.m3u8), not in the reel: {at, id, player, hole, what, bad, level, cut}. One not streamed
-    (any more) keeps what was cut; a round with none any more has it deleted."""
+    (any more) keeps what was cut, if that was its shot; a round with none any more (or another shot
+    that can't be cut) has it deleted."""
     base, old = f"{root}reels/{key}/finish/", entry.get("finish")
-    if not f:
+    cut = [f["id"], f["post"], f.get("stop"), f.get("must")] if f else None
+    same = bool(old) and old.get("cut") == cut
+    got = None if not f or same else _cut(client, bucket, root, recordings, playlists, {"moments": [f]}, now)
+    if not f or (not same and got is None and old and (old.get("cut") or [None])[0] != f["id"]):
         if old:
             stale = [o["Key"] for page in client.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=base)
                      for o in page.get("Contents", [])]
             for i in range(0, len(stale), 1000):
                 client.delete_objects(Bucket=bucket, Delete={"Objects": [{"Key": k} for k in stale[i:i + 1000]]})
         return {k: v for k, v in entry.items() if k != "finish"}
-    cut = [f["id"], f["post"], f.get("stop"), f.get("must")]
-    if old and old.get("cut") == cut:
-        return {**entry, "finish": {**old, **{k: f[k] for k in ("player", "hole", "what", "bad", "level") if k in f}}}
-    got = _cut(client, bucket, root, recordings, playlists, {"moments": [f]}, now)
+    if same:
+        return {**entry, "finish": {**{k: v for k, v in old.items() if k != "settled"},
+                                    **{k: f[k] for k in ("player", "hole", "what", "bad", "level") if k in f}, **_settled(f)}}
     if got is None:
         return entry
     parts, (m,) = got
@@ -989,7 +1061,8 @@ def _cut(client: Any, bucket: str, root: str, recordings: list[dict], playlists:
             if m.get("_then"):   # (where the putt starts: an approach shown on its own stops before it)
                 moments[-1]["then_at"] = at
                 continue
-            moments.append({"at": at, **{k: m[k] for k in ("id", "player", "hole", "what", "alone", "bad", "level") if k in m}})
+            moments.append({"at": at, **{k: m[k] for k in ("id", "player", "hole", "what", "alone", "bad", "level") if k in m},
+                            **_settled(m)})
         part = [(session, name, d) for name, d in track[a:b + 1]]
         parts.append(part)
         offset += sum(d for *_, d in part)

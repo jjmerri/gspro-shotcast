@@ -88,26 +88,35 @@ class RecapMixin:
         reels, index = await asyncio.to_thread(recap.load, client, p.bucket, p.prefix)
         found = recap.footage(reels, team_reel, self.league.team_players)
         story = recap.race(facts)
-        turns = recap.turn_moments(story, self._turn_finder(team_reel)) if story else {}
-        digest = recap.digest(facts, found, turns)
+        find = self._turn_finder(team_reel, self._net_cards(week, team_reel))
+        # (each team's own finish: a reel two teams shared has one, of whoever finished it; best ball's by net)
+        # (one whose shots aren't kept, its reel's as it is)
+        found = recap.with_finishes(found, {t: find.finish(t) for t in team_reel if find.played(t)}, team_reel)
+        lines = recap.storylines(facts, story) if story else []
+        turns = recap.with_beats(recap.turn_moments(story, find),   # (and the shots the storylines' holes swung on)
+                                 recap.beat_moments(lines, find)) if story else {}
+        by = recap.beat_players(lines, find.counted) if story else {}
+        from .. import burn
+
+        trim = burn.ffmpeg() is not None   # (trimmed clips: more fit, a different cut)
+        digest = recap.digest(facts, found, turns, by, trim)
         if (index.get(key) or {}).get("hash") == digest or self._recap_tried.get(key) == digest:
             return
         self._recap_tried[key] = digest   # a build that fails isn't paid for again till something changes
-        if turns:   # (cut from the streams: one no longer kept shows nothing, the booth catching up over the next clip)
+        if turns or recap.finishes_to_cut(found):
+            # (cut from the streams: one no longer kept shows nothing, the booth catching up over the next clip)
             from .. import highlights
 
+            # (apart: a team's last putt can be a turn too, cut to its own length)
             got = await asyncio.to_thread(highlights.cut_alone, client, p.bucket, p.prefix,
                                           [m for ms in turns.values() for m in ms])
-            for t, ms in turns.items():
-                f = found.setdefault(t, {"key": team_reel[t], "moments": [], "ats": []})
-                turned = {m["id"] for m in ms}
-                have = {m.get("id") for m in f["moments"]}
-                # (one its reel already has plays from the reel, picked first as a turn)
-                f["moments"] = [{**m, "turn": True} if m.get("id") in turned else m for m in f["moments"]]
-                f["moments"] += [{**m, "at": got[m["id"]][1], "parts": got[m["id"]][0], "src": "s"}
-                                 for m in ms if m["id"] in got and m["id"] not in have]
-            found = {t: f for t, f in found.items() if f["moments"] or f.get("finish")}
-        clips = recap.choose(facts, found)
+            ended = await asyncio.to_thread(highlights.cut_alone, client, p.bucket, p.prefix,
+                                            recap.finishes_to_cut(found))
+            found = recap.cut_finishes(recap.with_turns(found, turns, got, team_reel), ended)
+        for t, f in found.items():   # (whose balls a gain beat's hole counted: a partner's shot isn't shown for it)
+            if t in by:
+                f["beat_by"] = by[t]
+        clips = recap.choose(facts, found, clip_seconds=recap.TRIM_CLIP_SECONDS if trim else recap.CLIP_SECONDS)
         if not clips:
             log.info("League recap of week %s: no footage of any team's round", week)
             return
@@ -142,12 +151,13 @@ class RecapMixin:
             alone = c.get("finish") or c.get("parts")   # (its own playlist: nothing else in it)
             ats = [c["at"]] if alone else found[c["team"]]["ats"]
             cuts.append(recap.cut(c, c.get("parts") or playlists[(c["key"], bool(c.get("finish")))], ats, spoken))
-        body, video, sources = recap.timeline(facts, clips, lines, voices, cuts)
+        body, video, sources = recap.timeline(facts, clips, lines, voices, cuts, trim=trim)
         if not body["clips"]:
             log.info("League recap of week %s: none of its clips are in their reels", week)
             return
-        video, sources, cards = await asyncio.to_thread(recap.burn_cards, client, p.bucket, p.prefix, key, body, video, sources)
-        video, made = await asyncio.to_thread(recap.burn_boards, client, p.bucket, p.prefix, key, body, video, sources)
+        video, sources, made = await asyncio.to_thread(recap.make_clips, client, p.bucket, p.prefix, key, body, video, sources)
+        video, sources, cards = await asyncio.to_thread(recap.burn_cards, client, p.bucket, p.prefix, key, body, video,
+                                                        sources, made)
         made.update(cards)
         entry = await asyncio.to_thread(recap.publish, client, p.bucket, p.prefix, key, body, video, sources, audio,
                                         digest, season, made=made)
@@ -155,30 +165,64 @@ class RecapMixin:
         if self.alerts is not None:
             await asyncio.to_thread(self.alerts.recap, key, week, entry.get("course"))
 
-    def _turn_finder(self, team_reel: dict[str, str]):
+    def _net_cards(self, week: int, team_reel: dict[str, str]) -> dict[str, dict[int, list[str]]]:
+        """Each best ball team's card for its week's round, whose ball counted on each hole by net
+        (recap.net_card, from its players' rounds rows and the week card): team -> hole -> players."""
+        from .. import recap
+        from ..stats_web import round_groups
+
+        if not team_reel:
+            return {}
+        _, of_row = round_groups(self.store.db)
+        sim = self.store.week_holes(self.league.data.get("schedule") or []).get(week, {})
+        card = self.league.week_card(week)
+        out = {}
+        for team, key in team_reel.items():
+            sides = [dict(r) for r in self.store.db.execute(
+                "SELECT id, players, scores, strokes FROM rounds WHERE team = ? AND format = 'best_ball'", (team,))
+                if str(of_row.get(r["id"])) == key]
+            if got := recap.net_card(sides, card, sim.get(team)):
+                out[team] = got
+        return out
+
+    def _turn_finder(self, team_reel: dict[str, str], cards: dict[str, dict[int, list[str]]] | None = None):
         """recap.turn_moments' `find`: a team's shot on a hole of its week's round (highlights.turn_shot),
-        of its players' when it shared the round with another team, and none of another team's."""
+        of its players' when it shared the round with another team, and none of another team's; its
+        `counted(team, hole)`, the players whose balls counted there (highlights.counted_players); its
+        `finish(team)`, the shot that finished the team's round (shotcast_scoring's finish(), as a reel's
+        moment, or None). Best ball's by `cards` (_net_cards'), where known."""
+        from shotcast_scoring import highlights as scored
+
         from .. import highlights
         from ..stats_web import _late_gimmes, round_groups, shot_rounds
 
-        # (a putt conceded after its round was recorded is that round's, finishing its last hole)
-        of_shot = _late_gimmes(self.store.db, round_groups(self.store.db)[0], shot_rounds(self.store.db))
         wanted = set(team_reel.values())
         by_round: dict[str, list[dict]] = {}
-        for r in self.store.db.execute("SELECT * FROM shots ORDER BY ts, id"):
-            if (g := of_shot.get(r["id"])) is not None and str(g) in wanted:
-                by_round.setdefault(str(g), []).append(dict(r))
+        if wanted:   # (no round of the week's here: no shots to read)
+            # (a putt conceded after its round was recorded is that round's, finishing its last hole)
+            of_shot = _late_gimmes(self.store.db, round_groups(self.store.db)[0], shot_rounds(self.store.db))
+            for r in self.store.db.execute("SELECT * FROM shots ORDER BY ts, id"):
+                if (g := of_shot.get(r["id"])) is not None and str(g) in wanted:
+                    by_round.setdefault(str(g), []).append(dict(r))
         players = self.league.team_players
         shared = {k for k in team_reel.values() if list(team_reel.values()).count(k) > 1}
 
-        def find(team: str, hole: int, want: str) -> dict | None:
+        def shots_of(team: str) -> list[dict]:
             if (key := team_reel.get(team)) is None:
-                return None
+                return []
             names = {n.casefold() for n in players.get(team, [])}
             others = {n.casefold() for t, ps in players.items() if t != team for n in ps} - names
-            shots = [s for s in by_round.get(key, []) if (who := str(s["player"] or "").casefold()) not in others
-                     and (key not in shared or who in names)]
-            return highlights.turn_shot(shots, hole, want)
+            return [s for s in by_round.get(key, []) if (who := str(s["player"] or "").casefold()) not in others
+                    and (key not in shared or who in names)]
+
+        cards = cards or {}
+
+        def find(team: str, hole: int, want: str) -> dict | None:
+            return highlights.turn_shot(shots, hole, want, card=cards.get(team)) if (shots := shots_of(team)) else None
+        find.counted = lambda team, hole: highlights.counted_players(shots_of(team), hole, cards.get(team))   # (recap.beat_players')
+        # (no booth timing: one cut on its own runs its POST_PUTT or POST_SHOT)
+        find.played = lambda team: bool(shots_of(team))
+        find.finish = lambda team: highlights._entry(f) if (f := scored.finish(shots_of(team), card=cards.get(team))) else None
         return find
 
     async def _week_holes(self, board: Board, week: int) -> dict[str, dict[int, int]]:
@@ -221,11 +265,12 @@ class RecapMixin:
     async def _write_recap(self, facts: dict, clips: list[dict]) -> dict | None:
         """The recap's lines from the closer's model, checked against the week's facts and retried
         once: {intro, clips: {i: lines}, outro} of (speaker, text), with any line that still fails
-        its check left out. None when there's no intro left to air."""
+        its check left out (the first try's, if the retry has no intro: cut off, say). None when
+        there's no intro left to air."""
         from .. import recap
 
         user, facts_text = recap.prompt(facts, clips, dict(zip(self.speakers, self._persona_names)))
-        ask, lines = user, None
+        ask, lines, first = user, None, None
         for attempt in range(2):
             raw = await self._complete("recap", self.closer_llm, ask, [], schema=recap.schema(self.speakers),
                                        system=self._system_league)
@@ -242,7 +287,9 @@ class RecapMixin:
                 return lines
             if attempt == 0:
                 self.stats["retries"] += 1
-                ask = retry_prompt(user, problems)
+                ask, first = retry_prompt(user, problems), lines
+        if first and first["intro"] and not lines["intro"]:   # (a retry that came back with nothing)
+            lines = first
         if not lines or not lines["intro"]:
             log.info("League recap of week %s dropped: no usable lines (%s)", facts["week"], "; ".join(problems))
             return None
