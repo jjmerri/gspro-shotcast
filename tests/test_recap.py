@@ -26,8 +26,8 @@ def _board(nets=None, before=None):
 
 
 def _moments(*specs):
-    """(player, at, level, bad) each."""
-    return [{"id": i + 1, "player": p, "at": at, "level": lv, "bad": bad, "what": f"shot {i + 1}", "hole": i + 1}
+    """(player, at, level, bad) each: the level over 5 (the reels' least is 5)."""
+    return [{"id": i + 1, "player": p, "at": at, "level": lv + 5, "bad": bad, "what": f"shot {i + 1}", "hole": i + 1}
             for i, (p, at, lv, bad) in enumerate(specs)]
 
 
@@ -49,13 +49,29 @@ def test_every_team_with_footage_gets_a_moment_and_the_leaders_more_within_the_b
     clips = recap.choose(facts, found)
     by = {t: [c["at"] for c in clips if c["team"] == t] for t in found}
     # Last place to the winner, each team's in the order hit; the best first in, a bad one only
-    # for a team with nothing else; three for the leaders, two for the rest.
-    assert [c["team"] for c in clips] == ["Yips"] + ["Hackers"] * 2 + ["Duffers"] * 3 + ["Aces"] * 3
-    assert by == {"Aces": [0, 30, 60], "Duffers": [0, 30, 60], "Hackers": [30, 60], "Yips": [0]}
-    assert 9 * recap.CLIP_SECONDS <= recap.RECAP_SECONDS - recap.INTRO_SECONDS - recap.OUTRO_SECONDS
+    # for a team with nothing else; three for the leaders, two for the rest. Yips, out of the top
+    # three with only a rough shot, none.
+    assert [c["team"] for c in clips] == ["Hackers"] * 2 + ["Duffers"] * 3 + ["Aces"] * 3
+    assert by == {"Aces": [0, 30, 60], "Duffers": [0, 30, 60], "Hackers": [30, 60], "Yips": []}
+    assert 8 * recap.CLIP_SECONDS <= recap.RECAP_SECONDS - recap.INTRO_SECONDS - recap.OUTRO_SECONDS
+    # A shot worth showing gets them one; a run-of-the-mill one, a lesser second shot, doesn't.
+    found["Yips"]["moments"] = _moments(("Gus", 0, 3, False))
+    assert [c["team"] for c in recap.choose(facts, found)][0] == "Yips"
+    found["Yips"]["moments"] = _moments(("Gus", 0, 1, False))
+    assert "Yips" not in [c["team"] for c in recap.choose(facts, found)]
+    # ...unless no team's is: the best of them, for something to tell the week over.
+    assert [c["team"] for c in recap.choose(facts, {"Yips": found["Yips"]})] == ["Yips"]
+    rough = {"key": "3", "moments": _moments(("Lou", 0, 2, True)), "ats": [0]}
+    assert [c["team"] for c in recap.choose({**facts, "rows": [{**r, "place": r["place"] + 3} for r in facts["rows"]],
+                                                    "standings": []}, {"Yips": found["Yips"], "Hackers": rough})] == ["Yips"]
+    # (but a winner's finish is enough to end on)
+    fin = {"key": "1", "moments": [], "ats": [], "finish": {"at": 5.0, "id": 9, "player": "Mike", "hole": 9, "what": "f"}}
+    assert [c["team"] for c in recap.choose(facts, {"Aces": fin, "Yips": found["Yips"]})] == ["Aces"]
+    found["Aces"]["moments"][2]["level"] = 6
+    assert [c["at"] for c in recap.choose(facts, found) if c["team"] == "Aces"] == [0, 30, 90]
     # A shorter budget: one each first, then the leaders.
     small = recap.choose(facts, found, budget=recap.INTRO_SECONDS + recap.OUTRO_SECONDS + 5 * recap.CLIP_SECONDS)
-    assert sorted(c["team"] for c in small) == ["Aces", "Aces", "Duffers", "Hackers", "Yips"]
+    assert sorted(c["team"] for c in small) == ["Aces", "Aces", "Duffers", "Duffers", "Hackers"]
 
 
 def test_the_week_is_told_as_one_tournament_hole_by_hole():
@@ -93,12 +109,12 @@ def test_the_week_is_told_as_one_tournament_hole_by_hole():
     assert ("Duffers", 4, "miss") in asked and ("Aces", 4, "setup") not in asked   # their bogey shown: no setup
     assert recap.standing(story, "Duffers", 1) == "-2, leading by 2" and recap.standing(story, "Aces", 3) == "-2, tied for the lead"
 
-    moments = {"Aces": [{"id": 1, "player": "Mike", "at": 0, "level": 4, "bad": False, "what": "a", "hole": 1},
-                        {"id": 2, "player": "Mike", "at": 20, "level": 1, "bad": False, "what": "b", "hole": 5},
-                        {"id": 3, "player": "Mike", "at": 40, "level": 4, "bad": False, "what": "c", "hole": 12}],
-               "Duffers": [{"id": 1, "player": "Tony", "at": 0, "level": 4, "bad": False, "what": "d", "hole": 2},
-                           {"id": 2, "player": "Tony", "at": 30, "level": 1, "bad": True, "what": "e", "hole": 4}],
-               "Hackers": [{"id": 1, "player": "Lou", "at": 0, "level": 2, "bad": False, "what": "f", "hole": 3}]}
+    moments = {"Aces": [{"id": 1, "player": "Mike", "at": 0, "level": 9, "bad": False, "what": "a", "hole": 1},
+                        {"id": 2, "player": "Mike", "at": 20, "level": 6, "bad": False, "what": "b", "hole": 5},
+                        {"id": 3, "player": "Mike", "at": 40, "level": 9, "bad": False, "what": "c", "hole": 12}],
+               "Duffers": [{"id": 1, "player": "Tony", "at": 0, "level": 9, "bad": False, "what": "d", "hole": 2},
+                           {"id": 2, "player": "Tony", "at": 30, "level": 6, "bad": True, "what": "e", "hole": 4}],
+               "Hackers": [{"id": 1, "player": "Lou", "at": 0, "level": 7, "bad": False, "what": "f", "hole": 3}]}
     found = {t: {"key": t, "moments": ms, "ats": [m["at"] for m in ms]} for t, ms in moments.items()}
     clips = recap.choose(facts, found)
     # The holes the story turned on first (Duffers' rough 4th, where the lead went), none off the
@@ -113,7 +129,7 @@ def test_the_week_is_told_as_one_tournament_hole_by_hole():
     # The board's on every clip from the second hole on, two on a hole each with it.
     two = [*fin[:3], {**fin[2], "team": "Duffers"}, *fin[3:]]
     body, _, _ = recap.timeline(facts, two, {"intro": [], "outro": [], "clips": {i: [("pbp", "x")] for i in range(6)}},
-                                {("clip", i, 0): (1.0, f"{i}.wav") for i in range(6)}, [([("s.ts", 4.0)], 0.0)] * 6)
+                                {("clip", i, 0): (1.0, f"{i}.wav") for i in range(6)}, [([("s.ts", 4.0)], 0.0, 4.0)] * 6)
     assert [(c["hole"], c.get("board", {}).get("thru")) for c in body["clips"]] == \
         [(1, None), (2, 1), (3, 2), (3, 2), (4, 3), (5, 4)]
     user, facts_text = recap.prompt(facts, clips, {"pbp": "Ann"})
@@ -128,8 +144,8 @@ def test_the_week_is_told_as_one_tournament_hole_by_hole():
         "Halfway, after hole 3: Duffers lead by 1 at -2", "Tied for the lead after hole 4 at -2: Aces, Duffers"])]
     assert "Before it, off camera (no clip showed these): Duffers's biggest lead" in recap.prompt(facts, gap, {"pbp": "Ann"})[1]
     say = lambda n: json.dumps({"intro": [{"speaker": "pbp", "text": "i"}], "outro": [{"speaker": "pbp", "text": "o"}],
-                                "clips": [{"clip": i, "lines": [{"speaker": "pbp", "text": "w " * n}]} for i in (0, 1)]})
-    assert recap.script(say(recap.CLIP_WORDS + 10), gap, ["pbp"])[1] == ["keep each clip's lines to 26 words between them, 42 catching up off camera (clip 0)"]
+                                "clips": [{"clip": i, "lines": [{"speaker": "pbp", "text": "w " * n}, {"speaker": "pbp", "text": "w"}]} for i in (0, 1)]})
+    assert recap.script(say(recap.CLIP_WORDS + 10), gap, ["pbp"])[1] == ["keep each clip's lines to 36 words between them, 52 catching up off camera (clip 0)"]
     # The net leaderboard going to a hole, the clip's team marked.
     assert recap.board(story, 3, "Yips", {r["team"]: r for r in facts["rows"]}) == {"thru": 4, "rows": [
         {"place": 1, "tied": True, "name": "Aces", "net": -2}, {"place": 1, "tied": True, "name": "Duffers", "net": -2},
@@ -190,13 +206,16 @@ def test_a_change_to_how_a_card_is_drawn_rebuilds_the_recap(monkeypatch):
 def test_a_clip_runs_for_its_lines_but_not_into_the_next_moment_or_past_its_part():
     reel = [[(f"s1/a{i}.ts", 4.0) for i in range(10)], [(f"s2/b{i}.ts", 4.0) for i in range(10)]]
     # 1 s in the first part: from 0 (a second before, clamped to the part) for its 6 s of lines.
-    segs, skew = recap.cut({"at": 1.0}, reel, [1.0, 50.0], 6.0)
+    segs, skew, _ = recap.cut({"at": 1.0}, reel, [1.0, 50.0], 6.0)
     assert [u for u, _ in segs] == ["s1/a0.ts", "s1/a1.ts", "s1/a2.ts"] and skew == 0.0
     # Long lines: stopped short of the next moment a few seconds on.
-    segs, skew = recap.cut({"at": 9.0}, reel, [9.0, 21.0], 30.0)
+    segs, skew, _ = recap.cut({"at": 9.0}, reel, [9.0, 21.0], 30.0)
     assert [u for u, _ in segs] == ["s1/a2.ts", "s1/a3.ts", "s1/a4.ts"] and skew == 0.0
     # The end of its part.
-    segs, _ = recap.cut({"at": 33.0}, reel, [33.0], 30.0)
+    # The next moment's mark under a second on: still a second past this one's swing (its mark's a second before it).
+    segs, skew, length = recap.cut({"at": 6.0}, reel, [6.0, 6.8], 30.0)
+    assert (skew, skew + length) == (1.0, 4.0) and [u for u, _ in segs] == ["s1/a1.ts"]
+    segs, _, _ = recap.cut({"at": 33.0}, reel, [33.0], 30.0)
     assert segs[-1][0] == "s1/a9.ts"
     assert recap.cut({"at": 500.0}, reel, [500.0], 5.0) is None
 
@@ -209,7 +228,7 @@ def test_the_script_says_what_is_missing():
                       "outro": []})
     lines, problems = recap.script(raw, clips, ["pbp", "color"])
     assert lines["intro"] == [("pbp", "Week six is in.")] and lines["clips"] == {0: [("color", "Mike stuck it.")]}
-    assert problems == ["write the outro", "write lines for clip 1"]
+    assert problems == ["write the outro", "write lines for clip 1", "give each clip two lines, the shot set up then called (clip 0)"]
 
 
 def _reel_objects(key, session, n):
@@ -243,7 +262,7 @@ def test_a_final_week_gets_its_recap_built_once(tmp_path):
                  f"{ROOT}recaps.json": json.dumps({"recaps": {"2025-11-01-w2": {"week": 2, "end_date": "2025-11-01"}}}).encode(),
                  f"{ROOT}reels.json": json.dumps({"reels": {
                      str(aces): {"moments": _moments(("Mike", 2.0, 3, False), ("Sarah", 40.0, 2, False))},
-                     str(yips): {"moments": _moments(("Gus", 6.0, 2, True))}}}).encode()})
+                     str(yips): {"moments": _moments(("Gus", 6.0, 2, False))}}}).encode()})
     e._s3 = lambda: s3
     calls = []
 
@@ -251,7 +270,8 @@ def test_a_final_week_gets_its_recap_built_once(tmp_path):
         calls.append(user)
         return json.dumps({"intro": [{"speaker": "pbp", "text": "The Aces won week six."},
                                      {"speaker": "color", "text": "And the Yips brought up the rear."}],
-                           "clips": [{"clip": i, "lines": [{"speaker": "pbp", "text": "Here it comes."}]} for i in range(3)],
+                           "clips": [{"clip": i, "lines": [{"speaker": "pbp", "text": "Here it comes."},
+                                                           {"speaker": "color", "text": "And there it is."}]} for i in range(3)],
                            "outro": [{"speaker": "color", "text": "The Aces lead the standings."}]})
     e._complete = complete
 
@@ -320,23 +340,102 @@ def test_a_clips_leaderboard_is_drawn_into_its_video(monkeypatch):
 
     s3 = FakeS3({ROOT + "reels/7/s1/a.ts": b"A", ROOT + "reels/7/s1/b.ts": b"B", ROOT + "reels/8/s2/c.ts": b"C"})
     board = {"thru": 1, "rows": [{"place": 1, "tied": False, "name": "Aces", "net": -1, "on": True}]}
-    body = {"week": 6, "duration": 12.0, "rows": [], "clips": [{"at": 0.0}, {"at": 4.0, "board": board}]}
+    body = {"week": 6, "duration": 12.0, "rows": [], "clips": [{"at": 0.0, "lines": []}, {"at": 4.0, "board": board, "lines": []}]}
     video, sources = [[("s2/c.ts", 4.0)], [("s1/a.ts", 4.0), ("s1/b.ts", 4.0)]], ["reels/8", "reels/7"]
     drawn = []
     monkeypatch.setattr(burn, "ffmpeg", lambda: "ffmpeg")
     monkeypatch.setattr(burn, "clip", lambda ff, segs, b: drawn.append(segs) or [x + b"+board" for x in segs])
-    parts, made = recap.burn_boards(s3, "b", "", "w6", body, video, sources)
+    parts, srcs, made = recap.make_clips(s3, "b", "", "w6", body, video, sources)
     assert drawn == [[b"A", b"B"]] and parts[0] == video[0] and [d for _, d in parts[1]] == [4.0, 4.0]
+    assert srcs == ["reels/8", "recaps/w6"]
     assert sorted(made.values()) == [b"A+board", b"B+board"] and body["clips"][1]["burned"] and "burned" not in body["clips"][0]
-    recap.publish(s3, "b", "", "w6", body, parts, sources, [], "h", clock=lambda: 1000, made=made)
+    recap.publish(s3, "b", "", "w6", body, parts, srcs, [], "h", clock=lambda: 1000, made=made)
     assert {s3.objects[f"{ROOT}recaps/w6/{u}"] for u, _ in parts[1]} == {b"A+board", b"B+board"}
     assert s3.objects[f"{ROOT}recaps/w6/s2/c.ts"] == b"C"
     # Built again: the clip already drawn isn't drawn again. Without ffmpeg, the page draws the board.
-    assert recap.burn_boards(s3, "b", "", "w6", {**body, "clips": [{"at": 4.0, "board": board}]}, video[1:], ["reels/7"])[1] == {}
+    again = {**body, "clips": [{"at": 4.0, "board": board, "lines": []}]}
+    assert recap.make_clips(s3, "b", "", "w6", again, video[1:], ["reels/7"])[2] == {}
     assert len(drawn) == 1
     monkeypatch.setattr(burn, "ffmpeg", lambda: None)
-    plain = {**body, "clips": [{"at": 4.0, "board": board}]}
-    assert recap.burn_boards(s3, "b", "", "w6", plain, video[1:], ["reels/7"]) == (video[1:], {}) and "burned" not in plain["clips"][0]
+    plain = {**body, "clips": [{"at": 4.0, "board": board, "lines": []}]}
+    assert recap.make_clips(s3, "b", "", "w6", plain, video[1:], ["reels/7"]) == (video[1:], ["reels/7"], {})
+    assert "burned" not in plain["clips"][0]
+
+
+def test_a_clip_is_trimmed_to_its_moment_and_its_lines_timed_to_it(monkeypatch):
+    from commentator import burn
+
+    reel = [[(f"s1/a{i}.ts", 4.0) for i in range(10)]]
+    # From 1 s before its moment at 6 s (2 s into a1), for its lines and a tail: 8 s, not the 12 of its segments.
+    segs, skew, length = recap.cut({"at": 6.0}, reel, [6.0, 40.0], 4.0)
+    assert ([u for u, _ in segs], skew, length) == (["s1/a1.ts", "s1/a2.ts", "s1/a3.ts"], 1.0, 8.0)
+    facts = recap.week_facts(_board(), 6, "2026-12-07")
+    clips = [{"team": "Aces", "key": "7", "at": 6.0}, {"team": "Yips", "key": "7", "at": 30.0}]
+    lines = {"intro": [], "outro": [], "clips": {0: [("pbp", "a"), ("color", "b")], 1: [("pbp", "c")]}}
+    voices = {("clip", 0, 0): (2.0, "a.wav"), ("clip", 0, 1): (7.0, "b.wav"), ("clip", 1, 0): (1.0, "c.wav")}
+    cuts = [(segs, skew, length), ([("s1/a7.ts", 4.0), ("s1/a8.ts", 4.0)], 1.0, 8.0)]
+    body, video, sources = recap.timeline(facts, clips, lines, voices, cuts, trim=True)
+    # Timed trimmed: the second clip from 8 s, its line 1.5 s in (the page holds the video for a line running long).
+    assert [(c["at"], [ln["at"] for ln in c["lines"]], c["_cut"]) for c in body["clips"]] == \
+        [(0.0, [1.5, 3.8], [1.0, 8.0]), (8.0, [9.5], [1.0, 8.0])]
+    s3 = FakeS3({ROOT + f"reels/7/s1/a{i}.ts": b"%d" % i for i in range(10)})
+    trimmed = []
+
+    def trim(ff, data, start, seconds, board):
+        trimmed.append((data, start, seconds))
+        if data[0] == b"7":
+            raise RuntimeError("bad segment")
+        return [(b"t%d" % n, d) for n, d in enumerate(burn.trim_plan(seconds))]
+    monkeypatch.setattr(burn, "ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(burn, "trim", trim)
+    out, srcs, made = recap.make_clips(s3, "b", "", "w6", body, video, sources)
+    assert trimmed == [([b"1", b"2", b"3"], 1.0, 8.0), ([b"7", b"8"], 1.0, 8.0)]
+    assert [[d for _, d in p] for p in out] == [[4.0, 4.0], [4.0, 4.0]] and sorted(made.values()) == [b"t0", b"t1"]
+    assert srcs == ["recaps/w6", "reels/7"] and all(u.startswith("b/") for u, _ in out[0])
+    # The one it couldn't trim plays its whole segments, its line on from its moment in them.
+    assert [(c["at"], [ln["at"] for ln in c["lines"]]) for c in body["clips"]] == [(0.0, [1.5, 3.8]), (8.0, [10.5])]
+    assert burn.trim_plan(8.21) == [4.0, 4.21] and burn.trim_plan(6.5) == [4.0, 2.5] and burn.trim_plan(0.3) == [0.3]
+    assert "_cut" not in body["clips"][0] and body["duration"] == 16.0
+
+
+@pytest.mark.parametrize("fps", [25, 30])
+def test_a_clip_is_trimmed_to_the_second_with_its_board(tmp_path, fps):
+    from commentator import burn
+
+    ff = burn.ffmpeg()
+    if not ff:
+        pytest.skip("needs ffmpeg")
+    import re
+    import subprocess
+
+    # 12 s of reel in three segments, timestamps on from 100 s: 6.5 s from 1.5 s in, its board drawn in.
+    segs = []
+    for i in range(3):
+        seg = tmp_path / f"s{i}.ts"
+        subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", f"testsrc=s=320x180:d=4:r={fps}", "-f", "lavfi", "-i",
+                        "sine=r=44100:d=4", "-c:v", "libx264", "-c:a", "aac", "-output_ts_offset", str(100 + 4 * i),
+                        "-f", "mpegts", str(seg)], check=True)
+        segs.append(seg.read_bytes())
+    board = {"thru": 3, "rows": [{"place": 1, "tied": False, "name": "Aces", "net": -2, "on": True}]}
+    out = burn.trim(ff, segs, 1.5, 6.5, board)
+    assert [d for _, d in out] == [4.0, 2.5]
+    for n, (data, d) in enumerate(out):
+        f = tmp_path / f"o{n}.ts"
+        f.write_bytes(data)
+        info = subprocess.run([ff, "-hide_banner", "-i", str(f)], capture_output=True, text=True).stderr
+        assert "Video:" in info and "Audio:" in info
+        m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", info)
+        assert abs(int(m.group(2)) * 60 + float(m.group(3)) - d) < 0.15
+        frames = subprocess.run([ff, "-hide_banner", "-i", str(f), "-map", "0:v", "-f", "null", "-"],
+                                capture_output=True, text=True).stderr
+        assert abs(int(re.findall(r"frame=\s*(\d+)", frames)[-1]) - fps * d) <= 2   # its picture all there
+    # Played on from one to the next: their timestamps never go back across the join.
+    joined = tmp_path / "joined.ts"
+    joined.write_bytes(b"".join(data for data, _ in out))
+    md5 = subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-i", str(joined), "-map", "0:v", "-c", "copy",
+                          "-f", "framemd5", "-"], capture_output=True, text=True, check=True).stdout
+    dts = [int(ln.split(",")[1]) for ln in md5.splitlines() if ln and not ln.startswith("#")]
+    assert len(dts) > 150 and all(a < b for a, b in zip(dts, dts[1:]))
 
 
 def test_the_leaderboard_drawn_in_keeps_off_the_recordings_bars(tmp_path):

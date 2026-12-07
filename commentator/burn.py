@@ -1,4 +1,4 @@
-"""A league recap's net leaderboard drawn into its video (recap.burn_boards), and its opening results
+"""A league recap's clips cut to just their moment, its net leaderboard drawn in (recap.make_clips), and its opening results
 and closing standings made video of their own (recap.burn_cards), so they're there full screen too (a
 phone's player shows only the video itself, none of the page laid over it) and the recap's one video,
 seekable from its start to its end.
@@ -25,7 +25,8 @@ ROW = 0.028               # a row's text, as a share of the frame's height
 BOTTOM = 0.12             # the board's bottom, up off the frame's (clear of a player's controls)
 INSET = 0.04              # in from the picture's right edge, as a share of its width
 CARD_LOOK = 2             # how a card's drawn and made: a change to it makes every recap's again
-CARD_SEGMENT = 4.0        # a card's video, in segments this long
+CARD_SEGMENT = 4.0        # a card's video (and a trimmed clip's), in segments this long
+TRIM_LOOK = 1             # how a clip's trimmed: a change to it makes every recap's clips again
 BG = (17, 19, 24)         # the stats page's background
 
 
@@ -100,20 +101,25 @@ def frame(ff: str, seg: Path) -> tuple[int, int, float]:
     return int(m.group(1)), int(m.group(2)), bars
 
 
+def _place(ff: str, src: Path, board: dict, img: Path) -> tuple[int, int]:
+    """The board drawn for `src`'s frame into `img`, and where it goes: the picture's bottom right, off
+    any bars in the frame."""
+    from PIL import Image
+
+    W, H, bars = frame(ff, src)
+    png = board_png(board, H)
+    img.write_bytes(png)
+    bw, bh = Image.open(BytesIO(png)).size
+    return max(0, round(W - W * bars - W * (1 - 2 * bars) * INSET - bw)), max(0, round(H - H * BOTTOM - bh))
+
+
 def clip(ff: str, segs: list[bytes], board: dict) -> list[bytes]:
     """A clip's segments with its board drawn in at the picture's bottom right (off any bars in the
     frame), their timestamps and audio as they were."""
-    from PIL import Image
-
     with tempfile.TemporaryDirectory() as tmp:
         src, img, out = Path(tmp, "in.ts"), Path(tmp, "board.png"), Path(tmp, "out.ts")
         src.write_bytes(segs[0])
-        W, H, bars = frame(ff, src)
-        png = board_png(board, H)
-        img.write_bytes(png)
-        bw, bh = Image.open(BytesIO(png)).size
-        x = max(0, round(W - W * bars - W * (1 - 2 * bars) * INSET - bw))
-        y = max(0, round(H - H * BOTTOM - bh))
+        x, y = _place(ff, src, board, img)
         done = []
         for seg in segs:
             src.write_bytes(seg)
@@ -231,3 +237,47 @@ def card(ff: str, png: bytes, seconds: float, like: dict) -> list[tuple[bytes, f
             _run(args)
             out.append((seg.read_bytes(), d))
         return out
+
+
+def trim_plan(seconds: float) -> list[float]:
+    """A trimmed clip's segments' lengths: CARD_SEGMENT each and what's left, a sliver (under half a
+    second) joined to the one before; together just `seconds`."""
+    import math
+
+    n = max(1, math.ceil(seconds / CARD_SEGMENT - 1e-6))
+    if n > 1 and seconds - CARD_SEGMENT * (n - 1) < 0.5:
+        n -= 1
+    return [CARD_SEGMENT] * (n - 1) + [round(seconds - CARD_SEGMENT * (n - 1), 3)]
+
+
+def trim(ff: str, segs: list[bytes], start: float, seconds: float, board: dict | None = None) -> list[tuple[bytes, float]]:
+    """`seconds` of a clip's segments (a reel's, in order) from `start` into the first, as segments
+    (bytes, seconds) of trim_plan's, `board` drawn in if it has one: the clip just its moment, none of
+    the segments' run up to it or dead air after. Decoded from the first segment's start (a seek on
+    the input can land past the keyframe a piece needs), cut on the output and made in one pass, its
+    segments split at keyframes forced there, so their timestamps run on across each join."""
+    with tempfile.TemporaryDirectory() as tmp:
+        src, img = Path(tmp, "in.ts"), Path(tmp, "board.png")
+        src.write_bytes(segs[0])
+        place = _place(ff, src, board, img) if board else None
+        src.write_bytes(b"".join(segs))
+        plan = trim_plan(seconds)
+        cuts = [CARD_SEGMENT * (i + 1) for i in range(len(plan) - 1)]
+        args = [ff, "-hide_banner", "-loglevel", "error", "-y", "-i", str(src)]
+        if place:
+            args += ["-i", str(img), "-filter_complex",
+                     f"[0:v][1:v]overlay={place[0]}:{place[1]}:format=auto,format=yuv420p[v]", "-map", "[v]"]
+        else:
+            args += ["-map", "0:v", "-vf", "format=yuv420p"]
+        args += ["-map", "0:a?", "-ss", f"{start:.3f}", "-t", f"{seconds:.3f}", "-c:v", "libx264", "-preset", "veryfast",
+                 "-crf", "20", "-c:a", "aac", "-b:a", "128k", "-muxdelay", "0", "-muxpreload", "0"]
+        if cuts:
+            args += ["-force_key_frames", ",".join(f"{t:g}" for t in cuts)]
+        # (a split's forced keyframe a hair off its time at a frame rate that doesn't divide it: a tolerance)
+        args += ["-f", "segment", "-segment_format", "mpegts", "-segment_time_delta", "0.005", "-segment_times", ",".join(f"{t:g}" for t in cuts or [seconds + 1]),
+                 "-reset_timestamps", "0", str(Path(tmp, "out%03d.ts"))]
+        _run(args)
+        got = sorted(Path(tmp).glob("out*.ts"))
+        if len(got) != len(plan):
+            raise ValueError(f"trimmed into {len(got)} segments, not {len(plan)}")
+        return [(f.read_bytes(), d) for f, d in zip(got, plan)]

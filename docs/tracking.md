@@ -355,12 +355,14 @@ Once a league week is final (every team posted, or its deadline passed; weeks du
 that go final together each get their own), the booth builds its
 **League recap** (`publish.recaps`, on by default): about 3 minutes of the two commentators
 running through the week over the teams' moments from their rounds' reels. Every team whose round
-was streamed here gets its best moment (a bad one only if it has nothing else), and the leaders and
-big movers in the standings up to three; teams play from last place to the winner. When the week's
+was streamed here gets its best moment (a bad one only if it has nothing else) if it finished the week
+in the top three, is in the season's top two, or has a shot worth showing (a level 7 or better, a shot on
+a hole its story turned on counting 2 more); the leaders and big movers in the standings get up to
+three, others two, each one worth showing; teams play from last place to the winner. When the week's
 teams all have hole-by-hole nets (the sim's rounds, kept with each week result, and Squabbit's posted
 rounds), it's told as one tournament instead: the running net leaderboard after each hole, its lead
 changes, ties, big swings and how it was won (wire to wire, a comeback, on the last hole); clips on
-the holes it turned on go first, and all play in hole order, from the second hole on under a TV-style
+the holes it turned on count for more (a great shot elsewhere still ahead of a par save there), and all play in hole order, from the second hole on under a TV-style
 net leaderboard in the bottom right (thru the hole before, top five and the clip's team), drawn
 into the video so it shows full screen too (with ffmpeg, from the `publish` extra; without it the
 page draws it over the player); where the lead changed hands or was tied, the shot it turned on is
@@ -370,7 +372,10 @@ that set up its birdie), so league rounds' streams are kept to their week's dead
 turns on holes no clip shows are caught up on over the next clip; a sole winner's finish plays last, where the win is called. It opens over
 the week's results, plays the clips (their own sound off, the booth's new lines over them, the video waiting for
 a line that runs long; the video's mute and volume control the lines, and **CC**, above the player,
-shows them as subtitles, off by default) and closes over the standings. With ffmpeg, the results and
+shows them as subtitles, off by default) and closes over the standings. Each clip's first line sets
+the shot up as it opens and the next calls it; with ffmpeg, each clip's cut to the second, from just
+before its shot for as long as its lines run, none of the reel's run up or dead air after (without,
+whole reel segments). With ffmpeg, the results and
 standings cards are made into the video too (still frames, as long as their lines), so the recap is
 one video from its first line to its last: seekable back to the opening, and full screen throughout. It's built after the round's publish has cut
 its reel, with one model call and the lines voiced; it's built again only if the week's numbers or

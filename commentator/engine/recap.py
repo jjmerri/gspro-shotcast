@@ -142,12 +142,15 @@ class RecapMixin:
             alone = c.get("finish") or c.get("parts")   # (its own playlist: nothing else in it)
             ats = [c["at"]] if alone else found[c["team"]]["ats"]
             cuts.append(recap.cut(c, c.get("parts") or playlists[(c["key"], bool(c.get("finish")))], ats, spoken))
-        body, video, sources = recap.timeline(facts, clips, lines, voices, cuts)
+        from .. import burn
+
+        body, video, sources = recap.timeline(facts, clips, lines, voices, cuts, trim=burn.ffmpeg() is not None)
         if not body["clips"]:
             log.info("League recap of week %s: none of its clips are in their reels", week)
             return
-        video, sources, cards = await asyncio.to_thread(recap.burn_cards, client, p.bucket, p.prefix, key, body, video, sources)
-        video, made = await asyncio.to_thread(recap.burn_boards, client, p.bucket, p.prefix, key, body, video, sources)
+        video, sources, made = await asyncio.to_thread(recap.make_clips, client, p.bucket, p.prefix, key, body, video, sources)
+        video, sources, cards = await asyncio.to_thread(recap.burn_cards, client, p.bucket, p.prefix, key, body, video,
+                                                        sources, made)
         made.update(cards)
         entry = await asyncio.to_thread(recap.publish, client, p.bucket, p.prefix, key, body, video, sources, audio,
                                         digest, season, made=made)

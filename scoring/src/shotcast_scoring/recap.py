@@ -23,19 +23,22 @@ from shotcast_scoring.board import Board, place, place_points
 RECAP_SECONDS = 240.0   # the whole recap, cards and clips
 INTRO_SECONDS = 22.0    # what the intro and outro take, for picking how many clips fit
 OUTRO_SECONDS = 22.0
-CLIP_SECONDS = 14.0     # what a clip takes, for picking how many fit
+CLIP_SECONDS = 16.0     # what a clip takes, for picking how many fit
 PER_TEAM = 3            # moments a leading team (or a big mover) can get; any other, two
 LEAD = 1.0              # a clip starts this long before the moment's mark in its reel (`at`, a second before the shot)
 LINE_START = 1.5        # its first line this long after that, as the swing comes
 LINE_GAP = 0.3
 TAIL = 1.5              # the clip runs this long past its last line
-CLIP_MIN = 10.0         # long enough to see where the ball went
+CLIP_MIN = 8.0          # long enough to see where the ball went
 CLIP_MAX = 25.0
-CLIP_WORDS = 26         # a clip's lines, together
+CLIP_WORDS = 36         # a clip's lines, together: the shot set up, then how it went
 CATCH_UP_WORDS = 16     # more for a clip that first catches up on turns no clip showed
 CARD_WORDS = 35         # an intro or outro line
 BOARD_ROWS = 5          # the TV-style net leaderboard over a clip: the top this many, and the clip's team
 CARD_LEAD = 0.8         # a card's first line this long into it
+SHOW_LEVEL = 7          # a moment's level (out of 10, with KEY_BONUS) worth a clip: a team outside the week's
+                        # top three and the season's top two gets none without one
+KEY_BONUS = 2           # a moment on a hole the team's story turned on counts this much more (a turn's shot, one more)
 RETIRE_SECONDS = 3600.0  # a rebuild's leftovers stay this long (a player open on the last build still plays them)
 
 
@@ -253,18 +256,26 @@ def board(story: dict, i: int, team: str, rows: dict[str, dict]) -> dict:
     return {"thru": story["holes"][i], "rows": out}
 
 
+def _score(m: dict, key: set[int] | None = None) -> float:
+    """How much a moment's worth a clip: its level (a reel's from before levels, SHOW_LEVEL), KEY_BONUS more
+    on a hole the team's story turned on (`key`), one more for the shot it turned on."""
+    on_key = _num(m.get("hole")) in (key or ())
+    return (m.get("level") or SHOW_LEVEL) + (KEY_BONUS if on_key else 0) + (1 if m.get("turn") else 0)
+
+
 def _ranked(moments: list[dict], key: set[int] | None = None) -> list[dict]:
-    """A team's moments, the best first. With the holes its story turned on (`key`): those first, a
-    rough one among them too (it may be how a lead went), then the rest. Otherwise the good by how
-    big (a reel from before levels counts each the same), then the bad."""
+    """A team's moments, the best first (_score): a great shot ahead of a par save on a hole the story
+    turned on, but that ahead of one as good elsewhere. A rough one only on such a hole (it may be how
+    a lead went), else after the good."""
     key = key or set()
-    return sorted(moments, key=lambda m: (_num(m.get("hole")) not in key, not m.get("turn"), bool(m.get("bad")),
-                                          -(m.get("level") or 1), m["at"]))
+    return sorted(moments, key=lambda m: (bool(m.get("bad")) and _num(m.get("hole")) not in key,
+                                          -_score(m, key), m["at"]))
 
 
 def choose(facts: dict, footage: dict[str, dict], budget: float = RECAP_SECONDS) -> list[dict]:
-    """The recap's clips in the order they play. Every team with footage gets its best moment (a bad
-    one only when it has nothing good) while they fit; then, a round at a time, another good one, the
+    """The recap's clips in the order they play. Every team with footage and a moment worth showing
+    (SHOW_LEVEL; any, for the week's top three and the season's top two) gets its best (a bad one only
+    when it has nothing good) while they fit; then, a round at a time, another worth showing, the
     leaders and big movers first, up to PER_TEAM for them and two for the rest. Each: {team, key, **moment}.
 
     With the week's story (race()), a broadcast of it: the shots on the holes it turned on come first
@@ -288,8 +299,18 @@ def choose(facts: dict, footage: dict[str, dict], budget: float = RECAP_SECONDS)
     told = {t for t, hs in key.items() if hs}
     cap = {t: PER_TEAM if (t in lead or place_of[t] == 1 or moved.get(t, 0) >= 2 or t in told) else 2 for t in order}
     ranked = {t: _ranked(footage[t]["moments"], key.get(t)) for t in order}
-    room = budget - INTRO_SECONDS - OUTRO_SECONDS
+
+    def worth(t: str, m: dict) -> bool:
+        return _score(m, key.get(t)) >= SHOW_LEVEL and (not m.get("bad") or _num(m.get("hole")) in (key.get(t) or ()))
+    # (none worth it, and no finish to end on: the one with the best shot still, for a week told over something)
     winners = [r["team"] for r in facts["rows"] if r["place"] == 1]
+    finishing = len(winners) == 1 and bool((footage.get(winners[0]) or {}).get("finish"))
+    kept = [t for t in order if place_of[t] <= 3 or t in lead or worth(t, ranked[t][0])]
+    if not kept and not finishing:
+        kept = sorted(order, key=lambda t: (not worth(t, ranked[t][0]) and bool(ranked[t][0].get("bad")),
+                                            -_score(ranked[t][0], key.get(t))))[:1]
+    order = kept
+    room = budget - INTRO_SECONDS - OUTRO_SECONDS
     last = None
     if len(winners) == 1 and (f := (footage.get(winners[0]) or {}).get("finish")) and room >= CLIP_SECONDS:
         w = winners[0]
@@ -297,7 +318,7 @@ def choose(facts: dict, footage: dict[str, dict], budget: float = RECAP_SECONDS)
         room -= CLIP_SECONDS
         if w in ranked:   # (the same shot in its reel isn't shown twice)
             ranked[w] = [m for m in ranked[w] if m.get("id") is None or m.get("id") != f.get("id")]
-            if not ranked[w]:
+            if not ranked[w] and w in order:
                 order.remove(w)
     picked: dict[str, list[dict]] = {t: [] for t in order}
     for t in order:
@@ -308,8 +329,7 @@ def choose(facts: dict, footage: dict[str, dict], budget: float = RECAP_SECONDS)
     while room >= CLIP_SECONDS:
         added = False
         for t in priority:
-            more = [m for m in ranked[t] if m not in picked[t]
-                    and (not m.get("bad") or _num(m.get("hole")) in (key.get(t) or ()))]
+            more = [m for m in ranked[t] if m not in picked[t] and worth(t, m)]
             if more and len(picked[t]) < cap[t] and room >= CLIP_SECONDS:
                 picked[t].append(more[0])
                 room -= CLIP_SECONDS
@@ -411,27 +431,31 @@ def prompt(facts: dict, clips: list[dict], names: dict[str, str]) -> tuple[str, 
         "the standings.\n"
         + (f"- intro: two or three lines, at most {CARD_WORDS} words each: the week, the course, who won "
            "it, and the story of how (a wire to wire win, a comeback, a lead that changed hands late), told "
-           "as the hook that the clips will play out.\n"
-           f"- clips: for every clip listed, by its number, one or two lines, at most {CLIP_WORDS} words "
+           "as the hook that the clips will play out. Only promise what a clip shows.\n"
+           f"- clips: for every clip listed, by its number, two lines, at most {CLIP_WORDS} words "
            "between them. The clips run in hole order, the way a tournament broadcast follows the "
-           "leaderboard through the round: call the shot the way the clip says it went, and put it in the "
-           "race (where the team stood going to the hole and what it did to the board). Carry the story "
+           "leaderboard through the round. The first line plays as the clip opens, before the ball's "
+           "struck: set it up (who, where the team stands, what the shot's for). The second calls it the "
+           "way the clip says it went and what it did to the board. Carry the story "
            "from clip to clip: who led early, where the lead changed, who pulled away or fell back, and "
-           "how it was decided. Don't call a clip in isolation. Where a clip has turns off camera before it, "
+           "how it was decided, back to the intro's hook. Don't call a clip in isolation. Where a clip has turns off camera before it, "
            "catch the viewer up on them first (\"Meanwhile on seven...\"): every lead change and tie gets "
            f"told; such a clip can take {CATCH_UP_WORDS} more words.\n"
            if story else
            f"- intro: two or three lines, at most {CARD_WORDS} words each: the week, the course, who won it "
            "and by what, and how the field finished.\n"
-           f"- clips: for every clip listed, by its number, one or two lines, at most {CLIP_WORDS} words "
-           "between them. They play as the shot is hit, so call it the way the clip says it went, and tie it "
-           "to that team's week. Go through the teams as the clips run, last place to the winner.\n")
+           f"- clips: for every clip listed, by its number, two lines, at most {CLIP_WORDS} words "
+           "between them. The first plays as the clip opens, before the ball's struck: set it up (who, and "
+           "what the team's week was). The second calls it the way the clip says it went. Go through the "
+           "teams as the clips run, last place to the winner, building to the win.\n")
         + f"- outro: two or three lines, at most {CARD_WORDS} words each, on the season standings now: who "
         "leads, who moved, what's ahead.\n"
         + ("- The last clip is the winners' finish: call the win there, over that shot, and nowhere "
            "before it. On a clip whose shot didn't finish its hole, the hole's result is still to come: "
            "don't call it as done.\n" if any(c.get("finish") for c in clips) else
            "- On a clip whose shot didn't finish its hole, the hole's result is still to come: don't call it as done.\n")
+        + "- Never tease or promise a shot or moment no clip shows. A team with no clip gets a word only "
+        "where the story needs it: the intro, the outro, or catching up on what happened off camera.\n"
         + "Trade lines between the commentators, as they do live. Use only the facts here: no other scores, "
         "points or shots. Say nets the way golf does (\"four under\", \"even par\").")
     return facts_text + ask, facts_text
@@ -439,7 +463,7 @@ def prompt(facts: dict, clips: list[dict], names: dict[str, str]) -> tuple[str, 
 
 def script(raw: str, clips: list[dict], speakers: list[str]) -> tuple[dict, list[str]]:
     """The model's lines, {intro, clips: {n: lines}, outro} as [(speaker, text)], and what's wrong with
-    them: no intro or outro, a clip with no lines, or one with too many words."""
+    them: no intro or outro, a clip with no lines or just one, or one with too many words."""
     try:
         data = json.loads(raw)
     except (TypeError, ValueError):
@@ -461,6 +485,8 @@ def script(raw: str, clips: list[dict], speakers: list[str]) -> tuple[dict, list
         problems.append("write the outro")
     if missing := [str(i) for i in range(len(clips)) if not out["clips"].get(i)]:
         problems.append("write lines for clip " + ", ".join(missing))
+    if one := [str(i) for i, ls in sorted(out["clips"].items()) if len(ls) == 1]:
+        problems.append("give each clip two lines, the shot set up then called (clip " + ", ".join(one) + ")")
     def room(i: int) -> int:
         return CLIP_WORDS + (CATCH_UP_WORDS if clips[i].get("since") else 0)
     if long := [str(i) for i, ls in out["clips"].items() if sum(len(t.split()) for _, t in ls) > room(i) + 4]:

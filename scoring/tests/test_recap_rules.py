@@ -61,13 +61,14 @@ def test_the_models_lines_are_read_and_whats_wrong_with_them_said():
     clips = [{"team": "t1"}, {"team": "t2", "since": ["x"]}]
     assert R.schema(["pbp", "color"])["required"] == ["intro", "clips", "outro"]
     raw = json.dumps({"intro": [{"speaker": "pbp", "text": " Week two  at Pebble. "}],
-                      "clips": [{"clip": 0, "lines": [{"speaker": "color", "text": "word " * 31},
+                      "clips": [{"clip": 0, "lines": [{"speaker": "color", "text": "word " * 41},
                                                       {"speaker": "nobody", "text": "dropped"}]}],
                       "outro": []})
     lines, problems = R.script(raw, clips, ["pbp", "color"])
     assert lines["intro"] == [("pbp", "Week two at Pebble.")] and len(lines["clips"][0]) == 1
     assert problems == ["write the outro", "write lines for clip 1",
-                        "keep each clip's lines to 26 words between them, 42 catching up off camera (clip 0)"]
+                        "give each clip two lines, the shot set up then called (clip 0)",
+                        "keep each clip's lines to 36 words between them, 52 catching up off camera (clip 0)"]
     assert R.script("not json", clips, ["pbp"])[1][0] == "write the intro"
 
 
@@ -89,3 +90,11 @@ def test_the_shot_a_lead_turned_on_from_a_rounds_plain_shots():
     assert (made["id"], made["what"], made["bad"], made["post"]) == (3, "Ann holes a 21 ft putt on 3", False, H.TURN_POST)
     assert H.turn_shot(shots, 3, "setup")["what"] == "Ann hits it to 21 ft from 140 yd on 3"
     assert H.turn_shot(shots, 4, "miss") is None
+
+
+def test_a_great_shot_outranks_a_par_save_on_a_hole_the_story_turned_on():
+    save = {"at": 0, "hole": 4, "level": 5, "bad": False}
+    great = {"at": 9, "hole": 7, "level": 9, "bad": False}
+    rough = {"at": 5, "hole": 2, "level": 9, "bad": True}
+    on_key = {"at": 3, "hole": 4, "level": 8, "bad": False}
+    assert R._ranked([save, rough, great, on_key], {4}) == [on_key, great, save, rough]

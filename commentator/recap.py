@@ -45,11 +45,11 @@ log = logging.getLogger(__name__)
 
 __all__ = ["BOARD_ROWS", "BUILD", "CARD_LEAD", "CARD_WORDS", "CATCH_UP_WORDS", "CLIP_MAX", "CLIP_MIN", "CLIP_SECONDS",
            "CLIP_WORDS", "INTRO_SECONDS", "LEAD", "LINE_GAP", "LINE_START", "OUTRO_SECONDS", "PER_TEAM",
-           "RECAP_SECONDS", "RETIRE_SECONDS", "TAIL", "board", "burn_boards", "burn_cards", "choose", "cut", "digest",
-           "footage", "key_of", "load", "parts", "prompt", "publish", "race", "reel_playlist", "schema", "script",
+           "RECAP_SECONDS", "RETIRE_SECONDS", "TAIL", "board", "burn_cards", "choose", "cut", "digest",
+           "footage", "key_of", "load", "make_clips", "parts", "prompt", "publish", "race", "reel_playlist", "schema", "script",
            "standing", "timeline", "turn_moments", "wav", "week_facts"]
 
-BUILD = 5               # how a recap's made: a change to it builds every recap again
+BUILD = 6               # how a recap's made: a change to it builds every recap again
 
 
 def key_of(facts: dict) -> str:
@@ -94,7 +94,7 @@ def digest(facts: dict, footage: dict[str, dict], turns: dict[str, list[dict]] |
     the sim's, a team's reel cut late or cut again) rebuilds it, as does a change to how it's made or drawn."""
     from . import burn
 
-    body = {"v": [BUILD, burn.LOOK, burn.CARD_LOOK], "rows": [[r["team"], r["net"]] for r in facts["rows"]],
+    body = {"v": [BUILD, burn.LOOK, burn.CARD_LOOK, burn.TRIM_LOOK], "rows": [[r["team"], r["net"]] for r in facts["rows"]],
             "holes": {t: {str(h): v for h, v in hs.items()} for t, hs in sorted((facts.get("holes") or {}).items())},
             "standings": [[s["team"], s["points"]] for s in facts["standings"]],
             "footage": {t: [f["key"], f.get("cuts"), [[m.get(k) for k in ("id", "at", "what", "level", "bad", "player", "hole")]
@@ -127,10 +127,12 @@ def parts(m3u8: str) -> list[list[tuple[str, float]]]:
     return [p for p in out if p]
 
 
-def cut(clip: dict, reel: list[list[tuple[str, float]]], ats: list[float], spoken: float) -> tuple[list[tuple[str, float]], float] | None:
-    """A clip's segments of its reel, and how far into the first its moment's mark (`at` less LEAD)
-    is: from just before the moment for long enough to hear its `spoken` seconds of lines, but not
-    into the reel's next moment or past the end of the moment's run. None if the reel doesn't reach it."""
+def cut(clip: dict, reel: list[list[tuple[str, float]]], ats: list[float],
+        spoken: float) -> tuple[list[tuple[str, float]], float, float] | None:
+    """A clip's segments of its reel, how far into the first its moment's mark (`at` less LEAD) is,
+    and how long the clip wants to run from there: from just before the moment for long enough to
+    hear its `spoken` seconds of lines, but not into the reel's next moment or past the end of the
+    moment's run. None if the reel doesn't reach it."""
     start, run = 0.0, None
     for p in reel:
         length = sum(d for _, d in p)
@@ -143,7 +145,8 @@ def cut(clip: dict, reel: list[list[tuple[str, float]]], ats: list[float], spoke
     first, segs = run
     want = max(first, clip["at"] - LEAD)
     nxt = min([a for a in ats if a > clip["at"] + 0.5], default=float("inf"))
-    end = min(first + sum(d for _, d in segs), nxt - LEAD, want + CLIP_MAX)
+    # (the next moment's lead-in, but not before a second of this one's swing)
+    end = min(first + sum(d for _, d in segs), max(nxt - LEAD, clip["at"] + LEAD + 1.0), want + CLIP_MAX)
     end = max(min(end, want + max(CLIP_MIN, LINE_START + spoken + TAIL)), want + 0.1)
     out, t, skew = [], first, None
     for uri, d in segs:
@@ -151,15 +154,18 @@ def cut(clip: dict, reel: list[list[tuple[str, float]]], ats: list[float], spoke
             skew = want - t if skew is None else skew
             out.append((uri, d))
         t += d
-    return (out, skew) if out else None
+    return (out, skew, round(end - want, 3)) if out else None
 
 
 def timeline(facts: dict, clips: list[dict], lines: dict, voices: dict[tuple, tuple[float, str]],
-             cuts: list[tuple[list[tuple[str, float]], float] | None]) -> tuple[dict, list[list[tuple[str, float]]], list[str]]:
+             cuts: list[tuple[list[tuple[str, float]], float, float] | None],
+             trim: bool = False) -> tuple[dict, list[list[tuple[str, float]]], list[str]]:
     """recap.json's body (bar its key), the playlist's parts and where each part's segments are (under
     live/: a reel's folder, or a clip's own `src`, s for one cut from its stream). `lines`: script()'s;
     `voices`: each voiced line's (seconds, audio file) by ("intro", n), ("clip", i, n), ("outro", n);
-    `cuts`: each clip's cut() (a clip that's None, or has no voiced lines, is left out)."""
+    `cuts`: each clip's cut() (a clip that's None, or has no voiced lines, is left out). `trim`: timed
+    as each clip will be once make_clips trims it to its moment (`_cut` on it: where in its part, how
+    long); else as its whole segments play."""
     def voiced(where: tuple, ls) -> list[dict]:
         return [{"speaker": s, "text": t, "seconds": round(voices[(*where, n)][0], 2), "audio": voices[(*where, n)][1]}
                 for n, (s, t) in enumerate(ls) if (*where, n) in voices]
@@ -171,8 +177,8 @@ def timeline(facts: dict, clips: list[dict], lines: dict, voices: dict[tuple, tu
         said = voiced(("clip", i), lines["clips"].get(i, []))
         if cu is None or not said:
             continue
-        segs, skew = cu
-        at = offset + skew + LINE_START
+        segs, skew, length = cu
+        at = offset + (0.0 if trim else skew) + LINE_START
         for line in said:
             line["at"] = round(at, 2)
             at += line["seconds"] + LINE_GAP
@@ -183,9 +189,11 @@ def timeline(facts: dict, clips: list[dict], lines: dict, voices: dict[tuple, tu
         h = _num(c.get("hole"))
         if story and h in story["holes"] and story["holes"].index(h) > 0:   # (up all through, as on TV)
             out_clips[-1]["board"] = board(story, story["holes"].index(h) - 1, c["team"], by_team)
+        if trim:
+            out_clips[-1]["_cut"] = [skew, length]
         out_parts.append(segs)
         sources.append(c.get("src") or f"reels/{c['key']}")
-        offset += sum(d for _, d in segs)
+        offset += length if trim else sum(d for _, d in segs)
     body = {"week": facts["week"], "course": facts.get("course"), "end_date": facts.get("end_date"),
             "rows": [{k: r[k] for k in ("name", "players", "net", "place", "tied", "points")} for r in facts["rows"]],
             "missed": facts.get("missed") or [],
@@ -245,49 +253,75 @@ def _delete(client: Any, bucket: str, keys: list[str]) -> None:
         client.delete_objects(Bucket=bucket, Delete={"Objects": [{"Key": k} for k in keys[i:i + 1000]]})
 
 
-def burn_boards(client: Any, bucket: str, prefix: str, key: str, body: dict,
-                video: list[list[tuple[str, float]]], sources: list[str]) -> tuple[list[list[tuple[str, float]]], dict[str, bytes]]:
-    """Each clip with a board (timeline's) drawn into its video, so it's there full screen: its part's
-    segments made again under b/ (named for what's in them: one already up isn't made again), and the
-    clip marked `burned` (the page draws no board over it). Returns the playlist's parts and the
-    segments made, by uri. Without ffmpeg, or for a clip it fails on, the page draws the board."""
+def make_clips(client: Any, bucket: str, prefix: str, key: str, body: dict,
+               video: list[list[tuple[str, float]]], sources: list[str]) -> tuple[list[list[tuple[str, float]]], list[str], dict[str, bytes]]:
+    """Each clip timeline() timed trimmed (its `_cut`) made just its moment, from its part's segments
+    (burn.trim), its board (timeline's) drawn in full screen; and each other clip with a board, that
+    drawn into its segments. Made under b/ (named for what's in them: one already up isn't made
+    again), a clip with its board in marked `burned` (the page draws none over it). Returns the
+    playlist's parts, their sources and the segments made, by uri. A clip it can't trim (no ffmpeg,
+    or it fails) plays its whole segments, it and the clips after moved on to fit; a board it can't
+    draw in, the page draws."""
     from . import burn
 
     ff = burn.ffmpeg()
-    if not ff:
-        if any(c.get("board") for c in body["clips"]):
-            log.warning("League recap: no ffmpeg, so its leaderboard isn't in the video (pip install imageio-ffmpeg)")
-        return video, {}
+    if not ff and any(c.get("board") for c in body["clips"]):
+        log.warning("League recap: no ffmpeg, so its clips aren't trimmed or its leaderboard drawn in (pip install imageio-ffmpeg)")
     root, base = _root(prefix), f"{_root(prefix)}recaps/{key}/"
-    there = set(_keys(client, bucket, base + "b/"))
-    out, made = [], {}
+    there = set(_keys(client, bucket, base + "b/")) if ff else set()
+    out, srcs, made, moved = [], [], {}, 0.0
     for c, part, src in zip(body["clips"], video, sources):
-        if not c.get("board"):
+        want = c.pop("_cut", None)
+        c["at"] = round(c["at"] + moved, 2)
+        for line in c["lines"]:
+            line["at"] = round(line["at"] + moved, 2)
+        if not ff or not (want or c.get("board")):
+            made_part = None
+        else:
+            what = [burn.LOOK, src.removeprefix("reels/"), [u for u, _ in part], c.get("board")]
+            if want:
+                what = [burn.TRIM_LOOK, *what, want]
+            tag = hashlib.sha1(json.dumps(what, sort_keys=True).encode()).hexdigest()[:16]
+            plan = burn.trim_plan(want[1]) if want else [d for _, d in part]
+            names = [f"b/{tag}-{n}.ts" for n in range(len(plan))]
+            made_part = [(n, d) for n, d in zip(names, plan)]
+            if not all(base + n in there for n in names):
+                try:
+                    segs = [client.get_object(Bucket=bucket, Key=f"{root}{src}/{u}")["Body"].read() for u, _ in part]
+                    if want:
+                        got = burn.trim(ff, segs, want[0], want[1], c.get("board"))
+                        made_part = [(n, d) for n, (_, d) in zip(names, got)]
+                        made.update((n, b) for n, (b, _) in zip(names, got))
+                    else:
+                        made.update(zip(names, burn.clip(ff, segs, c["board"])))
+                except Exception as e:
+                    log.warning("League recap: couldn't make the clip at %ss (%s)", c["at"], e)
+                    made_part = None
+        if made_part is None:
+            if want:   # (its whole segments: its lines on from where its moment is in them, the rest after)
+                for line in c["lines"]:
+                    line["at"] = round(line["at"] + want[0], 2)
+                moved += sum(d for _, d in part) - want[1]
             out.append(part)
+            srcs.append(src)
             continue
-        tag = hashlib.sha1(json.dumps([burn.LOOK, src.removeprefix("reels/"), [u for u, _ in part], c["board"]], sort_keys=True).encode()).hexdigest()[:16]
-        names = [f"b/{tag}-{n}.ts" for n in range(len(part))]
-        if not all(base + n in there for n in names):
-            try:
-                segs = [client.get_object(Bucket=bucket, Key=f"{root}{src}/{u}")["Body"].read() for u, _ in part]
-                made.update(zip(names, burn.clip(ff, segs, c["board"])))
-            except Exception as e:
-                log.warning("League recap: couldn't draw the leaderboard into the clip at %ss (%s)", c["at"], e)
-                out.append(part)
-                continue
-        c["burned"] = True
-        out.append([(n, d) for n, (_, d) in zip(names, part)])
-    return out, made
+        if c.get("board"):
+            c["burned"] = True
+        out.append(made_part)
+        srcs.append(f"recaps/{key}")
+    body["duration"] = round(sum(d for p in out for _, d in p), 1)
+    return out, srcs, made
 
 
 def burn_cards(client: Any, bucket: str, prefix: str, key: str, body: dict, video: list[list[tuple[str, float]]],
-               sources: list[str]) -> tuple[list[list[tuple[str, float]]], list[str], dict[str, bytes]]:
+               sources: list[str], made: dict[str, bytes] | None = None) -> tuple[list[list[tuple[str, float]]], list[str], dict[str, bytes]]:
     """The intro's results and the outro's standings made video (burn.card) at the recap's start and
     end, so it's one video, seekable through and full screen: each a clip of the body's (`card`:
     "intro"/"outro", its lines at their times, the clips after it moved on), the body's intro and outro
     left empty (`cards`: True). Under b/, named for what's in them (one already up isn't made again).
     Returns the playlist's parts, their sources and the segments made, by uri. Without ffmpeg, or if
-    it fails, all as it was: the page shows the cards over the player."""
+    it fails, all as it was: the page shows the cards over the player. `made`: segments made for the
+    clips not up yet (make_clips'), by uri."""
     from . import burn
 
     ff = burn.ffmpeg()
@@ -297,7 +331,9 @@ def burn_cards(client: Any, bucket: str, prefix: str, key: str, body: dict, vide
     try:
         with tempfile.TemporaryDirectory() as tmp:
             first = Path(tmp, "first.ts")
-            first.write_bytes(client.get_object(Bucket=bucket, Key=f"{root}{sources[0]}/{video[0][0][0]}")["Body"].read())
+            uri = video[0][0][0]
+            first.write_bytes((made or {}).get(uri) or
+                              client.get_object(Bucket=bucket, Key=f"{root}{sources[0]}/{uri}")["Body"].read())
             like = burn.probe(ff, first)
         there = set(_keys(client, bucket, base + "b/"))
         made, cards = {}, {}
@@ -354,7 +390,7 @@ def publish(client: Any, bucket: str, prefix: str, key: str, body: dict, video: 
     a reel's segments go when it's cut again, a stream's past its keep), its playlist, lines' audio, timeline and an entry in
     recaps.json; then the recaps of past seasons go. An earlier build's leftovers are retired (listed
     in the entry) and go at a build RETIRE_SECONDS on, a page that loaded it still playing them till
-    then. `made`: segments made for it (burn_boards'), by uri, put up instead of copied. Returns the
+    then. `made`: segments made for it (make_clips' and burn_cards'), by uri, put up instead of copied. Returns the
     index entry."""
     root = _root(prefix)
     base = f"{root}recaps/{key}/"
