@@ -4,6 +4,14 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.191
+
+### Stats page
+- League recaps tell the story of the week: the shots that swung the race, picked by strokes gained, with each clip trimmed to its shot and called as it happens.
+- Each team's recap ends on the shot that finished its own round, even when two teams played the same round.
+- In best ball, a recap shows the ball that counted after handicap strokes, not just the lowest score.
+- Recap clips play on until the ball comes to rest.
+
 ## 0.1.190
 
 ### Stats page
