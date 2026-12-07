@@ -351,7 +351,8 @@ back to back into `live/reels/<round>/` (listed in `live/reels.json`), and the r
 finish (its last hole's holing or gimme shot) is also cut on its own, outside the reel, for the
 week's recap; its reel stays for the season (`publish.season_start`), any other round's for as long as its stream
 would have. A round whose stream is already gone gets none.
-Once a league week is final (every team posted, or its deadline passed), the booth builds its
+Once a league week is final (every team posted, or its deadline passed; weeks due on the same date
+that go final together each get their own), the booth builds its
 **League recap** (`publish.recaps`, on by default): about 3 minutes of the two commentators
 running through the week over the teams' moments from their rounds' reels. Every team whose round
 was streamed here gets its best moment (a bad one only if it has nothing else), and the leaders and
@@ -630,10 +631,14 @@ finished on the sim for a team that hasn't posted it on Squabbit yet, marked * a
 booth keeps each team's finished week net, scored the way Squabbit does, in `week_results`); Squabbit's
 number replaces it once posted, and standings that lean on one say so. With Squabbit on and the
 league's `squabbit_invite` set, the booth writes `league.json` beside `schedule.json` when it can
-change: after the Squabbit read at a round's start, when a league round finishes, after reading
+change: after the Squabbit read at the booth's start and at a round's start, when a league round finishes, after reading
 Squabbit again once the booth's finished all of a round's posting to Squabbit (so the team's * gives way to
-Squabbit's total), and just after midnight (from the board already read, so a week whose deadline passed
-shows final). Squabbit isn't polled in between. Without a Squabbit league the booth removes it, and Home shows no league.
+Squabbit's total), and once the date's changed (checked each minute: just after midnight, or on waking from a
+sleep through it; from the board already read, so a week whose deadline passed shows final and gets its recap).
+With no board read yet this run (Squabbit unreachable at the start, say), it's read again after 10, 20, 40
+and 80 minutes, then not till the next day or round (a failed upload of `league.json` is put up again the
+same way; Squabbit finding no league for `squabbit_invite` isn't retried before the next day). Otherwise
+Squabbit isn't polled in between. Without a Squabbit league the booth removes it, and Home shows no league.
 
 #### Round videos on the PC
 

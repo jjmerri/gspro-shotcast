@@ -4,6 +4,12 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.190
+
+### Stats page
+- When two league weeks are due on the same date, each gets its own recap.
+- League recaps and standings now catch up after the computer sleeps through midnight or Shotcast restarts, instead of waiting for the next round.
+
 ## 0.1.189
 
 ### Stats page

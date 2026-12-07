@@ -15,8 +15,8 @@ class RecapMixin:
     """The league week's recap (commentator/recap.py)."""
 
     def _recap_soon(self) -> None:
-        """See whether the latest final league week needs its recap built (or rebuilt: its results or
-        footage changed), once the booth's quiet. One build at a time; a call during one looks again
+        """See whether the latest final league weeks (every final one due on the latest final week's date)
+        need their recaps built (or rebuilt: their results or footage changed), once the booth's quiet. One build at a time; a call during one looks again
         after it."""
         p = self.cfg.publish
         if not (p.enabled and p.bucket and p.recaps and self._league_page_on and self.commentary_on
@@ -48,19 +48,33 @@ class RecapMixin:
                 return
 
     async def _build_recap(self) -> None:
-        from .. import recap
-        from ..stats_web import round_groups, season_start
+        from ..stats_web import season_start
 
         board = self._league_board()
         today = time.strftime("%Y-%m-%d")
         if board is None:
             return
         season = season_start(self.cfg.publish.season_start)
-        weeks = [w for w in board.weeks if board.final(w, today)
-                 and (not season or str((self.league.week_entry(w) or {}).get("end_date") or "") >= season)]
+
+        def due(w: int) -> str:
+            return str((self.league.week_entry(w) or {}).get("end_date") or "")
+        weeks = [w for w in board.weeks if board.final(w, today) and (not season or due(w) >= season)]
         if not weeks:
             return
-        week = max(weeks)
+        # The weeks due together (two a due date, say) go final together: each gets its recap.
+        last = due(max(weeks))
+        for week in sorted(w for w in weeks if last and due(w) == last) or [max(weeks)]:
+            try:
+                await self._build_week_recap(board, week, today, season)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("League recap of week %s failed", week)
+
+    async def _build_week_recap(self, board: Board, week: int, today: str, season: str | None) -> None:
+        from .. import recap
+        from ..stats_web import round_groups
+
         facts = recap.week_facts(board, week, today)
         if not facts["rows"]:
             return
@@ -76,9 +90,9 @@ class RecapMixin:
         story = recap.race(facts)
         turns = recap.turn_moments(story, self._turn_finder(team_reel)) if story else {}
         digest = recap.digest(facts, found, turns)
-        if (index.get(key) or {}).get("hash") == digest or self._recap_tried == (key, digest):
+        if (index.get(key) or {}).get("hash") == digest or self._recap_tried.get(key) == digest:
             return
-        self._recap_tried = (key, digest)   # a build that fails isn't paid for again till something changes
+        self._recap_tried[key] = digest   # a build that fails isn't paid for again till something changes
         if turns:   # (cut from the streams: one no longer kept shows nothing, the booth catching up over the next clip)
             from .. import highlights
 

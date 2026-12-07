@@ -279,6 +279,7 @@ class CourseMixin:
         """Read Squabbit's leaderboards again (_refresh_board). One read at a time: a call while one's
         out reads again after it, since that one may have started before what's new went in."""
         self._board_again = True
+        self._board_asks += 1
         if self._board_task is None or self._board_task.done():
             self._board_task = asyncio.create_task(self._board_reads())
 
@@ -294,6 +295,7 @@ class CourseMixin:
     async def _refresh_board(self) -> None:
         """Read every league week's Squabbit leaderboard into self.board. Best-effort: on failure the
         last board read (or the history file's standings) stands."""
+        self._board_missing = False   # (only this read's answer counts)
         try:
             from ..handicap import week_card
             from ..squabbit import SquabbitClient
@@ -343,7 +345,9 @@ class CourseMixin:
                 # Out of time scoring posted rounds: the leaderboards as stored, rather than none.
                 log.warning("Squabbit player rounds read timed out; using the leaderboards as stored")
                 board = Board.from_squabbit(in_time, self.league, season.get("points_table"))
+            self._board_missing = board is None
             if board is None:
+                log.warning("Squabbit has no league for the league file's squabbit_invite")
                 return
             self.board = board
             self._publish_league_page()

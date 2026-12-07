@@ -281,6 +281,22 @@ def test_a_final_week_gets_its_recap_built_once(tmp_path):
     assert len(calls) == 2 and "-6" in calls[-1]
 
 
+def test_both_weeks_due_together_get_their_recaps_even_when_one_fails(tmp_path):
+    league = League(FOUR)
+    e = _engine(tmp_path, league)
+    nets = {"Aces": -5, "Duffers": -2, "Hackers": 1, "Yips": 3}
+    e.board = Board({w: [Entry(t, n) for t, n in nets.items()] for w in (5, 6, 7)}, league, POINTS + [40.0])
+    built = []
+
+    async def build(board, week, today, season):
+        built.append(week)
+        if week == 6:
+            raise RuntimeError("no voice")
+    e._build_week_recap = build
+    asyncio.run(e._build_recap())
+    assert built == [6, 7]   # (week 5, due another day, was the last due date's)
+
+
 def test_a_rebuilds_leftovers_stay_an_hour_for_a_page_still_playing_the_last():
     s3 = FakeS3({})
     body = {"week": 6, "duration": 30.0, "clips": [], "rows": []}
