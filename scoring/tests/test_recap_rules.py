@@ -49,12 +49,67 @@ def test_the_week_told_as_one_tournament_picks_and_orders_the_clips():
               "hole": 3}
     other = {"id": 2, "player": "Cy", "at": 9.0, "level": 6, "bad": False, "what": "Cy chips close on 1", "hole": 1}
     clips = R.choose(facts, {"t1": {"key": "r1", "moments": [moment]}, "t2": {"key": "r2", "moments": [other]}})
-    # In hole order across the field, the turns no clip showed told on the next one.
-    assert [(c["team"], c["hole"]) for c in clips] == [("t2", 1), ("t1", 3)]
-    assert clips[1]["since"] == ["Tied for the lead after hole 2 at -1: Aces, Birdies"]
+    # Storyline by storyline: the winners pulling clear on 3, then the chase, Birdies taking the early
+    # lead on 1 (a lead taken or lost a beat, however few teams); the lead's turn no clip showed told first.
+    assert [(c["team"], c["hole"], c["story"]) for c in clips] == [("t1", 3, 0), ("t2", 1, 1)]
+    assert clips[0]["since"] == ["Tied for the lead after hole 2 at -1: Aces, Birdies"]
     user, facts_text = R.prompt(facts, clips, {"pbp": "Nigel", "color": "Duke"})
     assert "- 1. Aces (Ann & Bo): -2, 10 points" in facts_text and "No score posted: Pars." in facts_text
     assert user.startswith(facts_text) and "voiced by Nigel and Duke" in user
+
+
+def test_a_storylines_beats_ask_for_the_shots_their_holes_swung_on():
+    facts = _facts()
+    lines = R.storylines(facts, R.race(facts))
+    # Birdies losing the lead on 3, and sharing it on 2, are beats however small the field's spread: a
+    # team that held it alone gave it up.
+    assert [(b["team"], b["hole"], b["dir"]) for b in lines[1]["beats"]] == [("t2", 3, "cost"), ("t2", 1, "gain"), ("t2", 2, "cost")]
+    asked = []
+
+    def find(team, hole, want):
+        asked.append((team, hole, want))
+        return None if hole == 1 else {"id": 7 if team == "t1" else hole, "what": f"{team} {hole}"}
+    got = R.beat_moments(lines, find)
+    assert asked == [("t1", 2, "gain"), ("t1", 3, "gain"), ("t2", 3, "cost"), ("t2", 1, "gain"), ("t2", 2, "cost")]
+    # One shot per team per id (two of Aces' beats swung on the same shot), marked with its beat's way.
+    assert got == {"t1": [{"id": 7, "what": "t1 2", "turn": True, "beat": "gain"}],
+                   "t2": [{"id": 3, "what": "t2 3", "turn": True, "beat": "cost"},
+                          {"id": 2, "what": "t2 2", "turn": True, "beat": "cost"}]}
+    # Added to the lead's turns: a shot already there is marked, not cut twice, and told as the beat's.
+    turns = {"t2": [{"id": 3, "what": "finds a penalty area", "turn": True}], "t3": [{"id": 9, "turn": True}]}
+    assert R.with_beats(turns, got) == {"t2": [{"id": 3, "what": "t2 3", "turn": True, "beat": "cost"},
+                                               {"id": 2, "what": "t2 2", "turn": True, "beat": "cost"}],
+                                        "t3": [{"id": 9, "turn": True}],
+                                        "t1": [{"id": 7, "what": "t1 2", "turn": True, "beat": "gain"}]}
+    assert "beat" not in turns["t2"][0]
+    # Whose balls counted on each gain's hole (none told: not noted).
+    told = {("t1", 2): ["Ann"], ("t1", 3): []}
+    assert R.beat_players(lines, lambda t, h: told.get((t, h))) == {"t1": {2: ["Ann"], 3: []}}
+
+
+def test_a_hole_that_moved_a_team_up_the_board_is_its_gain():
+    # X pars 2 as three teams just ahead bogey and three behind or above birdie (the field's average: par),
+    # and climbs from 6th to T3rd: a gain, though it played the hole no better than the field.
+    teams = ["l1", "l2", "a", "b", "c", "x", "y"]
+    league = LeagueData(team_players={t: [t.upper()] for t in teams},
+                        schedule=[{"week": 1, "course": "Links", "end_date": "2026-11-15"}], team_names={t: t for t in teams})
+    holes = {"l1": {1: -3, 2: -1}, "l2": {1: -3, 2: -1}, "a": {1: -1, 2: 1}, "b": {1: -1, 2: 1}, "c": {1: -1, 2: 1},
+             "x": {1: 0, 2: 0}, "y": {1: 2, 2: -1}}
+    facts = R.week_facts(Board({1: [Entry(t, sum(h.values())) for t, h in holes.items()]}, league, [10.0] * 7), 1, "2026-11-16")
+    facts["holes"] = holes
+    beats = [b for sl in R.storylines(facts, R.race(facts)) for b in sl["beats"] if (b["team"], b["hole"]) == ("x", 2)]
+    assert [(b["dir"], b["was"], b["now"]) for b in beats] == [("gain", "6th", "T3rd")]
+
+
+def test_a_sole_lead_shared_is_given_up_there():
+    # A leads by one after 1, bogeys 2 as B pars it to tie, and loses it on 3: 2 is a beat of A's, a cost.
+    league = LeagueData(team_players={"a": ["A"], "b": ["B"]}, team_names={"a": "A", "b": "B"},
+                        schedule=[{"week": 1, "course": "Links", "end_date": "2026-11-15"}])
+    holes = {"a": {1: -1, 2: 1, 3: 1}, "b": {1: 0, 2: 0, 3: -1}}
+    facts = R.week_facts(Board({1: [Entry(t, sum(h.values())) for t, h in holes.items()]}, league, [10.0] * 2), 1, "2026-11-16")
+    facts["holes"] = holes
+    lines = R.storylines(facts, R.race(facts))
+    assert ("a", 2, "cost") in [(b["team"], b["hole"], b["dir"]) for sl in lines for b in sl["beats"]]
 
 
 def test_the_models_lines_are_read_and_whats_wrong_with_them_said():
@@ -66,7 +121,7 @@ def test_the_models_lines_are_read_and_whats_wrong_with_them_said():
                       "outro": []})
     lines, problems = R.script(raw, clips, ["pbp", "color"])
     assert lines["intro"] == [("pbp", "Week two at Pebble.")] and len(lines["clips"][0]) == 1
-    assert problems == ["write the outro", "write lines for clip 1",
+    assert problems == ["give the intro two or three lines: the hook, then the storylines", "write the outro", "write lines for clip 1",
                         "give each clip two lines, the shot set up then called (clip 0)",
                         "keep each clip's lines to 36 words between them, 52 catching up off camera (clip 0)"]
     assert R.script("not json", clips, ["pbp"])[1][0] == "write the intro"

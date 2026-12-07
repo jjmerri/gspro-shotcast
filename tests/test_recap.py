@@ -117,39 +117,198 @@ def test_the_week_is_told_as_one_tournament_hole_by_hole():
                "Hackers": [{"id": 1, "player": "Lou", "at": 0, "level": 7, "bad": False, "what": "f", "hole": 3}]}
     found = {t: {"key": t, "moments": ms, "ats": [m["at"] for m in ms]} for t, ms in moments.items()}
     clips = recap.choose(facts, found)
-    # The holes the story turned on first (Duffers' rough 4th, where the lead went), none off the
-    # week's holes, and the whole field in hole order.
-    assert [(c["team"], c["hole"]) for c in clips] == [("Aces", 1), ("Duffers", 2), ("Hackers", 3), ("Duffers", 4), ("Aces", 5)]
+    # Storyline by storyline: the lead (the winners' great shot on 1, and 5, where they took it alone),
+    # then the chase (Duffers' 2nd, the hole they pulled clear on, and their rough 4th, even with the
+    # field but where Aces caught them: a lead shared is given up). None off the week's holes; none on
+    # a hole that didn't swing a team's week, nor a good shot on a hole that cost its team (Hackers' 3rd).
+    assert [(c["team"], c["hole"], c["story"]) for c in clips] == \
+        [("Aces", 1, 0), ("Aces", 5, 0), ("Duffers", 2, 1), ("Duffers", 4, 1)]
+    assert clips[1]["beat"] == "Aces: 1 under as a team on hole 5 (the field averaged -0.2), T1st to 1st"
     # The winners' finish, cut on its own: last, its shot not shown again from their reel.
     found["Aces"]["finish"] = {"at": 2.0, "id": 2, "player": "Mike", "hole": 5, "what": "Mike holes a 6 ft putt on 5 to finish"}
     fin = recap.choose(facts, found)
     assert [(c["team"], c["hole"], bool(c.get("finish"))) for c in fin] == \
-        [("Aces", 1, False), ("Duffers", 2, False), ("Hackers", 3, False), ("Duffers", 4, False), ("Aces", 5, True)]
-    assert "THE WINNING FINISH" in recap.prompt(facts, fin, {"pbp": "Ann"})[1]
+        [("Aces", 1, False), ("Duffers", 2, False), ("Duffers", 4, False), ("Aces", 5, True)]
+    finish_facts = recap.prompt(facts, fin, {"pbp": "Ann"})[1]
+    assert "THE WINNING FINISH" in finish_facts and "putt on 5 to finish (holed)" in finish_facts
     # The board's on every clip from the second hole on, two on a hole each with it.
-    two = [*fin[:3], {**fin[2], "team": "Duffers"}, *fin[3:]]
+    two = [fin[0], fin[1], {**fin[1], "team": "Hackers", "hole": 3}, {**fin[1], "hole": 3}, {**fin[1], "hole": 4}, fin[-1]]
     body, _, _ = recap.timeline(facts, two, {"intro": [], "outro": [], "clips": {i: [("pbp", "x")] for i in range(6)}},
                                 {("clip", i, 0): (1.0, f"{i}.wav") for i in range(6)}, [([("s.ts", 4.0)], 0.0, 4.0)] * 6)
     assert [(c["hole"], c.get("board", {}).get("thru")) for c in body["clips"]] == \
         [(1, None), (2, 1), (3, 2), (3, 2), (4, 3), (5, 4)]
     user, facts_text = recap.prompt(facts, clips, {"pbp": "Ann"})
     assert "- after hole 4: Aces -2, Duffers -2, Hackers +1, Yips +3" in facts_text
-    assert "Going to the hole: -2, leading by 1. How the hole ends (still to come as this shot's hit): even as a team, net, leaving them -2, tied for the lead" in facts_text
-    assert "broadcast" in user and "off camera" not in facts_text   # every hole shown
-    # Holes no clip showed: the next clip catches up on their turns (the lead changing hands), with
-    # the words to.
+    assert "[storyline 1, chase; the beat: Duffers: 1 under as a team on hole 2" in facts_text
+    assert "Going to the hole: -1, leading by 1. How the hole ends (still to come as this shot's hit): 1 under as a team, net, leaving them -2, leading by 2" in facts_text
+    assert "broadcast" in user
+    # A lead change no clip showed: the next lead clip catches up on it, with the words to.
+    assert "Before it, off camera (no clip showed these): Tied for the lead after hole 4 at -2: Aces, Duffers" in facts_text
     gap = recap.choose(facts, {t: {**f, "moments": [m for m in f["moments"] if m["hole"] in (1, 5)]} for t, f in found.items()})
-    assert [(c["hole"], c.get("since")) for c in gap] == [(1, None), (5, [
-        "Duffers's biggest lead: 2 after hole 2", "Aces were 2 back after hole 2 and came back to win",
-        "Halfway, after hole 3: Duffers lead by 1 at -2", "Tied for the lead after hole 4 at -2: Aces, Duffers"])]
-    assert "Before it, off camera (no clip showed these): Duffers's biggest lead" in recap.prompt(facts, gap, {"pbp": "Ann"})[1]
-    say = lambda n: json.dumps({"intro": [{"speaker": "pbp", "text": "i"}], "outro": [{"speaker": "pbp", "text": "o"}],
+    assert [(c["hole"], c.get("since")) for c in gap] == [(1, None), (5, ["Tied for the lead after hole 4 at -2: Aces, Duffers"])]
+    say = lambda n: json.dumps({"intro": [{"speaker": "pbp", "text": "i"}, {"speaker": "pbp", "text": "j"}],
+                                "outro": [{"speaker": "pbp", "text": "o"}],
                                 "clips": [{"clip": i, "lines": [{"speaker": "pbp", "text": "w " * n}, {"speaker": "pbp", "text": "w"}]} for i in (0, 1)]})
     assert recap.script(say(recap.CLIP_WORDS + 10), gap, ["pbp"])[1] == ["keep each clip's lines to 36 words between them, 52 catching up off camera (clip 0)"]
     # The net leaderboard going to a hole, the clip's team marked.
     assert recap.board(story, 3, "Yips", {r["team"]: r for r in facts["rows"]}) == {"thru": 4, "rows": [
         {"place": 1, "tied": True, "name": "Aces", "net": -2}, {"place": 1, "tied": True, "name": "Duffers", "net": -2},
         {"place": 3, "tied": False, "name": "Hackers", "net": 1}, {"place": 4, "tied": False, "name": "Yips", "net": 3, "on": True}]}
+
+
+def test_a_tie_for_the_win_shows_each_winner_and_ends_on_both_finishes():
+    facts = recap.week_facts(_board(nets={"Aces": -2, "Duffers": -2, "Hackers": 1, "Yips": 3}), 6, "2026-12-07")
+    facts["holes"] = {"Aces": {1: -1, 2: 0, 3: -1}, "Duffers": {1: 0, 2: -1, 3: -1},
+                      "Hackers": {1: 0, 2: 1, 3: 0}, "Yips": {1: 1, 2: 1, 3: 1}}
+    good = lambda i, p, h: {"id": i, "player": p, "at": float(i), "level": 7, "bad": False, "what": f"{p} on {h}", "hole": h}
+    found = {"Aces": {"key": "a", "moments": [good(1, "Mike", 1), good(2, "Mike", 3)], "ats": [1.0, 2.0]},
+             "Duffers": {"key": "d", "moments": [good(3, "Tony", 2), good(4, "Tony", 3)], "ats": [3.0, 4.0]},
+             "Hackers": {"key": "h", "moments": [{**good(5, "Lou", 2), "bad": True}], "ats": [5.0]}}
+    fin = lambda i, p: {"at": 9.0, "id": i, "player": p, "hole": 3, "what": f"{p} holes a 6 ft putt on 3 for birdie to finish"}
+    # Each winner its own clip, though the lead's share of the three left is one; then the chase (Hackers'
+    # rough 2nd); then each winner's finish, its shot not shown twice.
+    found["Aces"]["finish"], found["Duffers"]["finish"] = fin(2, "Mike"), fin(4, "Tony")
+    clips = recap.choose(facts, found, budget=recap.INTRO_SECONDS + recap.OUTRO_SECONDS + 5 * recap.CLIP_SECONDS)
+    assert [(c["team"], c["hole"], bool(c.get("finish"))) for c in clips] == \
+        [("Aces", 1, False), ("Duffers", 2, False), ("Hackers", 2, False), ("Aces", 3, True), ("Duffers", 3, True)]
+    user, facts_text = recap.prompt(facts, clips, {"pbp": "Ann"})
+    assert "A WINNING FINISH: the shot that ended Duffers's week, tied for the win" in facts_text
+    assert "The last 2 clips are the co-winners' finishes" in user
+    # No room past the finishes: the winners' clips wait, the budget's the budget.
+    tight = recap.choose(facts, found, budget=recap.INTRO_SECONDS + recap.OUTRO_SECONDS + 3 * recap.CLIP_SECONDS)
+    assert [(c["story"], bool(c.get("finish"))) for c in tight] == [(0, False), (0, True), (0, True)]
+    # One finish that won't play (its cut gone, or its lines): neither ends the video.
+    said = {"intro": [], "outro": [], "clips": {i: [("pbp", "x")] for i in range(5)}}
+    voices = {("clip", i, 0): (1.0, f"{i}.wav") for i in range(5)}
+    body, _, _ = recap.timeline(facts, clips, said, voices, [([("s.ts", 4.0)], 0.0, 4.0)] * 4 + [None])
+    assert [c["hole"] for c in body["clips"]] == [1, 2, 2]
+    # The finish's own shot held back for the end, the approach on that beat shows instead.
+    approach = {**found, "Aces": {**found["Aces"], "moments": found["Aces"]["moments"] + [{**good(6, "Mike", 3), "level": 6}]}}
+    assert ("Aces", 3, False) in [(c["team"], c["hole"], bool(c.get("finish"))) for c in recap.choose(facts, approach)]
+    # ...strokes gained's pick there first, over a partner's bigger shot.
+    approach["Aces"]["moments"] += [{**good(6, "Mike", 3), "beat": "gain"}, {**good(7, "Rob", 3), "level": 10}]
+    approach["Aces"]["moments"].pop(-3)
+    assert [c["id"] for c in recap.choose(facts, approach) if c["team"] == "Aces" and not c.get("finish")] == [1, 6]
+    # ...the pick the finish itself: still its player's approach, not the partner's.
+    approach["Aces"]["moments"] = [good(1, "Mike", 1), {**good(2, "Mike", 3), "beat": "gain"},
+                                   {**good(6, "Mike", 3), "level": 6}, {**good(7, "Rob", 3), "level": 10}]
+    assert [c["id"] for c in recap.choose(facts, approach) if c["team"] == "Aces" and not c.get("finish")] == [1, 6]
+    # ...and with none of Mike's left there, the partner's (aggregate: every ball counted); best ball, not
+    # when the partner's ball didn't count.
+    approach["Aces"]["moments"].pop(2)
+    assert 7 in [c["id"] for c in recap.choose(facts, approach)]
+    approach["Aces"]["beat_by"] = {3: ["Mike"]}
+    assert 7 not in [c["id"] for c in recap.choose(facts, approach)]
+    # ...nor when Mike's own shot there couldn't be cut at all: whose ball counted is still known.
+    uncut = {**approach, "Aces": {**approach["Aces"], "beat_by": {3: ["Mike"]},
+                                  "moments": [good(1, "Mike", 1), {**good(7, "Rob", 3), "level": 10}]}}
+    assert 7 not in [c["id"] for c in recap.choose(facts, uncut)]
+    # Both balls counted there (they tied): the bigger shot of the two, not just strokes gained's player's.
+    both = {**approach, "Aces": {**approach["Aces"], "beat_by": {3: ["Mike", "Rob"]},
+                                 "moments": [good(1, "Mike", 1), {**good(6, "Mike", 3), "beat": "gain"},
+                                             {**good(7, "Rob", 3), "level": 10}]}}
+    assert [c["id"] for c in recap.choose(facts, both) if c["team"] == "Aces" and not c.get("finish")] == [1, 7]
+    # Whose ball counted unknown: no shot's told as the hole's gain.
+    blind = {**both, "Aces": {**both["Aces"], "beat_by": {3: []}}}
+    assert [c["id"] for c in recap.choose(facts, blind) if c["team"] == "Aces" and not c.get("finish")] == [1]
+    # A hole that cost a team, with no bad shot of it to show: not told as a gain off its great shot.
+    great = {**found, "Hackers": {**found["Hackers"], "moments": [{**good(5, "Lou", 2), "level": 9}]}}
+    assert 5 not in [c["id"] for c in recap.choose(facts, great)]
+    # A finish off the race's last hole (a reel that played on past the league's holes) didn't end the week.
+    off = {**found, "Duffers": {**found["Duffers"], "finish": {**fin(4, "Tony"), "hole": 18}}}
+    assert not any(c.get("finish") for c in recap.choose(facts, off))
+    # ...nor with no race to tell (a card missing, not a winner's): the winners' own cards end on 3.
+    nine = {t: {**h, **{n: 0 for n in range(4, 10)}} for t, h in facts["holes"].items() if t != "Yips"}
+    carded = {**facts, "holes": nine}
+    on9 = {t: {**f, "finish": {**f["finish"], "hole": 9}} for t, f in found.items() if "finish" in f}
+    past = {**found, **on9, "Duffers": {**on9["Duffers"], "finish": {**on9["Duffers"]["finish"], "hole": 18}}}
+    assert recap.race(carded) is None and not any(c.get("finish") for c in recap.choose(carded, past))
+    assert sum(bool(c.get("finish")) for c in recap.choose(carded, {**found, **on9})) == 2
+    # ...the winners' cards short a hole (adding up all the same) don't say where the week ended.
+    short = {**carded, "holes": {t: {h: v for h, v in c.items() if h != 9} for t, c in nine.items()}}
+    assert sum(bool(c.get("finish")) for c in recap.choose(short, {**found, **on9})) == 2
+    # ...nor nine in a row that aren't a nine (2 to 10).
+    slid = {**carded, "holes": {t: {h + 1: v for h, v in c.items()} for t, c in nine.items()}}
+    assert sum(bool(c.get("finish")) for c in recap.choose(slid, {**found, **on9})) == 2
+    # ...nor with one winner's card to say so, the other's missing: both played on, the week ended on 9.
+    one = {**carded, "holes": {t: c for t, c in nine.items() if t != "Duffers"}}
+    on18 = {t: {**f, "finish": {**f["finish"], "hole": 18}} for t, f in on9.items()}
+    assert not any(c.get("finish") for c in recap.choose(one, {**found, **on18}))
+    # ...though finishes on different holes, with no cards to say which ended the week, end neither.
+    assert not any(c.get("finish") for c in recap.choose(slid, past))
+    # ...and a shot off the winners' nine isn't the week's moment either.
+    played_on = {**on9, "Aces": {**on9["Aces"], "moments": on9["Aces"]["moments"] + [{**good(8, "Mike", 18), "level": 10}]}}
+    assert 8 not in [c["id"] for c in recap.choose(carded, played_on)]
+    # One winner with no finish: neither ends it (a tie isn't closed on one side of it).
+    del found["Duffers"]["finish"]
+    assert not any(c.get("finish") for c in recap.choose(facts, found))
+
+
+def test_a_week_no_storyline_has_a_shot_for_is_told_by_its_best_moments():
+    # Level all the way, so no hole is a beat; good shots, short of a great one, still make a recap.
+    facts = recap.week_facts(_board(nets={"Aces": -1, "Duffers": -1, "Hackers": -1, "Yips": -1}), 6, "2026-12-07")
+    facts["holes"] = {t: {1: 0, 2: -1} for t in ("Aces", "Duffers", "Hackers", "Yips")}
+    m = lambda i, h, at: {"id": i, "player": "x", "at": at, "level": 8, "bad": False, "what": "w", "hole": h}
+    found = {"Aces": {"key": "a", "moments": [m(1, 2, 1.0), m(2, 7, 2.0)], "ats": [1.0, 2.0]},
+             "Duffers": {"key": "d", "moments": [m(3, 1, 5.0)], "ats": [5.0]}}
+    # In hole order, as its prompt tells the race; none off the race's holes (the round's other nine).
+    assert recap.race(facts) and [(c["team"], c["hole"]) for c in recap.choose(facts, found)] == [("Duffers", 1), ("Aces", 2)]
+    # A lead change before a clip, no clip on it: caught up on over that clip.
+    facts = recap.week_facts(_board(nets={"Aces": -2, "Duffers": -1, "Hackers": 0, "Yips": 1}), 6, "2026-12-07")
+    facts["holes"] = {"Aces": {1: 0, 2: -2, 3: 0}, "Duffers": {1: -1, 2: 0, 3: 0}, "Hackers": {1: 0, 2: 0, 3: 0},
+                      "Yips": {1: 0, 2: 0, 3: 1}}
+    [clip] = recap.choose(facts, {"Aces": {"key": "a", "moments": [{**m(1, 3, 1.0), "level": 7}], "ats": [1.0]}})
+    assert clip["hole"] == 3 and any("Aces" in t for t in clip["since"])
+    # Yips, last, led alone after 1: a lesser shot on a hole their story turned on (2) is still worth one.
+    facts = recap.week_facts(_board(nets={"Aces": -2, "Duffers": -1, "Hackers": 0, "Yips": 1}), 6, "2026-12-07")
+    facts["holes"] = {"Aces": {1: 0, 2: 0, 3: -1, 4: -1}, "Duffers": {1: 0, 2: 0, 3: 0, 4: -1},
+                      "Hackers": {1: 0, 2: 0, 3: 0, 4: 0}, "Yips": {1: -1, 2: 0, 3: 1, 4: 1}}
+    found = {"Aces": {"key": "a", "moments": [m(1, 2, 1.0)], "ats": []},
+             "Yips": {"key": "y", "moments": [{**m(2, 2, 2.0), "level": 5}], "ats": []}}
+    assert 2 in recap.race(facts)["key"]["Yips"]
+    assert [(c["team"], c["hole"], c.get("story")) for c in recap.choose(facts, found)] == \
+        [("Aces", 2, None), ("Yips", 2, None)]
+
+
+def test_a_lead_change_a_chase_clip_showed_isnt_caught_up_on_again():
+    # Duffers take the lead on 2 and lose it on 3, both shown in the chase; the winners' finish follows.
+    facts = recap.week_facts(_board(nets={"Aces": -2, "Duffers": 0, "Hackers": 0, "Yips": 1}), 6, "2026-12-07")
+    facts["holes"] = {"Aces": {1: 0, 2: 0, 3: -2, 4: 0}, "Duffers": {1: 0, 2: -1, 3: 1, 4: 0},
+                      "Hackers": {1: 0, 2: 0, 3: 0, 4: 0}, "Yips": {1: 1, 2: 0, 3: 0, 4: 0}}
+    m = lambda i, h, bad: {"id": i, "player": "Tony", "at": float(i), "level": 7, "bad": bad, "what": "w", "hole": h}
+    found = {"Aces": {"key": "a", "moments": [], "ats": [],
+                      "finish": {"at": 9.0, "id": 9, "player": "Mike", "hole": 4, "what": "Mike holes a 6 ft putt on 4 to finish"}},
+             "Duffers": {"key": "d", "moments": [m(1, 2, False), m(2, 3, True)], "ats": []}}
+    clips = recap.choose(facts, found)
+    assert [(c["team"], c["hole"], c.get("since")) for c in clips] == [("Duffers", 2, None), ("Duffers", 3, None), ("Aces", 4, None)]
+
+
+def test_a_storyline_short_of_its_share_leaves_its_clips_to_the_others():
+    facts = recap.week_facts(_board(nets={"Aces": -3, "Duffers": -1, "Hackers": -1, "Yips": 2}), 6, "2026-12-07")
+    facts["holes"] = {"Aces": {h: -1 if h <= 3 else 0 for h in range(1, 10)},
+                      "Duffers": {h: -1 if h in (2, 5) else 1 if h == 8 else 0 for h in range(1, 10)},
+                      "Hackers": {h: -1 if h in (4, 6) else 1 if h == 9 else 0 for h in range(1, 10)},
+                      "Yips": {h: 1 if h in (1, 3) else 0 for h in range(1, 10)}}
+    great = lambda t: [{"id": h, "player": t, "at": float(h), "level": 9, "bad": False, "what": f"{t} on {h}", "hole": h}
+                       for h in range(1, 10)]
+    found = {t: {"key": t, "moments": great(t), "ats": []} for t in ("Aces", "Duffers", "Hackers", "Yips")}
+    clips = recap.choose(facts, found, budget=recap.INTRO_SECONDS + recap.OUTRO_SECONDS + 9 * recap.CLIP_SECONDS)
+    # The pack's one team takes one, however big its share; every slot's still filled, each team's cap kept.
+    assert len(clips) == 9 and sum(c["team"] == "Yips" for c in clips) == 1
+    assert max(sum(c["team"] == t for c in clips) for t in found) <= recap.PER_TEAM
+
+
+def test_a_beat_its_reel_already_has_plays_from_the_reel_told_as_the_beat():
+    # The reel praised the 310 yd drive; it went out of bounds and cost the lead: that's what it's told as.
+    found = {"Aces": {"key": "a", "moments": [{"id": 1, "at": 5.0, "hole": 4, "what": "Mike bombs it 310 yd", "bad": False,
+                                               "level": 7}], "ats": [5.0]}}
+    turns = {"Aces": [{"id": 1, "hole": 4, "what": "Mike goes out of bounds on 4", "bad": True, "beat": "cost"},
+                      {"id": 2, "hole": 5, "what": "Mike makes it", "bad": False, "turn": True}],
+             "Duffers": [{"id": 3, "hole": 4, "what": "Tony misses", "bad": True, "turn": True}]}
+    out = recap.with_turns(found, turns, {2: (["p"], 1.0)}, {"Aces": "a", "Duffers": "d"})
+    assert [(m["id"], m["at"], m["what"], m["bad"], m.get("beat")) for m in out["Aces"]["moments"]] == \
+        [(1, 5.0, "Mike goes out of bounds on 4", True, "cost"), (2, 1.0, "Mike makes it", False, None)]
+    assert "Duffers" not in out and found["Aces"]["moments"][0]["bad"] is False   # (nothing cut: no footage)
 
 
 def test_a_finish_plays_from_its_own_playlist():
@@ -201,6 +360,13 @@ def test_a_change_to_how_a_card_is_drawn_rebuilds_the_recap(monkeypatch):
     one = recap.digest(facts, {})
     monkeypatch.setattr(burn, "CARD_LOOK", burn.CARD_LOOK + 1)
     assert recap.digest(facts, {}) != one
+    # ...as does a change to whose ball counted on a hole (a card corrected): another's shot can show.
+    assert recap.digest(facts, {}, None, {"Aces": {3: ["Mike"]}}) != recap.digest(facts, {}, None, {"Aces": {3: ["Rob"]}})
+    # ...or to how good a turn's shot was (it's picked between by that).
+    turn = {"id": 1, "what": "x", "level": 7}
+    assert recap.digest(facts, {}, {"Aces": [turn]}) != recap.digest(facts, {}, {"Aces": [{**turn, "level": 8}]})
+    # ...or to ffmpeg's coming (clips trimmed, more of them fitting).
+    assert recap.digest(facts, {}, trim=True) != recap.digest(facts, {})
 
 
 def test_a_clip_runs_for_its_lines_but_not_into_the_next_moment_or_past_its_part():
@@ -228,7 +394,8 @@ def test_the_script_says_what_is_missing():
                       "outro": []})
     lines, problems = recap.script(raw, clips, ["pbp", "color"])
     assert lines["intro"] == [("pbp", "Week six is in.")] and lines["clips"] == {0: [("color", "Mike stuck it.")]}
-    assert problems == ["write the outro", "write lines for clip 1", "give each clip two lines, the shot set up then called (clip 0)"]
+    assert problems == ["give the intro two or three lines: the hook, then the storylines", "write the outro",
+                        "write lines for clip 1", "give each clip two lines, the shot set up then called (clip 0)"]
 
 
 def _reel_objects(key, session, n):
@@ -299,6 +466,22 @@ def test_a_final_week_gets_its_recap_built_once(tmp_path):
     e.board = _board(nets={"Aces": -6, "Duffers": -2, "Hackers": 1, "Yips": 3})
     asyncio.run(e._build_recap())
     assert len(calls) == 2 and "-6" in calls[-1]
+
+
+def test_a_retry_that_comes_back_empty_keeps_the_first_tries_lines(tmp_path, monkeypatch):
+    e = _engine(tmp_path, League(FOUR))
+    monkeypatch.setattr(recap, "prompt", lambda facts, clips, names: ("write it", "facts"))
+    calls = []
+    first = {"intro": [{"speaker": "pbp", "text": "The Aces won week six."}],
+             "clips": [{"clip": 0, "lines": [{"speaker": "pbp", "text": "Here it comes."}]}], "outro": []}
+
+    async def complete(kind, llm, user, images, schema=None, system=None):
+        calls.append(user)
+        return json.dumps(first) if len(calls) == 1 else "{}"   # the retry cut off
+    e._complete = complete
+    lines = asyncio.run(e._write_recap({"week": 6}, [{"team": "Aces"}]))
+    assert len(calls) == 2
+    assert lines["intro"] == [("pbp", "The Aces won week six.")] and lines["clips"] == {0: [("pbp", "Here it comes.")]}
 
 
 def test_both_weeks_due_together_get_their_recaps_even_when_one_fails(tmp_path):

@@ -35,8 +35,9 @@ import numpy as np
 
 from shotcast_scoring.recap import (BOARD_ROWS, CARD_LEAD, CARD_WORDS, CATCH_UP_WORDS, CLIP_MAX, CLIP_MIN,
                                     CLIP_SECONDS, CLIP_WORDS, INTRO_SECONDS, LEAD, LINE_GAP, LINE_START,
-                                    OUTRO_SECONDS, PER_TEAM, RECAP_SECONDS, RETIRE_SECONDS, TAIL, _num, board,
-                                    choose, prompt, race, schema, script, standing, turn_moments, week_facts)
+                                    OUTRO_SECONDS, PER_TEAM, RECAP_SECONDS, RETIRE_SECONDS, TAIL, TRIM_CLIP_SECONDS,
+                                    _num, beat_moments, beat_players, board, choose, prompt, race, schema, script, standing,
+                                    storylines, turn_moments, week_facts, with_beats)
 
 from .highlights import _get, playlist
 from .live_stream import TYPES
@@ -88,9 +89,30 @@ def footage(reels: dict[str, dict], team_reel: dict[str, str], players: dict[str
     return out
 
 
-def digest(facts: dict, footage: dict[str, dict], turns: dict[str, list[dict]] | None = None) -> str:
+def with_turns(found: dict[str, dict], turns: dict[str, list[dict]], got: dict, team_reel: dict[str, str]) -> dict[str, dict]:
+    """`found` (footage()'s) with the race's turns and beats (`turns`: with_beats'): one its reel has plays
+    from the reel, marked `turn` (and a beat's told as the beat: its `beat`, `what` and `bad`, the reel's
+    praise of an out-of-bounds drive not the shot that cost the lead); any other from its cut on its own
+    (`got`: highlights.cut_alone's, id -> (parts, at)), when it could be cut. A team left with nothing, out."""
+    out = dict(found)
+    for t, ms in turns.items():
+        f = dict(out.get(t) or {"key": team_reel[t], "moments": [], "ats": []})
+        turned = {m["id"]: m for m in ms}
+        have = {m.get("id") for m in f["moments"]}
+        f["moments"] = [{**m, "turn": True, **({k: x[k] for k in ("beat", "what", "bad") if k in x}
+                                               if (x := turned[m["id"]]).get("beat") else {})}
+                        if m.get("id") in turned else m for m in f["moments"]]
+        f["moments"] += [{**m, "at": got[m["id"]][1], "parts": got[m["id"]][0], "src": "s"}
+                         for m in ms if m["id"] in got and m["id"] not in have]
+        out[t] = f
+    return {t: f for t, f in out.items() if f["moments"] or f.get("finish")}
+
+
+def digest(facts: dict, footage: dict[str, dict], turns: dict[str, list[dict]] | None = None,
+           by: dict[str, dict[int, list[str]]] | None = None, trim: bool = False) -> str:
     """What a recap is built from: the week's numbers and the moments it could show (where each is
-    in its reel, and what it is; `turns`: turn_moments'). A change to any (Squabbit's net replacing
+    in its reel, and what it is; `turns`: turn_moments'; `by`: beat_players', whose shots a gain's
+    hole can show; `trim`: whether its clips are trimmed, fitting more of them). A change to any (Squabbit's net replacing
     the sim's, a team's reel cut late or cut again) rebuilds it, as does a change to how it's made or drawn."""
     from . import burn
 
@@ -101,7 +123,10 @@ def digest(facts: dict, footage: dict[str, dict], turns: dict[str, list[dict]] |
                                                       for m in f["moments"]],
                             [(f.get("finish") or {}).get(k) for k in ("id", "at", "what", "player", "hole", "cut")]]
                         for t, f in sorted(footage.items())},
-            "turns": {t: [[m["id"], m["what"]] for m in ms] for t, ms in sorted((turns or {}).items())}}
+            "turns": {t: [[m.get(k) for k in ("id", "what", "level", "bad", "beat", "player", "hole")] for m in ms]
+                      for t, ms in sorted((turns or {}).items())},
+            "by": {t: {str(h): ps for h, ps in hs.items()} for t, hs in sorted((by or {}).items())},
+            **({"trim": True} if trim else {})}
     return hashlib.sha1(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -163,7 +188,8 @@ def timeline(facts: dict, clips: list[dict], lines: dict, voices: dict[tuple, tu
     """recap.json's body (bar its key), the playlist's parts and where each part's segments are (under
     live/: a reel's folder, or a clip's own `src`, s for one cut from its stream). `lines`: script()'s;
     `voices`: each voiced line's (seconds, audio file) by ("intro", n), ("clip", i, n), ("outro", n);
-    `cuts`: each clip's cut() (a clip that's None, or has no voiced lines, is left out). `trim`: timed
+    `cuts`: each clip's cut() (a clip that's None, or has no voiced lines, is left out; a co-winner's
+    finish left out, the other's too: a tie isn't ended on one side of it). `trim`: timed
     as each clip will be once make_clips trims it to its moment (`_cut` on it: where in its part, how
     long); else as its whole segments play."""
     def voiced(where: tuple, ls) -> list[dict]:
@@ -173,9 +199,13 @@ def timeline(facts: dict, clips: list[dict], lines: dict, voices: dict[tuple, tu
     by_team = {r["team"]: r for r in facts["rows"]}
     story = race(facts)
     out_clips, out_parts, sources, offset = [], [], [], 0.0
+    plays = [cu is not None and bool(voiced(("clip", i), lines["clips"].get(i, []))) for i, cu in enumerate(cuts)]
+    ends = [i for i, c in enumerate(clips[:len(cuts)]) if c.get("finish")]
+    if not all(plays[i] for i in ends):
+        plays = [p and i not in ends for i, p in enumerate(plays)]
     for i, (c, cu) in enumerate(zip(clips, cuts)):
         said = voiced(("clip", i), lines["clips"].get(i, []))
-        if cu is None or not said:
+        if not plays[i]:
             continue
         segs, skew, length = cu
         at = offset + (0.0 if trim else skew) + LINE_START

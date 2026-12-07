@@ -69,14 +69,14 @@ def _posted_net(tournament: dict[str, Any], card: dict[str, Any] | None,
                 members: list[dict[str, Any]]) -> int | None:
     """A team's net to par from its posted Squabbit rounds (handicap.team_net), or None when they
     can't be scored."""
-    from .handicap import _format, team_net
+    from .handicap import _format, team_net, tournament_handicaps
 
     if not card or not _posted_all(members, card):
         return None
     # Just the holes checked (_posted_holes): a blank slot elsewhere on the card isn't a score.
     members = [{**m, "holeScoresV2": {h: v for h, v in m["holeScoresV2"].items() if v is not None}} for m in members]
     try:
-        return team_net(card, members, _format(tournament).get("formatType"))
+        return team_net(card, tournament_handicaps(tournament, members), _format(tournament).get("formatType"))
     except (KeyError, TypeError, ValueError, IndexError):
         return None
 
@@ -87,7 +87,7 @@ def squabbit_holes(tournament: dict[str, Any], rounds: list[dict[str, Any]], car
     the leaderboard scores them (handicap.team_holes): league team -> {hole number: net}. `rounds`:
     the league's player rounds (any week's); `card`: the week's (handicap.week_card). A team whose
     rounds can't be scored is left out."""
-    from .handicap import _format, team_holes
+    from .handicap import _format, team_holes, tournament_handicaps
 
     fmt = _format(tournament)
     tid = tournament.get("id") or tournament.get("_id")
@@ -98,7 +98,7 @@ def squabbit_holes(tournament: dict[str, Any], rounds: list[dict[str, Any]], car
         if not members:
             continue
         try:
-            holes = team_holes(card, members, fmt.get("formatType"))
+            holes = team_holes(card, tournament_handicaps(tournament, members), fmt.get("formatType"))
         except (KeyError, TypeError, ValueError, IndexError):
             continue
         if holes:

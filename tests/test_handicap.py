@@ -74,6 +74,25 @@ def test_validate_recomputes_team_nets():
         {"Aces": {10: 0, 11: -1, 12: 0, 13: 0, 14: 0, 15: 0, 16: 0, 17: 0, 18: 0}}
 
 
+def test_the_leaderboard_scores_on_the_tournaments_handicaps_not_the_rounds():
+    # Squabbit's leaderboard nets each player on the index the tournament holds for them; the one on
+    # their round can differ (a's) or be missing (b's).
+    from commentator.board import _posted_net, squabbit_holes
+    from tests.test_board import LEAGUE_DATA
+    t = {**tournament("BestBall", {"handicapPercentageForAll": 75.0}),
+         "users": {"a": {"tournamentHandicap": 12.0}, "b": {"tournamentHandicap": 2.0}}}
+    a = player("a", 30.0, [5, 6, 4, 5, 4, 3, 5, 6, 4])
+    b = player("b", None, [4, 5, 3, 4, 4, 3, 4, 5, 4])
+    item = {"t": t, "rounds": [ROUND], "lb": {"leaderboards": {"f": {"teamEntries": [
+        {"entityId": "tm", "entityName": "Team 1", "total": -1}]}}}}
+    [(_, _, ours, theirs)] = H.validate_season([item], [a, b])["best_ball"]
+    assert ours == theirs == -1
+    card = H.week_card(t, ROUND)
+    assert _posted_net(t, card, [{**m, "numHoles": 9, "startingHole": 10} for m in (a, b)]) == -1
+    assert squabbit_holes(t, [a, b], card, League(LEAGUE_DATA)) == \
+        {"Aces": {10: 0, 11: -1, 12: 0, 13: 0, 14: 0, 15: 0, 16: 0, 17: 0, 18: 0}}
+
+
 def test_a_squabbit_format_it_doesnt_know_is_scored_as_a_sum():
     card = H.week_card(tournament("BestBall", {"handicapPercentageForAll": 75.0}), ROUND)
     a = player("a", 12.0, [5, 6, 4, 5, 4, 3, 5, 6, 4])

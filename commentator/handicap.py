@@ -96,7 +96,7 @@ def week_card(tournament: dict[str, Any], tournament_round: dict[str, Any]) -> d
 
 def validate_season(tournaments: list[dict[str, Any]], rounds: list[dict[str, Any]]) -> dict[str, list]:
     """Recompute every team's net to par on each week's leaderboard from the players' rounds (scores,
-    the handicap index stored on the round, its tee) and compare. `tournaments` items carry the
+    the handicap index the tournament holds for each (tournament_handicaps), its tee) and compare. `tournaments` items carry the
     tournament doc ("t"), its rounds ("rounds") and its leaderboard ("lb"). Returns format ->
     [(week name, team, ours, Squabbit's)]."""
     out: dict[str, list] = {}
@@ -117,8 +117,20 @@ def validate_season(tournaments: list[dict[str, Any]], rounds: list[dict[str, An
             members = [by_user[u] for u in team.get("userIds", []) if u in by_user]
             if entry.get("total") is None or not members:
                 continue
-            ours = team_net(card, members, fmt.get("formatType"))
+            ours = team_net(card, tournament_handicaps(t, members), fmt.get("formatType"))
             out.setdefault(card["format"], []).append((card["name"], entry.get("entityName"), ours, int(entry["total"])))
+    return out
+
+
+def tournament_handicaps(tournament: dict[str, Any], members: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The players' rounds with the handicap index Squabbit's leaderboard scores them on: the one the
+    tournament holds for each (its users' tournamentHandicap), which can differ from the one stored
+    on the round (or the round may have none); the round's where the tournament has none."""
+    users = tournament.get("users") or {}
+    out = []
+    for m in members:
+        h = (users.get(m.get("userId")) or {}).get("tournamentHandicap")
+        out.append({**m, "userHandicap": h} if h is not None else m)
     return out
 
 

@@ -88,8 +88,15 @@ class RecapMixin:
         reels, index = await asyncio.to_thread(recap.load, client, p.bucket, p.prefix)
         found = recap.footage(reels, team_reel, self.league.team_players)
         story = recap.race(facts)
-        turns = recap.turn_moments(story, self._turn_finder(team_reel)) if story else {}
-        digest = recap.digest(facts, found, turns)
+        find = self._turn_finder(team_reel) if story else None
+        lines = recap.storylines(facts, story) if story else []
+        turns = recap.with_beats(recap.turn_moments(story, find),   # (and the shots the storylines' holes swung on)
+                                 recap.beat_moments(lines, find)) if story else {}
+        by = recap.beat_players(lines, find.counted) if story else {}
+        from .. import burn
+
+        trim = burn.ffmpeg() is not None   # (trimmed clips: more fit, a different cut)
+        digest = recap.digest(facts, found, turns, by, trim)
         if (index.get(key) or {}).get("hash") == digest or self._recap_tried.get(key) == digest:
             return
         self._recap_tried[key] = digest   # a build that fails isn't paid for again till something changes
@@ -98,16 +105,11 @@ class RecapMixin:
 
             got = await asyncio.to_thread(highlights.cut_alone, client, p.bucket, p.prefix,
                                           [m for ms in turns.values() for m in ms])
-            for t, ms in turns.items():
-                f = found.setdefault(t, {"key": team_reel[t], "moments": [], "ats": []})
-                turned = {m["id"] for m in ms}
-                have = {m.get("id") for m in f["moments"]}
-                # (one its reel already has plays from the reel, picked first as a turn)
-                f["moments"] = [{**m, "turn": True} if m.get("id") in turned else m for m in f["moments"]]
-                f["moments"] += [{**m, "at": got[m["id"]][1], "parts": got[m["id"]][0], "src": "s"}
-                                 for m in ms if m["id"] in got and m["id"] not in have]
-            found = {t: f for t, f in found.items() if f["moments"] or f.get("finish")}
-        clips = recap.choose(facts, found)
+            found = recap.with_turns(found, turns, got, team_reel)
+        for t, f in found.items():   # (whose balls a gain beat's hole counted: a partner's shot isn't shown for it)
+            if t in by:
+                f["beat_by"] = by[t]
+        clips = recap.choose(facts, found, clip_seconds=recap.TRIM_CLIP_SECONDS if trim else recap.CLIP_SECONDS)
         if not clips:
             log.info("League recap of week %s: no footage of any team's round", week)
             return
@@ -142,9 +144,7 @@ class RecapMixin:
             alone = c.get("finish") or c.get("parts")   # (its own playlist: nothing else in it)
             ats = [c["at"]] if alone else found[c["team"]]["ats"]
             cuts.append(recap.cut(c, c.get("parts") or playlists[(c["key"], bool(c.get("finish")))], ats, spoken))
-        from .. import burn
-
-        body, video, sources = recap.timeline(facts, clips, lines, voices, cuts, trim=burn.ffmpeg() is not None)
+        body, video, sources = recap.timeline(facts, clips, lines, voices, cuts, trim=trim)
         if not body["clips"]:
             log.info("League recap of week %s: none of its clips are in their reels", week)
             return
@@ -160,7 +160,8 @@ class RecapMixin:
 
     def _turn_finder(self, team_reel: dict[str, str]):
         """recap.turn_moments' `find`: a team's shot on a hole of its week's round (highlights.turn_shot),
-        of its players' when it shared the round with another team, and none of another team's."""
+        of its players' when it shared the round with another team, and none of another team's; its
+        `counted(team, hole)`, the players whose balls counted there (highlights.counted_players)."""
         from .. import highlights
         from ..stats_web import _late_gimmes, round_groups, shot_rounds
 
@@ -174,14 +175,17 @@ class RecapMixin:
         players = self.league.team_players
         shared = {k for k in team_reel.values() if list(team_reel.values()).count(k) > 1}
 
-        def find(team: str, hole: int, want: str) -> dict | None:
+        def shots_of(team: str) -> list[dict]:
             if (key := team_reel.get(team)) is None:
-                return None
+                return []
             names = {n.casefold() for n in players.get(team, [])}
             others = {n.casefold() for t, ps in players.items() if t != team for n in ps} - names
-            shots = [s for s in by_round.get(key, []) if (who := str(s["player"] or "").casefold()) not in others
-                     and (key not in shared or who in names)]
-            return highlights.turn_shot(shots, hole, want)
+            return [s for s in by_round.get(key, []) if (who := str(s["player"] or "").casefold()) not in others
+                    and (key not in shared or who in names)]
+
+        def find(team: str, hole: int, want: str) -> dict | None:
+            return highlights.turn_shot(shots, hole, want) if (shots := shots_of(team)) else None
+        find.counted = lambda team, hole: highlights.counted_players(shots_of(team), hole)   # (recap.beat_players')
         return find
 
     async def _week_holes(self, board: Board, week: int) -> dict[str, dict[int, int]]:
@@ -224,11 +228,12 @@ class RecapMixin:
     async def _write_recap(self, facts: dict, clips: list[dict]) -> dict | None:
         """The recap's lines from the closer's model, checked against the week's facts and retried
         once: {intro, clips: {i: lines}, outro} of (speaker, text), with any line that still fails
-        its check left out. None when there's no intro left to air."""
+        its check left out (the first try's, if the retry has no intro: cut off, say). None when
+        there's no intro left to air."""
         from .. import recap
 
         user, facts_text = recap.prompt(facts, clips, dict(zip(self.speakers, self._persona_names)))
-        ask, lines = user, None
+        ask, lines, first = user, None, None
         for attempt in range(2):
             raw = await self._complete("recap", self.closer_llm, ask, [], schema=recap.schema(self.speakers),
                                        system=self._system_league)
@@ -245,7 +250,9 @@ class RecapMixin:
                 return lines
             if attempt == 0:
                 self.stats["retries"] += 1
-                ask = retry_prompt(user, problems)
+                ask, first = retry_prompt(user, problems), lines
+        if first and first["intro"] and not lines["intro"]:   # (a retry that came back with nothing)
+            lines = first
         if not lines or not lines["intro"]:
             log.info("League recap of week %s dropped: no usable lines (%s)", facts["week"], "; ".join(problems))
             return None

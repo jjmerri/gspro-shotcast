@@ -489,6 +489,42 @@ def test_a_league_rounds_finish_is_cut_on_its_own_for_the_recap():
     f = H.finish(shots)
     assert f["shot"] is not None and f["shot"]["ts"] == 50 and f["what"] == "Ann holes a 12 ft putt on 9 for birdie to finish"
     assert H.finish(shots[:3]) is None   # not finished
+    # Bo's birdie went in first, Ann tapped in for bogey after: the card took Bo's, the finish is his.
+    played = [("Bo", 1, 20, {"lie": "tee"}), ("Ann", 1, 25, {"lie": "tee"}), ("Bo", 2, 30, {}), ("Ann", 2, 35, {}),
+              ("Bo", 3, 40, {"putt": True, "to_pin": 4.0, "outcome": "holed"}), ("Ann", 3, 45, {"putt": True}),
+              ("Ann", 4, 50, {"putt": True}), ("Ann", 5, 55, {"putt": True, "outcome": "gimme"})]
+    f = H.finish([shot(p, 9, n, ts, fmt="best_ball", **kw) for p, n, ts, kw in played])
+    assert f["shot"]["ts"] == 40 and f["what"] == "Bo holes a 12 ft putt on 9 for birdie to finish"
+    # A tap-in conceded under the putt's own number is the stroke after it: Ann's 3 beat Bo's 4.
+    tap = [("Ann", 1, 20, {"lie": "tee"}), ("Bo", 1, 25, {"lie": "tee"}), ("Ann", 2, 30, {"putt": True, "to_pin": 9.0}),
+           ("Ann", 2, 32, {"putt": True, "outcome": "gimme"}), ("Bo", 2, 35, {}), ("Bo", 3, 40, {"putt": True}),
+           ("Bo", 4, 45, {"putt": True, "to_pin": 12.0, "outcome": "holed"})]
+    f = H.finish([shot(p, 9, n, ts, fmt="best_ball", **kw) for p, n, ts, kw in tap])
+    assert f["shot"]["ts"] == 30 and f["what"] == "Ann rolls it up for a gimme on 9 for birdie to finish"
+    # A hole with no par read: the balls' strokes still tell which counted.
+    f = H.finish([{**shot(p, 9, n, ts, fmt="best_ball", **kw), "hole": "Hole 9"} for p, n, ts, kw in played])
+    assert f["shot"]["ts"] == 40 and f["what"] == "Bo holes a 12 ft putt on 9 to finish"
+    # Aggregate: both balls counted, so Ann's tap-in finished it.
+    f = H.finish([shot(p, 9, n, ts, fmt="aggregate", **kw) for p, n, ts, kw in played])
+    assert f["shot"]["ts"] == 50 and f["what"] == "Ann rolls it up for a gimme on 9 for bogey to finish"
+    # Alternate shot (as recorded, shots 4744-4748): Bo's 4th left the gimme, given Ann under his number: par.
+    alt = [("Ann", 1, 20, {"lie": "tee"}), ("Bo", 2, 30, {}), ("Ann", 3, 40, {}),
+           ("Bo", 4, 50, {"putt": True, "to_pin": 4.4}), ("Ann", 4, 55, {"putt": True, "outcome": "gimme"})]
+    f = H.finish([{**shot(p, 9, n, ts, par=5, fmt="alternate", **kw), "shared_ball": 1} for p, n, ts, kw in alt])
+    assert f["shot"]["ts"] == 50 and f["what"] == "Bo rolls it up for a gimme on 9 for par to finish"
+    # Scramble, picks not logged (as recorded, shots 468, 792, 469): Ann's miss of the 4th logged after
+    # Bo's conceded 4th and its gimme. Bo's still finished it, for bogey.
+    scr = [("Bo", 3, 20, {}), ("Ann", 3, 25, {}), ("Bo", 4, 30, {"putt": True, "to_pin": 3.8, "outcome": "conceded"}),
+           ("Bo", 5, 32, {"putt": True, "outcome": "gimme"}), ("Ann", 4, 40, {"putt": True, "to_pin": 3.8, "outcome": "missed"})]
+    f = H.finish([{**shot(p, 9, n, ts, fmt="scramble", **kw), "shared_ball": 1} for p, n, ts, kw in scr])
+    assert f["shot"]["ts"] == 30 and f["what"] == "Bo rolls it up for a gimme on 9 for bogey to finish"
+    # A gimme on an earlier hole logged after the round (as recorded, shot 12201 days after 9807): the
+    # round still finished on the last hole struck.
+    late = [{**shot("Bo", 8, 4, 10, putt=True, to_pin=1.2, outcome="conceded", fmt="alternate"), "shared_ball": 1},
+            {**shot("Ann", 9, 3, 20, putt=True, to_pin=2.0, outcome="holed", fmt="alternate"), "shared_ball": 1},
+            shot("Bo", 8, 5, 9000, putt=True, outcome="gimme", fmt="alternate")]
+    f = H.finish(late)
+    assert f["shot"]["ts"] == 20 and f["what"] == "Ann holes a 6 ft putt on 9 for birdie to finish"
     s3 = FakeS3(_stream(60))
     reel = {**_reel(1020, 1026), "league": True,
             "finish": {"id": 99, "ts": 1150, "player": "Ann", "hole": 9, "what": "fin", "bad": False, "level": 5, "post": 12.0}}
@@ -507,6 +543,15 @@ def test_a_league_rounds_finish_is_cut_on_its_own_for_the_recap():
     H.sync(s3, "b", "", {7: longer}, clock=lambda: 1300)
     assert ROOT + "reels/7/finish/s1/stream38.ts" in s3.objects
     assert json.loads(s3.objects[ROOT + "reels.json"])["reels"]["7"]["finish"]["what"] == "fin"
+    # Timed anew past what's kept of the stream: the shot's the same, the old cut stays.
+    H.sync(s3, "b", "", {7: {**longer, "finish": {**reel["finish"], "post": 9000.0}}}, clock=lambda: 1300)
+    assert json.loads(s3.objects[ROOT + "reels.json"])["reels"]["7"]["finish"]["id"] == 99
+    # Another shot (the ball that counted), its stream gone: the old one isn't kept as the finish.
+    gone = {**longer, "finish": {**reel["finish"], "id": 98, "ts": 99999}}
+    H.sync(s3, "b", "", {7: gone}, clock=lambda: 1300)
+    assert "finish" not in json.loads(s3.objects[ROOT + "reels.json"])["reels"]["7"]
+    assert not [k for k in s3.objects if "/finish/" in k]
+    H.sync(s3, "b", "", {7: longer}, clock=lambda: 1300)
     H.sync(s3, "b", "", {7: {k: v for k, v in longer.items() if k != "finish"}}, clock=lambda: 1300)
     assert not [k for k in s3.objects if "/finish/" in k]
     assert "finish" not in json.loads(s3.objects[ROOT + "reels.json"])["reels"]["7"]
