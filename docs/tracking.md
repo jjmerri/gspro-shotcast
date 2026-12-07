@@ -351,7 +351,8 @@ back to back into `live/reels/<round>/` (listed in `live/reels.json`), and the r
 finish (its last hole's holing or gimme shot) is also cut on its own, outside the reel, for the
 week's recap; its reel stays for the season (`publish.season_start`), any other round's for as long as its stream
 would have. A round whose stream is already gone gets none.
-Once a league week is final (every team posted, or its deadline passed), the booth builds its
+Once a league week is final (every team posted, or its deadline passed; weeks due on the same date
+that go final together each get their own), the booth builds its
 **League recap** (`publish.recaps`, on by default): about 3 minutes of the two commentators
 running through the week over the teams' moments from their rounds' reels. Every team whose round
 was streamed here gets its best moment (a bad one only if it has nothing else), and the leaders and

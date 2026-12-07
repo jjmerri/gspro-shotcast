@@ -545,7 +545,7 @@ class Engine(HudWatchMixin,
         self._league_upload_failed = False
         self._recap_task: asyncio.Task | None = None   # building a league week's recap (_build_recap)
         self._recap_again = False   # something changed while it was: look again after
-        self._recap_tried: tuple | None = None   # the last recap built or tried, (key, digest)
+        self._recap_tried: dict[str, str] = {}   # each recap built or tried: its key's digest
         self._recap_holes: dict[tuple[int, str], tuple[int, dict]] = {}   # (week, team) -> (net, Squabbit's holes)
         self._board_task: asyncio.Task | None = None
         self._board_missing = False   # Squabbit's said it has no league for the invite
