@@ -87,6 +87,38 @@ def test_a_holes_swing_is_the_stroke_that_gained_or_lost_the_most():
     assert H.swing_shot(lifted, 1, "cost")["id"] == 6
 
 
+def test_a_best_balls_card_by_net_says_whose_ball_counted():
+    # a's 3 beat b's 5 gross, but b's handicap strokes made the 5 count (the card: hole -> players).
+    hole = [
+        shot(1, "a", 1, 1, 100.0, lie_before="tee", to_pin_yards=420, finish_yards=160),
+        shot(2, "a", 1, 2, 110.0, lie_before="fairway", to_pin_yards=160, finish_yards=1.3),
+        shot(3, "a", 1, 3, 120.0, is_putt=1, lie_before="green", to_pin_yards=1.3, outcome="holed"),
+        shot(4, "b", 1, 1, 105.0, lie_before="tee", to_pin_yards=420, finish_yards=160),
+        shot(5, "b", 1, 2, 115.0, lie_before="fairway", to_pin_yards=160, finish_yards=1.0),
+        shot(6, "b", 1, 3, 125.0, is_putt=1, lie_before="green", to_pin_yards=1.0, finish_yards=2.0),
+        shot(7, "b", 1, 4, 130.0, is_putt=1, lie_before="green", to_pin_yards=2.0, finish_yards=0.5),
+        shot(8, "b", 1, 5, 135.0, is_putt=1, lie_before="green", to_pin_yards=0.5, outcome="holed"),
+    ]
+    hole = [s | {"fmt": "best_ball"} for s in hole]
+    card = {1: ["b"]}
+    assert H.counted_players(hole, 1) == ["a"] and H.counted_players(hole, 1, card) == ["b"]
+    assert H.counted_players(hole, 1, {2: ["b"]}) == ["a"]   # (another hole's: by gross)
+    # Its swing and its miss are b's ball's: the 3 ft putt missed, not a's.
+    assert H.swing_shot(hole, 1, "cost") is None and H.swing_shot(hole, 1, "cost", card=card)["id"] == 6
+    assert H.turn_shot(hole, 1, "cost", card=card)["id"] == 6
+    assert H.turn_shot(hole, 1, "miss")["player"] == "a" and H.turn_shot(hole, 1, "miss", card=card)["player"] == "b"
+    # Where gross can't tell (a holed ball with no stroke number), the card can.
+    unknown = [*hole[:7], hole[7] | {"shot_number": None}]
+    assert H.counted_players(unknown, 1) == [] and H.counted_players(unknown, 1, card) == ["b"]
+    # A player the card names with no ball here: not known.
+    assert H.counted_players(hole, 1, {1: ["b", "c"]}) == []
+    # The round's finish is the counted ball's (b's, not a's better gross), and none if it wasn't seen holed.
+    assert H.finish(hole)["shot"]["id"] == 3 and H.finish(hole, card=card)["shot"]["id"] == 8
+    assert H.finish(hole[:7], card=card) is None and H.finish(hole[:7])["shot"]["id"] == 3
+    # Both balls the same net: the last struck, b's, not a's better gross.
+    assert H.finish(hole, card={1: ["a", "b"]})["shot"]["id"] == 8
+
+
 def test_a_team_balls_swing_is_told_only_off_the_shots_it_played():
     # Scramble: both drives from the tee, the 2nd from where Bo's went. Unlogged picks: no telling whose
     # drive the ball was played from, so no swing on it rather than the wrong one.

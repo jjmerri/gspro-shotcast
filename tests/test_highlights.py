@@ -327,6 +327,17 @@ def test_a_reel_is_cut_from_the_stream_with_a_break_between_moments():
     assert H.sync(s3, "b", "", {7: renamed}, clock=lambda: 1300)["added"] == 0
     reel = json.loads(s3.objects[ROOT + "reels.json"])["reels"]["7"]
     assert reel["league"] and reel["moments"][0] == {"at": 4.0, "id": 1, "player": "Ann", "hole": 1, "what": "new words", "bad": False}
+    # Its ball's rest logged (`rest`: after its shot's time): where that shows, after its `at`, kept on the same cut too.
+    renamed["moments"][0]["rest"] = 15.0
+    assert H.sync(s3, "b", "", {7: renamed}, clock=lambda: 1300)["added"] == 0
+    reel = json.loads(s3.objects[ROOT + "reels.json"])["reels"]["7"]
+    assert reel["moments"][0]["settled"] == 15.0 - H.SHOT_SHOWS + H.WATCH_LEAD and "settled" not in reel["moments"][1]
+    del renamed["moments"][0]["rest"]   # (and gone with it)
+    H.sync(s3, "b", "", {7: renamed}, clock=lambda: 1300)
+    assert "settled" not in json.loads(s3.objects[ROOT + "reels.json"])["reels"]["7"]["moments"][0]
+    renamed["moments"][0].update(rest=15.0, post=19.0)   # ...and on a new cut
+    assert H.sync(s3, "b", "", {7: renamed}, clock=lambda: 1300)["added"] == 1
+    assert json.loads(s3.objects[ROOT + "reels.json"])["reels"]["7"]["moments"][0]["settled"] == 11.0
     longer = _reel(1020, 1026, 1150)
     longer["moments"][2]["post"] = 20.0   # a longer cut: a new playlist
     assert H.sync(s3, "b", "", {7: longer}, clock=lambda: 1300)["added"] == 1
@@ -443,7 +454,7 @@ def test_a_clip_with_nothing_said_runs_till_the_ball_is_at_rest_and_a_gimme_is_n
     nxt = {**shot("Bob", 1, 3, 140), "session_id": 1}
     got = H._post(H.POST_SHOT, chip, chip, H._talk(db, [chip, gimme, nxt]))
     settled = round(8.6 + H.SHOT_SHOWS + H.REST_TAIL, 1)   # over once the ball's stopped
-    assert got == {"post": settled, "stop": round(40 + H.STREAM_LAG - H.STOP_MARGIN, 1), "must": settled}
+    assert got == {"post": settled, "stop": round(40 + H.STREAM_LAG - H.STOP_MARGIN, 1), "must": settled, "rest": settled}
     gimme["ts"] = 103   # (a quick chip's over as quick)
     assert H._post(H.POST_SHOT, chip, chip, H._talk(db, [chip, gimme, nxt]))["post"] == 3 + H.SHOT_SHOWS + H.REST_TAIL
     nxt["ts"], gimme["ts"] = 103, 120   # a gimme after the next swing is that one's; and a next swing

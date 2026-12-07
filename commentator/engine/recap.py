@@ -88,7 +88,10 @@ class RecapMixin:
         reels, index = await asyncio.to_thread(recap.load, client, p.bucket, p.prefix)
         found = recap.footage(reels, team_reel, self.league.team_players)
         story = recap.race(facts)
-        find = self._turn_finder(team_reel) if story else None
+        find = self._turn_finder(team_reel, self._net_cards(week, team_reel))
+        # (each team's own finish: a reel two teams shared has one, of whoever finished it; best ball's by net)
+        # (one whose shots aren't kept, its reel's as it is)
+        found = recap.with_finishes(found, {t: find.finish(t) for t in team_reel if find.played(t)}, team_reel)
         lines = recap.storylines(facts, story) if story else []
         turns = recap.with_beats(recap.turn_moments(story, find),   # (and the shots the storylines' holes swung on)
                                  recap.beat_moments(lines, find)) if story else {}
@@ -100,12 +103,16 @@ class RecapMixin:
         if (index.get(key) or {}).get("hash") == digest or self._recap_tried.get(key) == digest:
             return
         self._recap_tried[key] = digest   # a build that fails isn't paid for again till something changes
-        if turns:   # (cut from the streams: one no longer kept shows nothing, the booth catching up over the next clip)
+        if turns or recap.finishes_to_cut(found):
+            # (cut from the streams: one no longer kept shows nothing, the booth catching up over the next clip)
             from .. import highlights
 
+            # (apart: a team's last putt can be a turn too, cut to its own length)
             got = await asyncio.to_thread(highlights.cut_alone, client, p.bucket, p.prefix,
                                           [m for ms in turns.values() for m in ms])
-            found = recap.with_turns(found, turns, got, team_reel)
+            ended = await asyncio.to_thread(highlights.cut_alone, client, p.bucket, p.prefix,
+                                            recap.finishes_to_cut(found))
+            found = recap.cut_finishes(recap.with_turns(found, turns, got, team_reel), ended)
         for t, f in found.items():   # (whose balls a gain beat's hole counted: a partner's shot isn't shown for it)
             if t in by:
                 f["beat_by"] = by[t]
@@ -158,20 +165,45 @@ class RecapMixin:
         if self.alerts is not None:
             await asyncio.to_thread(self.alerts.recap, key, week, entry.get("course"))
 
-    def _turn_finder(self, team_reel: dict[str, str]):
+    def _net_cards(self, week: int, team_reel: dict[str, str]) -> dict[str, dict[int, list[str]]]:
+        """Each best ball team's card for its week's round, whose ball counted on each hole by net
+        (recap.net_card, from its players' rounds rows and the week card): team -> hole -> players."""
+        from .. import recap
+        from ..stats_web import round_groups
+
+        if not team_reel:
+            return {}
+        _, of_row = round_groups(self.store.db)
+        sim = self.store.week_holes(self.league.data.get("schedule") or []).get(week, {})
+        card = self.league.week_card(week)
+        out = {}
+        for team, key in team_reel.items():
+            sides = [dict(r) for r in self.store.db.execute(
+                "SELECT id, players, scores, strokes FROM rounds WHERE team = ? AND format = 'best_ball'", (team,))
+                if str(of_row.get(r["id"])) == key]
+            if got := recap.net_card(sides, card, sim.get(team)):
+                out[team] = got
+        return out
+
+    def _turn_finder(self, team_reel: dict[str, str], cards: dict[str, dict[int, list[str]]] | None = None):
         """recap.turn_moments' `find`: a team's shot on a hole of its week's round (highlights.turn_shot),
         of its players' when it shared the round with another team, and none of another team's; its
-        `counted(team, hole)`, the players whose balls counted there (highlights.counted_players)."""
+        `counted(team, hole)`, the players whose balls counted there (highlights.counted_players); its
+        `finish(team)`, the shot that finished the team's round (shotcast_scoring's finish(), as a reel's
+        moment, or None). Best ball's by `cards` (_net_cards'), where known."""
+        from shotcast_scoring import highlights as scored
+
         from .. import highlights
         from ..stats_web import _late_gimmes, round_groups, shot_rounds
 
-        # (a putt conceded after its round was recorded is that round's, finishing its last hole)
-        of_shot = _late_gimmes(self.store.db, round_groups(self.store.db)[0], shot_rounds(self.store.db))
         wanted = set(team_reel.values())
         by_round: dict[str, list[dict]] = {}
-        for r in self.store.db.execute("SELECT * FROM shots ORDER BY ts, id"):
-            if (g := of_shot.get(r["id"])) is not None and str(g) in wanted:
-                by_round.setdefault(str(g), []).append(dict(r))
+        if wanted:   # (no round of the week's here: no shots to read)
+            # (a putt conceded after its round was recorded is that round's, finishing its last hole)
+            of_shot = _late_gimmes(self.store.db, round_groups(self.store.db)[0], shot_rounds(self.store.db))
+            for r in self.store.db.execute("SELECT * FROM shots ORDER BY ts, id"):
+                if (g := of_shot.get(r["id"])) is not None and str(g) in wanted:
+                    by_round.setdefault(str(g), []).append(dict(r))
         players = self.league.team_players
         shared = {k for k in team_reel.values() if list(team_reel.values()).count(k) > 1}
 
@@ -183,9 +215,14 @@ class RecapMixin:
             return [s for s in by_round.get(key, []) if (who := str(s["player"] or "").casefold()) not in others
                     and (key not in shared or who in names)]
 
+        cards = cards or {}
+
         def find(team: str, hole: int, want: str) -> dict | None:
-            return highlights.turn_shot(shots, hole, want) if (shots := shots_of(team)) else None
-        find.counted = lambda team, hole: highlights.counted_players(shots_of(team), hole)   # (recap.beat_players')
+            return highlights.turn_shot(shots, hole, want, card=cards.get(team)) if (shots := shots_of(team)) else None
+        find.counted = lambda team, hole: highlights.counted_players(shots_of(team), hole, cards.get(team))   # (recap.beat_players')
+        # (no booth timing: one cut on its own runs its POST_PUTT or POST_SHOT)
+        find.played = lambda team: bool(shots_of(team))
+        find.finish = lambda team: highlights._entry(f) if (f := scored.finish(shots_of(team), card=cards.get(team))) else None
         return find
 
     async def _week_holes(self, board: Board, week: int) -> dict[str, dict[int, int]]:

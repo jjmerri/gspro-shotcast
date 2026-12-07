@@ -91,6 +91,39 @@ def test_the_leaderboard_scores_on_the_tournaments_handicaps_not_the_rounds():
     assert _posted_net(t, card, [{**m, "numHoles": 9, "startingHole": 10} for m in (a, b)]) == -1
     assert squabbit_holes(t, [a, b], card, League(LEAGUE_DATA)) == \
         {"Aces": {10: 0, 11: -1, 12: 0, 13: 0, 14: 0, 15: 0, 16: 0, 17: 0, 18: 0}}
+    # Blank slots for the nine not played (as Squabbit writes them): no scores, not a team left out...
+    nine = [{**m, "numHoles": 9, "startingHole": 10, "holeScoresV2": {**{str(h): None for h in range(1, 10)}, **m["holeScoresV2"]}}
+            for m in (a, b)]
+    assert squabbit_holes(t, nine, card, League(LEAGUE_DATA)) == \
+        {"Aces": {10: 0, 11: -1, 12: 0, 13: 0, 14: 0, 15: 0, 16: 0, 17: 0, 18: 0}}
+    nine[1]["holeScoresV2"]["14"] = None   # ...but one blank on a hole played: not scored
+    assert squabbit_holes(t, nine, card, League(LEAGUE_DATA)) == {}
+    # (a round not saying how many holes it played: the week card's, its other nine's blanks still none)
+    unsaid = [{**{k: v for k, v in m.items() if k != "numHoles"}, "holeScoresV2": dict(m["holeScoresV2"])} for m in nine]
+    assert squabbit_holes(t, unsaid, card, League(LEAGUE_DATA)) == {}
+    unsaid[1]["holeScoresV2"]["14"] = 4
+    assert squabbit_holes(t, unsaid, card, League(LEAGUE_DATA)) == \
+        {"Aces": {10: 0, 11: -1, 12: 0, 13: 0, 14: 0, 15: 0, 16: 0, 17: 0, 18: 0}}
+    short = {**b, "holeScoresV2": {**b["holeScoresV2"], "14": None}}
+    assert squabbit_holes(t, [short, a], card, League(LEAGUE_DATA)) == {}
+    # Partners on different nines: not one card.
+    front = {**nine[0], "startingHole": 1, "holeScoresV2": {**{str(h): 4 for h in range(1, 10)},
+                                                            **{str(h): None for h in range(10, 19)}}}
+    assert squabbit_holes(t, [{**nine[1], "holeScoresV2": {**nine[1]["holeScoresV2"], "14": 4}}, front], card,
+                          League(LEAGUE_DATA)) == {}
+    assert squabbit_holes(t, [{k: v for k, v in front.items() if k != "numHoles"},
+                              {**nine[1], "holeScoresV2": {**nine[1]["holeScoresV2"], "14": 4}}],
+                          {**card, "holes": None}, League(LEAGUE_DATA)) == {}
+    # Eighteen, no start said anywhere: all of them.
+    whole = [{**m, "numHoles": 18, "holeScoresV2": {**{str(h): 4 for h in range(1, 10)}, **m["holeScoresV2"]}} for m in (a, b)]
+    assert len(squabbit_holes(t, whole, {**card, "start_hole": None, "holes": 18}, League(LEAGUE_DATA))["Aces"]) == 18
+    # A partner's round missing, or two of one: not the team's card.
+    assert squabbit_holes(t, unsaid[:1], card, League(LEAGUE_DATA)) == {}
+    assert squabbit_holes(t, [*unsaid, unsaid[1]], card, League(LEAGUE_DATA)) == {}
+    # Its holes not known at all: a blank's not scored over (not passed off as a hole not played).
+    assert squabbit_holes(t, [short, a], {**card, "holes": None}, League(LEAGUE_DATA)) == {}
+    assert squabbit_holes(t, [short, {**a, "holeScoresV2": {**a["holeScoresV2"], "14": None}}], {**card, "holes": None},
+                          League(LEAGUE_DATA)) == {}
 
 
 def test_a_squabbit_format_it_doesnt_know_is_scored_as_a_sum():

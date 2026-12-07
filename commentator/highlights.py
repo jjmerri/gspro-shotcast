@@ -354,7 +354,8 @@ def _post(post: float, at: dict, last: dict, talk: tuple | None) -> dict:
     """The stretch of stream after `at` (seconds): `post`, or on till the booth's done talking about
     the shots from `at` to `last`; and where the booth logged its lines, `stop` before whatever it says
     next or the next swing, though never before `must` (its own lines' end, or the ball at rest; None:
-    no stop). Where the ball's known to have stopped (its rest_ts, or a gimme), it's over at `must`."""
+    no stop). Where the ball's known to have stopped (its rest_ts, or a gimme), it's over at `must`, and
+    `rest` is when that shows (for a recap's clip, played muted, to run till it has)."""
     if not talk:
         return {"post": post, "stop": None, "must": 0.0}
     spoken, swings, *more = talk
@@ -387,7 +388,8 @@ def _post(post: float, at: dict, last: dict, talk: tuple | None) -> dict:
     if settled is not None:
         cap = max(cap, rest)   # (never before a long roll's known stop)
     rel = lambda t: round(min(cap, t) + TALK_LAG - at["ts"], 1)
-    return {"post": rel(end), "stop": None if stop is None else rel(max(stop, must)), "must": rel(must)}
+    return {"post": rel(end), "stop": None if stop is None else rel(max(stop, must)), "must": rel(must),
+            **({"rest": rel(rest)} if settled is not None else {})}
 
 
 def _struck(m: dict) -> set[int]:
@@ -647,8 +649,16 @@ def _entry(m: dict) -> dict:
     then = m.get("then")
     return {"id": m["shot"]["id"], "ts": m["shot"]["ts"], "player": m["shot"]["player"], "hole": _hole(m["shot"]["hole"]),
             "what": m["what"], "bad": m["bad"], "level": m["level"], "post": m["post"], "stop": m["stop"], "must": m["must"],
+            **({"rest": m["rest"]} if m.get("rest") is not None else {}),
             **({"alone": m["alone"], "then": {"id": then["shot"]["id"], "ts": then["shot"]["ts"], "post": then["post"],
                                               "stop": then["stop"], "must": then["must"]}} if then else {})}
+
+
+def _settled(m: dict) -> dict:
+    """{settled: seconds after a cut moment's `at` its ball shows at rest}, where that was logged (its
+    `rest`); else {}. A recap plays its clips muted: one runs on till then, not just through its talk."""
+    rest = m.get("rest")
+    return {"settled": round(max(0.0, rest - SHOT_SHOWS + WATCH_LEAD), 1)} if isinstance(rest, (int, float)) else {}
 
 
 def _cut_of(m: dict) -> list:
@@ -914,7 +924,8 @@ def sync(client: Any, bucket: str, prefix: str, reels: dict[int, dict], season_f
         if old_entry and old_entry.get("cuts") == cuts:
             # The same stretches of stream: only what's said about them can have changed.
             entry = {**old_entry, **meta,
-                     "moments": [{**o, **{k: m[k] for k in ("player", "hole", "what", "alone", "bad", "level") if k in m}}
+                     "moments": [{**{k: v for k, v in o.items() if k != "settled"},
+                                  **{k: m[k] for k in ("player", "hole", "what", "alone", "bad", "level") if k in m}, **_settled(m)}
                                  for o, m in zip(old_entry.get("moments") or [], reel["moments"])], "cuts": cuts}
         elif (cut := _cut(client, bucket, root, recordings, playlists, reel, now)) is not None:
             parts, moments = cut
@@ -996,7 +1007,8 @@ def _finish(client: Any, bucket: str, root: str, recordings: list[dict], playlis
                 client.delete_objects(Bucket=bucket, Delete={"Objects": [{"Key": k} for k in stale[i:i + 1000]]})
         return {k: v for k, v in entry.items() if k != "finish"}
     if same:
-        return {**entry, "finish": {**old, **{k: f[k] for k in ("player", "hole", "what", "bad", "level") if k in f}}}
+        return {**entry, "finish": {**{k: v for k, v in old.items() if k != "settled"},
+                                    **{k: f[k] for k in ("player", "hole", "what", "bad", "level") if k in f}, **_settled(f)}}
     if got is None:
         return entry
     parts, (m,) = got
@@ -1049,7 +1061,8 @@ def _cut(client: Any, bucket: str, root: str, recordings: list[dict], playlists:
             if m.get("_then"):   # (where the putt starts: an approach shown on its own stops before it)
                 moments[-1]["then_at"] = at
                 continue
-            moments.append({"at": at, **{k: m[k] for k in ("id", "player", "hole", "what", "alone", "bad", "level") if k in m}})
+            moments.append({"at": at, **{k: m[k] for k in ("id", "player", "hole", "what", "alone", "bad", "level") if k in m},
+                            **_settled(m)})
         part = [(session, name, d) for name, d in track[a:b + 1]]
         parts.append(part)
         offset += sum(d for *_, d in part)

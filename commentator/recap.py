@@ -47,14 +47,49 @@ log = logging.getLogger(__name__)
 __all__ = ["BOARD_ROWS", "BUILD", "CARD_LEAD", "CARD_WORDS", "CATCH_UP_WORDS", "CLIP_MAX", "CLIP_MIN", "CLIP_SECONDS",
            "CLIP_WORDS", "INTRO_SECONDS", "LEAD", "LINE_GAP", "LINE_START", "OUTRO_SECONDS", "PER_TEAM",
            "RECAP_SECONDS", "RETIRE_SECONDS", "TAIL", "board", "burn_cards", "choose", "cut", "digest",
-           "footage", "key_of", "load", "make_clips", "parts", "prompt", "publish", "race", "reel_playlist", "schema", "script",
-           "standing", "timeline", "turn_moments", "wav", "week_facts"]
+           "cut_finishes", "finishes_to_cut", "footage", "key_of", "load", "make_clips", "net_card", "parts", "prompt", "publish", "race", "reel_playlist", "schema", "script",
+           "standing", "timeline", "turn_moments", "wav", "week_facts", "with_finishes"]
 
 BUILD = 6               # how a recap's made: a change to it builds every recap again
 
 
 def key_of(facts: dict) -> str:
     return f"{facts.get('end_date') or 'week'}-w{facts['week']}"
+
+
+def net_card(sides: list[dict], card: dict | None, sim: dict[int, int] | None) -> dict[int, list[str]]:
+    """Best ball, a team's card hole by hole as the sim scored it: hole -> the players whose ball it
+    took, the best net (gross capped and less handicap strokes, by the week card's index and max hole
+    score: a stroke can make a higher gross count). `sides`: its players' rounds rows ({players, scores,
+    strokes}); `sim`: the sim's hole by hole nets to par for it (Store.week_holes'). Only holes whose best
+    net is the sim's: where it can't be told (no card, a handicap or stroke index missing), none, and highlights
+    goes by gross."""
+    from shotcast_scoring.handicap import capped
+    from shotcast_scoring.round import hole_strokes
+
+    if not card or not sim or len(sides) < 2:
+        return {}
+    nets: dict[int, list[tuple[int, str]]] = {}
+    try:
+        index = {int(h): int(v) for h, v in (card.get("index") or {}).items() if v is not None and int(v) > 0}
+        for side in sides:
+            players = json.loads(side["players"]) if isinstance(side["players"], str) else side["players"]
+            scores = json.loads(side["scores"]) if isinstance(side["scores"], str) else side["scores"]
+            if not isinstance(players, list) or len(players) != 1 or not isinstance(side["strokes"], int) \
+                    or not isinstance(scores, dict):
+                return {}
+            played = [int(h) for h in scores]   # (in the order played)
+            if any(h not in index for h in played):
+                return {}   # (the round's strokes can fall where the card can't say: who tied, unknown)
+            given = hole_strokes(side["strokes"], played, index)
+            for h in played:
+                if isinstance(g := scores[str(h)], int):
+                    par = int(card["par"][str(h)])
+                    nets.setdefault(h, []).append((capped(card, g, par, given[h]) - given[h] - par, players[0]))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return {}
+    return {h: sorted(p for n, p in ns if n == best) for h, ns in nets.items()
+            if sim.get(h) == (best := min(n for n, _ in ns))}
 
 
 def footage(reels: dict[str, dict], team_reel: dict[str, str], players: dict[str, list[str]]) -> dict[str, dict]:
@@ -108,6 +143,48 @@ def with_turns(found: dict[str, dict], turns: dict[str, list[dict]], got: dict, 
     return {t: f for t, f in out.items() if f["moments"] or f.get("finish")}
 
 
+def with_finishes(found: dict[str, dict], finishes: dict[str, dict | None], team_reel: dict[str, str]) -> dict[str, dict]:
+    """`found` (footage()'s) with each team's own finish (`finishes`: team -> its round's last shot,
+    highlights._entry of shotcast_scoring's finish() over its players' shots and its card, or None):
+    the reel's where that's the shot (a reel's is the round's, over both teams' shots where two shared
+    it, and by gross), none where it has none, else that shot marked to be cut on its own (`at` None:
+    cut_finishes' to do). A digest of it changes with the shot, not where it's cut."""
+    out = dict(found)
+    for t, e in finishes.items():
+        f = dict(out.get(t) or {"key": team_reel[t], "moments": [], "ats": []})
+        if e is None:
+            f.pop("finish", None)
+        elif (f.get("finish") or {}).get("id") != e["id"]:
+            f["finish"] = {"at": None, **{k: e[k] for k in ("id", "player", "hole", "what", "bad", "level")}, "alone": e}
+        out[t] = f
+    return {t: f for t, f in out.items() if f["moments"] or f.get("finish")}
+
+
+def finishes_to_cut(found: dict[str, dict]) -> list[dict]:
+    """The finishes with_finishes left to cut on their own (highlights.cut_alone's moments)."""
+    return [f["finish"]["alone"] for f in found.values() if isinstance(f.get("finish"), dict) and "alone" in f["finish"]]
+
+
+def cut_finishes(found: dict[str, dict], got: dict) -> dict[str, dict]:
+    """`found` with each finish with_finishes left to cut given where it was (`got`: highlights.cut_alone's,
+    id -> (parts, at)), played from its own playlist (`parts`) as a turn is; one that couldn't be cut, out
+    (and a team left with nothing)."""
+    from .highlights import _settled
+
+    out = {}
+    for t, f in found.items():
+        fin = f.get("finish")
+        if isinstance(fin, dict) and "alone" in fin:
+            f = {k: v for k, v in f.items() if k != "finish"}
+            if fin["id"] in got:
+                parts, at = got[fin["id"]]
+                f["finish"] = {**{k: v for k, v in fin.items() if k != "alone"}, "at": at, "parts": parts, "src": "s",
+                               **_settled(fin["alone"])}
+        if f["moments"] or f.get("finish"):
+            out[t] = f
+    return out
+
+
 def digest(facts: dict, footage: dict[str, dict], turns: dict[str, list[dict]] | None = None,
            by: dict[str, dict[int, list[str]]] | None = None, trim: bool = False) -> str:
     """What a recap is built from: the week's numbers and the moments it could show (where each is
@@ -119,9 +196,9 @@ def digest(facts: dict, footage: dict[str, dict], turns: dict[str, list[dict]] |
     body = {"v": [BUILD, burn.LOOK, burn.CARD_LOOK, burn.TRIM_LOOK], "rows": [[r["team"], r["net"]] for r in facts["rows"]],
             "holes": {t: {str(h): v for h, v in hs.items()} for t, hs in sorted((facts.get("holes") or {}).items())},
             "standings": [[s["team"], s["points"]] for s in facts["standings"]],
-            "footage": {t: [f["key"], f.get("cuts"), [[m.get(k) for k in ("id", "at", "what", "level", "bad", "player", "hole")]
+            "footage": {t: [f["key"], f.get("cuts"), [[m.get(k) for k in ("id", "at", "what", "level", "bad", "player", "hole", "settled")]
                                                       for m in f["moments"]],
-                            [(f.get("finish") or {}).get(k) for k in ("id", "at", "what", "player", "hole", "cut")]]
+                            [(f.get("finish") or {}).get(k) for k in ("id", "at", "what", "player", "hole", "cut", "settled")]]
                         for t, f in sorted(footage.items())},
             "turns": {t: [[m.get(k) for k in ("id", "what", "level", "bad", "beat", "player", "hole")] for m in ms]
                       for t, ms in sorted((turns or {}).items())},
@@ -156,8 +233,8 @@ def cut(clip: dict, reel: list[list[tuple[str, float]]], ats: list[float],
         spoken: float) -> tuple[list[tuple[str, float]], float, float] | None:
     """A clip's segments of its reel, how far into the first its moment's mark (`at` less LEAD) is,
     and how long the clip wants to run from there: from just before the moment for long enough to
-    hear its `spoken` seconds of lines, but not into the reel's next moment or past the end of the
-    moment's run. None if the reel doesn't reach it."""
+    hear its `spoken` seconds of lines (and see its ball come to rest: its `settled`, highlights._cut's),
+    but not into the reel's next moment or past the end of the moment's run. None if the reel doesn't reach it."""
     start, run = 0.0, None
     for p in reel:
         length = sum(d for _, d in p)
@@ -172,7 +249,9 @@ def cut(clip: dict, reel: list[list[tuple[str, float]]], ats: list[float],
     nxt = min([a for a in ats if a > clip["at"] + 0.5], default=float("inf"))
     # (the next moment's lead-in, but not before a second of this one's swing)
     end = min(first + sum(d for _, d in segs), max(nxt - LEAD, clip["at"] + LEAD + 1.0), want + CLIP_MAX)
-    end = max(min(end, want + max(CLIP_MIN, LINE_START + spoken + TAIL)), want + 0.1)
+    # (and, muted, on till its ball's seen at rest where that was logged: a long putt still rolling isn't cut off)
+    settled = clip["at"] + clip["settled"] - want if isinstance(clip.get("settled"), (int, float)) else 0.0
+    end = max(min(end, want + max(CLIP_MIN, LINE_START + spoken + TAIL, settled)), want + 0.1)
     out, t, skew = [], first, None
     for uri, d in segs:
         if t + d > want and t < end:

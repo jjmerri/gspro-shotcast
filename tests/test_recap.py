@@ -333,6 +333,74 @@ def test_a_reel_two_teams_share_gives_each_its_own_players_shots():
     assert "finish" not in found["Aces"]
 
 
+def test_each_team_ends_on_its_own_finish_cut_on_its_own_where_the_reels_isnt_it():
+    found = {"Aces": {"key": "7", "moments": [], "ats": [], "finish": {"at": 60.0, "id": 9, "player": "Mike"}},
+             "Duffers": {"key": "7", "moments": _moments(("tony", 0, 2, False)), "ats": [0]},
+             "Yips": {"key": "8", "moments": _moments(("Gus", 0, 2, False)), "ats": [0],
+                      "finish": {"at": 30.0, "id": 4, "player": "Gus"}}}
+    mine = lambda i, who: {"id": i, "ts": 100.0, "player": who, "hole": 9, "what": f"{who} to finish", "bad": False,
+                           "level": 5, "post": 9.0, "stop": None, "must": 0.0, **({"rest": 12.0} if i == 11 else {})}
+    # The Aces': the reel's (one shot); the Duffers' (a shared reel's, theirs not in it) and the Yips' (best
+    # ball by net: Bea's ball, not Gus's) to cut; the Hackers' none: a team with nothing.
+    got = recap.with_finishes(found, {"Aces": mine(9, "Mike"), "Duffers": mine(10, "Tony"), "Yips": mine(11, "Bea"),
+                                      "Hackers": None}, {"Aces": "7", "Duffers": "7", "Yips": "8", "Hackers": "9"})
+    assert got["Aces"]["finish"] == found["Aces"]["finish"] and "Hackers" not in got
+    assert (got["Duffers"]["finish"]["at"], got["Yips"]["finish"]["player"]) == (None, "Bea")
+    assert [m["id"] for m in recap.finishes_to_cut(got)] == [10, 11]
+    facts = recap.week_facts(_board(), 6, "2026-12-07")
+    assert recap.digest(facts, got) != recap.digest(facts, found)
+    # Cut: where each is in its own playlist, settling where it was logged; one that couldn't be, out.
+    cut = recap.cut_finishes(got, {11: ([[("s2/x.ts", 4.0)]], 3.0)})
+    assert cut["Yips"]["finish"] == {"at": 3.0, "id": 11, "player": "Bea", "hole": 9, "what": "Bea to finish", "bad": False,
+                                     "level": 5, "parts": [[("s2/x.ts", 4.0)]], "src": "s", "settled": 8.0}
+    assert "finish" not in cut["Duffers"] and cut["Aces"] == got["Aces"]
+    # The reel's finish not the team's own (none of its players' balls seen holed): none.
+    assert "finish" not in recap.with_finishes(found, {"Yips": None}, {"Yips": "8"})["Yips"]
+    # A team with nothing else, its finish not cut: out.
+    got = recap.with_finishes({}, {"Aces": mine(9, "Mike")}, {"Aces": "7"})
+    assert got["Aces"]["moments"] == [] and recap.cut_finishes(got, {}) == {}
+
+
+def test_a_best_balls_card_by_net_is_the_sims():
+    card = {"par": {str(h): 4 for h in range(1, 10)}, "index": {str(h): h for h in range(1, 10)},
+            "handicap": {"max_hole_score": {"amountOverPar": 4}}}
+    # Bo's two strokes fall on 1 and 2 (the hardest): his 5 on 1 nets 4, as Al's 4 does; on 2 his 5 nets
+    # par and beats Al's 5. Al's 9 on 3 counts as 8 (par + 4): Bo's 8 there's no better.
+    al = {"players": json.dumps(["Al"]), "scores": json.dumps({"1": 4, "2": 5, "3": 9}), "strokes": 0}
+    bo = {"players": json.dumps(["Bo"]), "scores": json.dumps({"1": 5, "2": 5, "3": 8}), "strokes": 2}
+    sim = {1: 0, 2: 0, 3: 4}
+    assert recap.net_card([al, bo], card, sim) == {1: ["Al", "Bo"], 2: ["Bo"], 3: ["Al", "Bo"]}
+    # A hole the sim scored otherwise (strokes placed some other way): not told.
+    assert recap.net_card([al, bo], card, {**sim, 2: 1}) == {1: ["Al", "Bo"], 3: ["Al", "Bo"]}
+    # No card, a handicap missing, or one side: none.
+    assert recap.net_card([al, bo], None, sim) == {}
+    assert recap.net_card([al, {**bo, "strokes": None}], card, sim) == {}
+    assert recap.net_card([al], card, sim) == {}
+    assert recap.net_card([al, bo], {**card, "index": {**card["index"], "2": None}}, sim) == {}
+    assert recap.net_card([al, bo], {**card, "index": {**card["index"], "2": 0}}, sim) == {}
+
+
+def test_a_best_ball_teams_net_card_is_of_its_reels_round(tmp_path):
+    e = _engine(tmp_path, League(FOUR))
+    e.league.week_cards[6] = {"par": {str(h): 4 for h in range(10, 19)}, "index": {str(h): h - 9 for h in range(10, 19)},
+                              "handicap": {"max_hole_score": {"amountOverPar": 4}}}
+
+    def row(team, who, scores, strokes, uuid, fmt="best_ball"):
+        return e.store.db.execute(
+            "INSERT INTO rounds (session_id, ended_at, date, side, holes, is_league, players, team, format, scores,"
+            " strokes, round_uuid) VALUES (?, 1000, '2026-12-01', 'x', 9, 1, ?, ?, ?, ?, ?, ?)",
+            (e.store.session_id, json.dumps([who]), team, fmt, json.dumps(scores), strokes, uuid)).lastrowid
+    aces = row("Aces", "Mike", {"10": 4, "11": 5}, 0, "u1")
+    row("Aces", "Sarah", {"10": 5, "11": 5}, 1, "u1")              # her stroke on 10: a net par, as Mike's
+    row("Aces", "Sarah", {"10": 9, "11": 3}, 0, "u0")              # another round of theirs: not this one
+    yips = row("Yips", "Gus", {"10": 4}, 0, "u2", fmt=None)       # no format kept: by gross
+    row("Yips", "Bea", {"10": 3}, 0, "u2", fmt=None)
+    e.store.record_week_result(6, "2026-12-06", "Aces", 0, aces, {10: 0, 11: 1})
+    e.store.record_week_result(6, "2026-12-06", "Yips", -1, yips, {10: -1})
+    assert e._net_cards(6, {"Aces": str(aces), "Yips": str(yips)}) == {"Aces": {10: ["Mike", "Sarah"], 11: ["Mike", "Sarah"]}}
+    assert e._net_cards(7, {"Aces": str(aces)}) == {}            # no card that week
+
+
 def test_a_paired_moment_is_told_by_its_approach_alone():
     reels = {"7": {"moments": [{"at": 4.0, "then_at": 16.0, "id": 1, "player": "Mike", "hole": 18, "level": 9, "bad": False,
                                 "what": "Mike stuffs it to 10 ft from 192 yd, and holes the 10 ft putt for eagle on 18",
@@ -386,6 +454,18 @@ def test_a_clip_runs_for_its_lines_but_not_into_the_next_moment_or_past_its_part
     assert recap.cut({"at": 500.0}, reel, [500.0], 5.0) is None
 
 
+def test_a_clip_runs_on_till_its_ball_is_seen_at_rest():
+    reel = [[(f"s1/a{i}.ts", 4.0) for i in range(10)]]
+    # A long putt with little said: past CLIP_MIN, till it's at rest (12 s after its mark)...
+    _, _, length = recap.cut({"at": 9.0, "settled": 12.0}, reel, [9.0, 40.0], 2.0)
+    assert length == recap.LEAD + 12.0 > recap.CLIP_MIN
+    _, _, length = recap.cut({"at": 9.0, "settled": 3.0}, reel, [9.0, 40.0], 2.0)
+    assert length == recap.CLIP_MIN   # (a quick one: the clip's own length)
+    # ...but still not into the next moment.
+    _, _, length = recap.cut({"at": 9.0, "settled": 12.0}, reel, [9.0, 18.0], 2.0)
+    assert length == 18.0 - recap.LEAD - (9.0 - recap.LEAD)
+
+
 def test_the_script_says_what_is_missing():
     clips = [{"team": "Aces"}, {"team": "Yips"}]
     raw = json.dumps({"intro": [{"speaker": "pbp", "text": "Week six is in."}],
@@ -406,7 +486,7 @@ def _reel_objects(key, session, n):
     return objs
 
 
-def test_a_final_week_gets_its_recap_built_once(tmp_path):
+def test_a_final_week_gets_its_recap_built_once(tmp_path, monkeypatch):
     league = League(FOUR)
     e = _engine(tmp_path, league)
     p = e.cfg.publish
@@ -429,9 +509,12 @@ def test_a_final_week_gets_its_recap_built_once(tmp_path):
                  f"{ROOT}recaps.json": json.dumps({"recaps": {"2025-11-01-w2": {"week": 2, "end_date": "2025-11-01"}}}).encode(),
                  f"{ROOT}reels.json": json.dumps({"reels": {
                      str(aces): {"moments": _moments(("Mike", 2.0, 3, False), ("Sarah", 40.0, 2, False))},
-                     str(yips): {"moments": _moments(("Gus", 6.0, 2, False))}}}).encode()})
+                     str(yips): {"moments": _moments(("Gus", 6.0, 2, False)),
+                                 "finish": {"at": 30.0, "id": 9, "player": "Gus", "hole": 9, "what": "Gus holes out"}}}}).encode()})
     e._s3 = lambda: s3
     calls = []
+    built_from, digest = [], recap.digest
+    monkeypatch.setattr(recap, "digest", lambda facts, found, *a, **k: built_from.append(found) or digest(facts, found, *a, **k))
 
     async def complete(kind, llm, user, images, schema=None, system=None):
         calls.append(user)
@@ -448,6 +531,7 @@ def test_a_final_week_gets_its_recap_built_once(tmp_path):
     asyncio.run(e._build_recap())
     index = json.loads(s3.objects[ROOT + "recaps.json"])["recaps"]
     assert list(index) == ["2026-12-06-w6"]                       # last season's gone
+    assert built_from[0]["Yips"]["finish"]["id"] == 9             # its shots not kept: its reel's finish as it is
     assert not any(k.startswith(f"{ROOT}recaps/2025-11-01-w2/") for k in s3.objects)
     assert index["2026-12-06-w6"]["winner"] == "Aces" and index["2026-12-06-w6"]["clips"] == 3
     built = index["2026-12-06-w6"]["built"]
@@ -466,6 +550,25 @@ def test_a_final_week_gets_its_recap_built_once(tmp_path):
     e.board = _board(nets={"Aces": -6, "Duffers": -2, "Hackers": 1, "Yips": 3})
     asyncio.run(e._build_recap())
     assert len(calls) == 2 and "-6" in calls[-1]
+    # A team's own finish not its reel's (Bea's ball the card took): cut on its own, apart from any turns.
+    from commentator import highlights
+    turn_finder, cuts = e._turn_finder, []
+    bea = {"id": 10, "ts": 50.0, "player": "Bea", "hole": 9, "what": "Bea holes out to finish", "bad": False,
+           "level": 5, "post": 9.0, "stop": None, "must": 0.0, "rest": 11.0}
+
+    def finder(team_reel, cards=None):
+        find = turn_finder(team_reel, cards)
+        find.played, find.finish = (lambda t: t == "Yips"), (lambda t: bea)
+        return find
+    monkeypatch.setattr(e, "_turn_finder", finder)
+    cut_finishes, ended = recap.cut_finishes, []
+    monkeypatch.setattr(recap, "cut_finishes", lambda found, got: ended.append(cut_finishes(found, got)) or ended[-1])
+    monkeypatch.setattr(highlights, "cut_alone", lambda c, b, p, ms: cuts.append(ms) or {m["id"]: ([[("s2/seg1.ts", 4.0)]], 2.0) for m in ms})
+    e.board = _board(nets={"Aces": -7, "Duffers": -2, "Hackers": 1, "Yips": 3})
+    asyncio.run(e._build_recap())
+    assert built_from[-1]["Yips"]["finish"] == {"at": None, **{k: bea[k] for k in ("id", "player", "hole", "what", "bad", "level")},
+                                                "alone": bea}
+    assert cuts == [[], [bea]] and ended[-1]["Yips"]["finish"]["parts"] == [[("s2/seg1.ts", 4.0)]]
 
 
 def test_a_retry_that_comes_back_empty_keeps_the_first_tries_lines(tmp_path, monkeypatch):

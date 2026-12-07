@@ -22,7 +22,7 @@ import bisect
 import json
 import re
 from dataclasses import dataclass
-from typing import Callable, Literal
+from typing import Callable, Collection, Literal, Mapping
 
 from shotcast_scoring import excitement as I
 
@@ -367,7 +367,8 @@ def _post(post: float, at: dict, last: dict, talk: tuple | None, timing: Timing 
     """The stretch of stream after `at` (seconds): `post`, or on till the booth's done talking about
     the shots from `at` to `last`; and where the booth logged its lines, `stop` before whatever it says
     next or the next swing, though never before `must` (its own lines' end, or the ball at rest; None:
-    no stop). Where the ball's known to have stopped (its rest_ts, or a gimme), it's over at `must`."""
+    no stop). Where the ball's known to have stopped (its rest_ts, or a gimme), it's over at `must`, and
+    `rest` is when that shows (for a recap's clip, played muted, to run till it has)."""
     if not talk:
         return {"post": post, "stop": None, "must": 0.0}
     spoken, swings, *more = talk
@@ -400,7 +401,8 @@ def _post(post: float, at: dict, last: dict, talk: tuple | None, timing: Timing 
     if settled is not None:
         cap = max(cap, rest)   # (never before a long roll's known stop)
     rel = lambda t: round(min(cap, t) + timing.talk_lag - at["ts"], 1)
-    return {"post": rel(end), "stop": None if stop is None else rel(max(stop, must)), "must": rel(must)}
+    return {"post": rel(end), "stop": None if stop is None else rel(max(stop, must)), "must": rel(must),
+            **({"rest": rel(rest)} if settled is not None else {})}
 
 
 def _struck(m: dict) -> set[int]:
@@ -590,11 +592,13 @@ def pick(shots: list[dict], most: int = MAX_MOMENTS, sides: dict[str, int] | Non
     return sorted(picked, key=lambda m: (m["shot"]["ts"], m["shot"]["id"]))
 
 
-def finish(shots: list[dict], talk: tuple | None = None, timing: Timing = APP) -> dict | None:
+def finish(shots: list[dict], talk: tuple | None = None, timing: Timing = APP,
+           card: Mapping[int, Collection[str]] | None = None) -> dict | None:
     """The shot that finished a round, for a league recap to close on (not one of its reel's moments):
     the last struck on the round's last hole that holed out, or left a gimme; best ball, of the ball that
-    scored best there, the one the team's card took (the last struck, between balls that scored the same,
-    or when one's score isn't known). None if it wasn't finished."""
+    scored best there, the one the team's card took (`card`: hole -> the players whose ball it took, by
+    net, where known; the last struck, between balls that scored the same, or when one's score isn't
+    known). None if it wasn't finished."""
     shots = [{**DEFAULTS, **s} for s in shots]
     shots = [s for s in shots if not s["mulligan"] and not s["left_out"] and s["player"] and s["player"] != "unknown"]
     # (the last hole struck on: a gimme's row can be logged long after, its hole's when it was given)
@@ -604,16 +608,20 @@ def finish(shots: list[dict], talk: tuple | None = None, timing: Timing = APP) -
         return None
     ends = []
     team = (struck[-1]["fmt"] or "").lower() in NOT_PUTT_COUNTED or struck[-1]["shared_ball"]
+    took = (card or {}).get(number) if not team and (struck[-1]["fmt"] or "").lower() == "best_ball" else None
     # (one ball between partners, its strokes theirs in turn: a gimme's given whichever's slot it is)
     for h in [_team_ball([s for s in shots if _hole(s["hole"]) == number and s["picked"] != 0])] if team else _balls(shots):
         struck = [s for s in h if s["outcome"] != "gimme"]
         if h and _hole(h[-1]["hole"]) == number and h[-1]["outcome"] in ("holed", "gimme") and struck:
             ends.append((h, struck[-1]))
+    if took:   # (one whose ball the card took isn't seen holing out: not the finish to show)
+        ends = [e for e in ends if e[0][0]["player"] in took]
     if not ends:
         return None
     # (aggregate: every ball counted, so the last holed finished it; one unknown: the balls can't be compared)
     gross = {id(h): _team_gross(h) if team else _gross(h) for h, _ in ends}
-    known = (ends[0][0][0]["fmt"] or "").lower() == "best_ball" and None not in gross.values()
+    # (the card's: by net, its balls tied, so the last struck; by gross only where it isn't known)
+    known = not took and (ends[0][0][0]["fmt"] or "").lower() == "best_ball" and None not in gross.values()
     hole, s = max(ends, key=lambda e: (-gross[id(e[0])] if known else 0, e[1]["ts"], e[1]["id"]))
     result = gross[id(hole)] - par if gross[id(hole)] and (par := _par(hole[0]["hole"])) else None
     score = (_ordinal_score(result) or {1: "bogey", 2: "double bogey"}.get(result, "")) if result is not None else ""
@@ -632,14 +640,16 @@ LONG_PUTT_FEET = 10.0     # a putt holed from this far is worth showing where a 
 TURN_POST = 20.0          # seconds of stream after a turn's shot, for the booth to catch up over
 
 
-def turn_shot(shots: list[dict], hole: int, want: str, timing: Timing = APP) -> dict | None:
+def turn_shot(shots: list[dict], hole: int, want: str, timing: Timing = APP,
+              card: Mapping[int, Collection[str]] | None = None) -> dict | None:
     """A team's shot on `hole` that a league week's lead turned on, for its recap (`shots`: its round's,
     in order, only its players'): `miss`, the one that cost it (a penalty, else the last putt missed,
     else the last shot short of holing; any player's, as every one's might have counted, but best ball's,
     the ball that counted's); `made`, the
     longest putt holed or a hole-out (None for a tap-in, so a teammate's after doesn't hide it); `setup`,
     a full shot its player then one-putted, the closest (None unless inside OK_GREEN_FEET). Shaped as
-    a reel's moments (the app's rounds()), its window from TURN_POST: a recap cuts it on its own."""
+    a reel's moments (the app's rounds()), its window from TURN_POST: a recap cuts it on its own.
+    `card`: best ball, hole -> the players whose ball the team's card took, by net, where known (_counted's)."""
     shots = [{**DEFAULTS, **s} for s in shots]
     on = [s for s in shots if not s["mulligan"] and not s["left_out"] and s["player"] and s["player"] != "unknown"
           and _hole(s["hole"]) == hole]
@@ -651,7 +661,7 @@ def turn_shot(shots: list[dict], hole: int, want: str, timing: Timing = APP) -> 
     if want == "miss":
         wet = {i for h in _holes(on) for i in _penalties(h)}
         if (on[0]["fmt"] or "").lower() == "best_ball":   # (only the ball that counted cost them)
-            kept = {s["id"] for r in _counted(on) for s in r}
+            kept = {s["id"] for r in _counted(on, (card or {}).get(hole)) for s in r}
             struck = [s for s in struck if s["id"] in kept]
         misses = [s for s in struck if s["outcome"] != "holed"]
         putts = [s for s in misses if s["is_putt"]]
@@ -693,7 +703,7 @@ def turn_shot(shots: list[dict], hole: int, want: str, timing: Timing = APP) -> 
             what = f"{shot['player']} hits it to {max(1, round(shot['finish_yards'] * 3))} ft"
             what += f" from {round(shot['to_pin_yards'])} yd{where}" if shot["to_pin_yards"] else where
     elif want in ("gain", "cost"):
-        return swing_shot(shots, hole, want, timing)
+        return swing_shot(shots, hole, want, timing, card)
     if shot is None:
         return None
     return {"id": shot["id"], "ts": shot["ts"], "player": shot["player"], "hole": hole, "what": what, "bad": bad,
@@ -748,11 +758,16 @@ def _sg_run(run: list[dict]) -> list[tuple[dict, float]]:
     return out
 
 
-def _counted(on: list[dict]) -> list[list[dict]]:
+def _counted(on: list[dict], players: Collection[str] | None = None) -> list[list[dict]]:
     """Best ball, a hole's balls (its shots, one player's run each) whose score the team's card took:
-    the holed ones with the fewest strokes; none if one holed's score isn't known, or a ball not seen
-    holed could have tied it (its tap-in not logged, say, or GSPro's cap scoring it where it was picked up)."""
+    `players`' where the card's known (the best net: a handicap stroke can make a higher gross count;
+    none if one of them has no ball here), else the holed ones with the fewest strokes; none if one
+    holed's score isn't known, or a ball not seen holed could have tied it (its tap-in not logged,
+    say, or GSPro's cap scoring it where it was picked up)."""
     balls = [h for h in _balls(on) if h]
+    if players:
+        took = [h for h in balls if h[0]["player"] in players]
+        return took if {h[0]["player"] for h in took} == set(players) else []
     runs = [h for h in balls if h[-1]["outcome"] in ("holed", "gimme")]
     if any(not _gross(r) for r in runs):
         return []
@@ -762,17 +777,19 @@ def _counted(on: list[dict]) -> list[list[dict]]:
     return [r for r in runs if _gross(r) == best]
 
 
-def counted_players(shots: list[dict], hole: int) -> list[str] | None:
+def counted_players(shots: list[dict], hole: int, card: Mapping[int, Collection[str]] | None = None) -> list[str] | None:
     """Best ball, the players whose ball on `hole` the team's card took (`shots`: its round's, only its
-    players'); none ([]) when that can't be told; None for another format."""
+    players'; `card`: hole -> those players, by net, where known); none ([]) when that can't be told;
+    None for another format."""
     on = [s for s in ({**DEFAULTS, **s} for s in shots) if not s["mulligan"] and not s["left_out"] and s["player"]
           and s["player"] != "unknown" and _hole(s["hole"]) == hole]
     if not on or (on[0]["fmt"] or "").lower() != "best_ball" or on[0]["shared_ball"]:
         return None
-    return sorted({r[0]["player"] for r in _counted(on)})
+    return sorted({r[0]["player"] for r in _counted(on, (card or {}).get(hole))})
 
 
-def swing_shot(shots: list[dict], hole: int, want: str, timing: Timing = APP) -> dict | None:
+def swing_shot(shots: list[dict], hole: int, want: str, timing: Timing = APP,
+               card: Mapping[int, Collection[str]] | None = None) -> dict | None:
     """The shot a team's hole swung on, by strokes gained, for its league recap (`shots`: its round's,
     only its players'): `cost`, the stroke that lost the most (a short putt missed, a chunk out of the
     rough, a penalty), `gain`, the one that gained the most. Only strokes that counted: a team ball's
@@ -798,7 +815,7 @@ def swing_shot(shots: list[dict], hole: int, want: str, timing: Timing = APP) ->
             return None
         runs = [sorted((ss[0] for ss in ball.values()), key=lambda s: (s["shot_number"] or 0, s["ts"], s["id"]))]
     else:
-        runs = _counted(on) if fmt == "best_ball" else [h for h in _balls(on) if h]   # (aggregate: every ball)
+        runs = _counted(on, (card or {}).get(hole)) if fmt == "best_ball" else [h for h in _balls(on) if h]   # (aggregate: every ball)
     scored = [x for r in runs for x in _sg_run(r)]
     if not scored:
         return None
@@ -859,5 +876,6 @@ def entry(m: dict) -> dict:
     then = m.get("then")
     return {"id": m["shot"]["id"], "ts": m["shot"]["ts"], "player": m["shot"]["player"], "hole": _hole(m["shot"]["hole"]),
             "what": m["what"], "bad": m["bad"], "level": m["level"], "post": m["post"], "stop": m["stop"], "must": m["must"],
+            **({"rest": m["rest"]} if m.get("rest") is not None else {}),
             **({"alone": m["alone"], "then": {"id": then["shot"]["id"], "ts": then["shot"]["ts"], "post": then["post"],
                                               "stop": then["stop"], "must": then["must"]}} if then else {})}

@@ -86,17 +86,34 @@ def squabbit_holes(tournament: dict[str, Any], rounds: list[dict[str, Any]], car
     """Each team's net to par hole by hole in a league week, from its players' Squabbit rounds the way
     the leaderboard scores them (handicap.team_holes): league team -> {hole number: net}. `rounds`:
     the league's player rounds (any week's); `card`: the week's (handicap.week_card). A team whose
-    rounds can't be scored is left out."""
+    rounds can't be scored (one short of a score on a hole it played: its `numHoles`, else the card's; or
+    its players' on different holes, or one's round missing) is left out."""
     from .handicap import _format, team_holes, tournament_handicaps
 
     fmt = _format(tournament)
     tid = tournament.get("id") or tournament.get("_id")
-    by_user = {r["userId"]: r for r in rounds if r.get("tournamentId") == tid and r.get("userId")}
+    by_user: dict[str, list[dict[str, Any]]] = {}
+    for r in rounds:
+        if r.get("tournamentId") == tid and r.get("userId"):
+            by_user.setdefault(r["userId"], []).append(r)
     out: dict[str, dict[int, int]] = {}
     for team in (fmt.get("teams") or {}).values():
-        members = [by_user[u] for u in team.get("userIds") or [] if u in by_user]
-        if not members:
+        # (one round for each of its players, as from_squabbit's: a player's missing, no telling)
+        users = team.get("userIds") or []
+        members = [by_user[u][0] for u in users if len(by_user.get(u, ())) == 1]
+        if not members or len(members) != len(users):
             continue
+        counts = [m["numHoles"] if isinstance(m.get("numHoles"), int) else card.get("holes") for m in members]
+        # (18 holes: every one, wherever it started)
+        played = [_posted_holes({**m, "numHoles": n, **({"startingHole": 1} if n == 18 else {})}, card)
+                  for m, n in zip(members, counts) if isinstance(n, int)]
+        scored = {frozenset(h for h, v in (m.get("holeScoresV2") or {}).items() if v is not None) for m in members}
+        if None in played or len(scored) > 1:
+            continue   # (a round short of a score on a hole it played, or partners on other holes: not scored)
+        # A blank slot on a hole a round didn't play (the other nine) isn't a score (_posted_net's); where
+        # its holes aren't known, it's left to fail team_holes, as ever.
+        members = [{**m, "holeScoresV2": {h: v for h, v in (m.get("holeScoresV2") or {}).items() if v is not None}}
+                   if isinstance(n, int) else m for m, n in zip(members, counts)]
         try:
             holes = team_holes(card, tournament_handicaps(tournament, members), fmt.get("formatType"))
         except (KeyError, TypeError, ValueError, IndexError):
