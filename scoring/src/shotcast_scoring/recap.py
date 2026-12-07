@@ -63,8 +63,9 @@ def week_facts(board: Board, week: int, today: str) -> dict[str, Any]:
         pts = place_points(pos, nets.count(e.net), board.points_table) if board.points_table else None
         rows.append({"team": e.team, "name": lg.team_name(e.team), "players": lg.team_players.get(e.team, []),
                      "net": e.net, "place": pos, "tied": tied, "points": None if pts is None else round(pts, 2)})
-    table, _ = board.standings(today)
-    before, _ = Board({w: v for w, v in board.weeks.items() if w != week}, lg, board.points_table).standings(today)
+    # As the week left them: a later week (one due the same day) isn't in it yet.
+    table, _ = Board({w: v for w, v in board.weeks.items() if w <= week}, lg, board.points_table, board.flights).standings(today)
+    before, _ = Board({w: v for w, v in board.weeks.items() if w < week}, lg, board.points_table, board.flights).standings(today)
     was = {t: pl for t, _, pl in before}
     standings = [{"team": t, "name": lg.team_name(t), "points": round(p, 2), "place": pl, "was": was.get(t)}
                  for t, p, pl in table]

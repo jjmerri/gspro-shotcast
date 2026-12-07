@@ -1216,9 +1216,7 @@ function renderHome() {
   const pickHint = me ? "" : `<p class="sub">Pick yourself in the “Everyone” menu at the top to see your own numbers here and on every tab.</p>`;
   const lg = state.league, at = lg ? leagueDate(lg) : null;
   const league = lg ? at.weeks.map(weekCard).join("") + ctpCard(at.weeks) + standingsCard(lg.standings) : "";
-  const recaps = at ? recapList().filter(([, r]) => at.weeks.some(w => w.week === r.week && (!at.date || !r.end_date || r.end_date === at.date))) : [];
-  const latest = recapList()[0], recap = recaps.length ? `<p>${recaps.map(([k, r]) => recapBtn(k, r)).join(" · ")}</p>`
-    : latest ? `<p>${recapBtn(latest[0], latest[1])}</p>` : "";
+  const recap = weekRecaps(at);
   return `<div class="home"><h2>${meTitle("Home")}</h2>${newsCard()}${pickHint}${cards.length ? `<div class="cards">${cards.join("")}</div>` : ""}
     ${league ? `<h2>League <span class="sub">from Squabbit and the sim · updated ${esc(when(lg.updated * 1000, { weekday: "short", hour: "numeric", minute: "2-digit" }))}</span></h2>${leagueNav(lg, at)}${recap}<div class="league">${league}</div>` : ""}
     <h2>${me ? "Their latest rounds" : "Latest rounds"}</h2>${recent}
@@ -2497,6 +2495,11 @@ function reelPart() {
 // A league week's recap (recap.py): newest first, each a button to its own player.
 const recapList = () => Object.entries(state.recaps || {}).sort((a, b) => String(b[1].end_date || "").localeCompare(String(a[1].end_date || "")) || (b[1].week - a[1].week));
 const recapBtn = (k, r, label) => `<button class="link" data-recap="${esc(k)}" title="The week told by the booth over its best moments">${label || `▶ Week ${esc(r.week)} recap`}</button>`;
+// The recaps of the league date shown (leagueDate), none for a date without one yet.
+const weekRecaps = at => {
+  const list = at ? recapList().filter(([, r]) => at.weeks.some(w => w.week === r.week && (!at.date || !r.end_date || r.end_date === at.date))) : [];
+  return list.length ? `<p>${list.map(([k, r]) => recapBtn(k, r)).join(" · ")}</p>` : "";
+};
 function recapPart() {
   const id = state.vod && state.vod.recap, x = id && state.recaps && state.recaps[id], list = recapList();
   const head = x ? `<h2>Week ${esc(x.week)} recap <span class="sub">${[x.course, x.end_date].filter(Boolean).map(esc).join(" · ")}</span></h2><div id="liveslot"></div>
