@@ -44,6 +44,7 @@ A run that starts counts afresh: a round waits out its quiet again, and a retry 
 from __future__ import annotations
 
 import base64
+import functools
 import gzip
 import hashlib
 import io
@@ -52,6 +53,7 @@ import re
 import logging
 import secrets
 import sqlite3
+import subprocess
 import time
 from time import monotonic as _monotonic
 from collections.abc import Iterator
@@ -676,10 +678,24 @@ def _backoff(db: sqlite3.Connection, uuid: str, pace: Pace, error: str, refused:
     return again
 
 
+@functools.cache
 def _version() -> str:
+    """The running app's version; a source checkout's (whose package version stays put across
+    `git pull`) gets its commit too, so an update there also resets refusals."""
     from .updater import current_version
 
-    return current_version()
+    version = current_version()
+    root = Path(__file__).resolve().parent.parent
+    if (root / ".git").exists():
+        try:
+            rev = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True,
+                                 text=True, timeout=5,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            rev = ""
+        if rev:
+            version += "+" + rev
+    return version
 
 
 def retry_refused(db_path: str) -> int:

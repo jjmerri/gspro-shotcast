@@ -293,6 +293,7 @@ class Mirror:
         self._deadline: str | None = None     # from league(): the league round's week's deadline
         self._week_sent: bytes | None = None
         self._stop = threading.Event()
+        self.writes = 0   # S3 writes that worked: a pass that made none doesn't end an upload failure streak
         self._thread: threading.Thread | None = None
 
     # -- S3
@@ -301,12 +302,14 @@ class Mirror:
             return
         self.client.put_object(Bucket=self.bucket, Key=self.root + key, Body=body, CacheControl=cache,
                                ContentType=TYPES.get(Path(key).suffix, "application/octet-stream"))
+        self.writes += 1
 
     def _delete(self, keys: list[str]) -> None:
         if not self.bucket:
             return
         for i in range(0, len(keys), 1000):
             self.client.delete_objects(Bucket=self.bucket, Delete={"Objects": [{"Key": k} for k in keys[i:i + 1000]]})
+        self.writes += 1
 
     def _status(self, live: bool) -> None:
         body = {"live": live, "session": self.session, "since": self.since, "at": round(self.clock())} \
@@ -749,11 +752,12 @@ class Mirror:
                     break   # nothing to lose: stream anyway
                 # Kept streams: not until it works, or the first new stream would overwrite the record
                 # of the week's (and of one a crash cut off) and the next start would delete them.
-                if self._stop.wait(wait):
+                if self._backoff(wait, interval):
                     return
                 wait = min(self.retry_max, wait * 2)
         failed, told = 0, 0.0
         while not self._stop.wait(interval):
+            writes = self.writes
             try:
                 self.step()
             except Exception as e:
@@ -766,7 +770,7 @@ class Mirror:
                     log.warning("Live stream upload still failing (%d tries): %s", failed, e)
                 self._stop.wait(self.upload_retry)
                 continue
-            if failed:
+            if failed and self.writes > writes:
                 log.info("Live stream upload working again after %d failed tries", failed)
                 failed = 0
         if self.session:   # here, not in close(): only this thread touches the session
@@ -774,6 +778,23 @@ class Mirror:
                 self._end(clean_local=False)
             except Exception:
                 log.exception("Live stream: going off air failed")
+
+    def _backoff(self, wait: float, interval: float) -> bool:
+        """Waits `wait` seconds before clear() is tried again, or only `upload_retry` once OBS is
+        writing a stream: its short playlist drops segments meanwhile. True if stopped."""
+        start = time.monotonic()
+        while True:
+            if self._stop.wait(interval):
+                return True
+            waited = time.monotonic() - start
+            if waited >= wait or (waited >= self.upload_retry and self._fresh()):
+                return False
+
+    def _fresh(self) -> bool:
+        try:
+            return self.clock() - (self.folder / self.playlist).stat().st_mtime <= self.stale
+        except OSError:
+            return False
 
     def close(self) -> None:
         self._stop.set()
