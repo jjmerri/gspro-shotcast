@@ -4,6 +4,11 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.194
+
+### Stats page
+- Pick yards or meters and mph or km/h in the menu at the top of the stats page; your browser remembers it. Drives, carries, putts, the hole replays and course lengths all follow it.
+
 ## 0.1.192
 
 ### Stats page
