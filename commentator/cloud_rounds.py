@@ -63,8 +63,10 @@ from pathlib import Path
 from typing import Any
 
 from shotcast_scoring import replay
+from shotcast_scoring.handicap import TEAM_BALL
 
 from . import cloud_league
+from .stored_stats import _hole, _missing_between
 
 
 log = logging.getLogger(__name__)
@@ -518,7 +520,7 @@ def body(db: sqlite3.Connection, uuid: str, unanswered: bool = False) -> tuple[d
                              holes=("scores", "hole_pars"), dates=("date",)) | {"side_id": side_of[c["side"]]}
                        for c in cards if c["side"] in side_of],
         "player_rounds": [_wire(p, "id", "session_id", "round_uuid", "player", "excluded", flags=_CARD_FLAGS,
-                                holes=("scores", "hole_pars")) for p in players],
+                                holes=("scores", "hole_pars")) | {"penalties": _penalties(p, shots)} for p in players],
         "week_results": [_wire(w, "id", "round_id", holes=("holes",))
                          | ({"side_id": side_of[card_side[w["round_id"]]]} if card_side.get(w["round_id"]) in side_of
                             else {}) for w in weeks],
@@ -527,6 +529,26 @@ def body(db: sqlite3.Connection, uuid: str, unanswered: bool = False) -> tuple[d
         "course_card": _course_card(tees, folder["folder"] if folder else None, lengths),
         "hole_layouts": _hole_layouts(layouts, shots, until),
     }, rec["gen"]
+
+
+def _penalties(card: dict[str, Any], shots: list[dict[str, Any]]) -> int | None:
+    """A player's penalty strokes, as the booth counts a side's (Round.side_stats): the gaps in their
+    ball's stroke numbers on a hole, but not a gap that's a stroke the record lacks (_missing_between).
+    The store keeps no player's own count. None in a one-ball format, whose strokes are the team's."""
+    if card["fmt"] in TEAM_BALL:
+        return None
+    mine = [s for s in shots if not s["mulligan"] and s["outcome"] != "gimme" and s["shot_number"]
+            and (s["slot_id"] == card["slot_id"] if card["slot_id"] else s["player"] == card["player"])]
+    by_hole: dict[int, list[dict[str, Any]]] = {}
+    for s in mine:
+        if (number := _hole(s["hole"])[0]) is not None:
+            by_hole.setdefault(number, []).append(s)
+    count = 0
+    for rows in by_hole.values():
+        rows.sort(key=lambda r: r["shot_number"])
+        count += sum(b["shot_number"] - a["shot_number"] - 1 for a, b in zip(rows, rows[1:])
+                     if b["shot_number"] - a["shot_number"] > 1 and not _missing_between(a, b))
+    return count
 
 
 def _point(x: Any, z: Any) -> list[float] | None:
