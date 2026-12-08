@@ -273,6 +273,67 @@ def test_a_flight_scored_gross_is_played_and_talked_of_in_gross(tmp_path):
     assert lg.gross("Aces", "wk_1") and not lg.gross("Birdies", "wk_1")
     # With it, the pack's (the week as the server scores it: a closed week keeps its flights' scoring).
     assert not cloud_league.CloudLeague(L1, s, pack(s, gross=[[0] * 4, [0] * 4])).gross("Aces", "wk_1")
+    # Only a 0 or 1 is its word: a blank cell is the setup's, and a column with anything else isn't read.
+    assert cloud_league.CloudLeague(L1, s, pack(s, gross=[[None] * 4, [None] * 4])).gross("Aces", "wk_1")
+    for bad in ([[0] * 4, [0, 0, 0, "1"]], [[0] * 4, [False] * 4], [[0] * 4, [2] * 4], [None, None], "0"):
+        assert cloud_league.CloudLeague(L1, s, pack(s, gross=bad)).gross("Aces", "wk_1"), bad
+        assert not cloud_league.CloudLeague(L1, setup(), pack(setup(), gross=bad)).gross("Aces", "wk_1"), bad
+
+
+def test_a_round_of_a_gross_and_a_net_flight_says_each_is_judged_its_own_way(tmp_path):
+    from commentator.hud import Scorecard
+    from commentator.prompts import closer_prompt
+
+    e = paired(tmp_path, gross=[[0, 0, 0, 0], [0, 0, 0, 1]])
+    # (two teams' players on the tee: the pick refuses it, but a round can still hold them)
+    entry, _ = e._pick_round(["MikeD", "Sarah"], "Pebble Beach")
+    r = e._build_round(["MikeD", "Bea"], "Pebble Beach", entry, True)
+    e._start_round(r)
+    assert [s.strokes for s in r.sides] != [0, 0] and not r.all_gross
+    opener = " ".join(r.opening_facts({}, None, None))
+    assert "a round is judged on the net score" not in opener
+    assert "Birdies plays in a flight scored gross" in opener and "Aces is judged on the net score" in opener
+    r.apply_scorecard(Scorecard(holes=[1, 2], par={1: 4, 2: 4}, scores={"MikeD": {1: 4, 2: 4}, "Bea": {1: 4, 2: 4}}))
+    assert r.standing_fact(2).startswith("On the card (net or gross, as each team's flight is scored) after 2")
+    # The booth judges each team its own way, the closer too.
+    assert "flight scored gross: judge its score on the gross" in e._system_of(r).replace("\n", " ")
+    assert "is scored gross (its flight is) is judged on its gross" in closer_prompt(facts=[], recent_lines=[])[0]
+
+
+def test_a_round_scored_gross_is_kept_with_no_net(tmp_path):
+    from commentator.hud import Scorecard
+
+    e = paired(tmp_path, gross=[[0, 0, 0, 0], [1, 1, 1, 0]])
+    r = league_round(e)
+    holes = list(range(1, r.holes + 1))
+    r.apply_scorecard(Scorecard(holes=holes, par={h: 4 for h in holes},
+                                scores={"MikeD": {h: 5 for h in holes}, "Sarah": {h: 4 for h in holes}}))
+    r.seq = r.holes
+    e._record_round_stats(r, "test")
+    rows = e.store.db.execute("SELECT gross, net_to_par, nine_net_to_par FROM rounds ORDER BY id").fetchall()
+    assert [tuple(x) for x in rows] == [(45, None, None), (36, None, None)]
+    # Not one of the season's net rounds, so no net average or best comes of it.
+    e.store.session_id += 1
+    season = e.store.season_rounds(r.sides[0].key)
+    assert (season["rounds"], season["net_rounds"], season["avg_net_to_par"]) == (1, 0, None)
+
+
+def test_posted_scores_are_said_as_the_pack_they_came_from_scores_them(tmp_path):
+    e = paired(tmp_path)
+    r = league_round(e)
+    r.team_net = lambda team: (-1, r.holes - 3) if team == "Aces" else None
+    # A pack mid-round: the A flight is scored gross now. Its posted scores are gross; Aces' round, begun
+    # net, isn't measured against them.
+    s = setup()
+    keep(tmp_path, {L1: s}, {L1: pack(s, gross=[[0] * 4, [1, 1, 1, 0]]) | {"generation": 2}})
+    facts = e._net_stakes(r, "Mike", 3)
+    assert "Aces are net 1 under par through 6 holes." in facts
+    assert "The best week 2 score posted in the A flight: Duffers at gross 4 under par." in facts
+    assert not any("behind Duffers" in f or "ahead of Duffers" in f for f in facts)
+    assert "Duffers have the best at gross 4 under par" in " ".join(e._league_facts(r))
+    r.team_net = lambda team: (-1, r.holes) if team == "Aces" else None
+    closer = " ".join(e._cloud_week_facts(r, closing=True))
+    assert "finish week 2 at net 1 under par (the league's results page" in closer and "for the week" not in closer
 
 
 def test_the_stakes_late_on_name_the_best_posted_in_the_teams_flight(tmp_path):

@@ -1309,12 +1309,16 @@ class Round:
         if self.is_league and self.all_gross:
             facts.append("This round is in a flight scored gross: no handicap strokes, a round is judged on the "
                          "gross score. Don't mention handicaps or net scores.")
+        elif gross := [s.label for s in self.sides if self.is_league and self.gross_side(s)]:
+            net = [s.label for s in self.sides if not self.gross_side(s)]
+            facts.append(f"This is a handicap league, but its flights are scored differently: {_join(net)} "
+                         f"{'is' if len(net) == 1 else 'are'} judged on the net score (gross minus handicap strokes), "
+                         f"so a big gross number can still be a good round; {_join(gross)} "
+                         f"play{'s' if len(gross) == 1 else ''} in a flight scored gross: no handicap strokes, judged "
+                         "on the gross score.")
         elif self.is_league:
             facts.append("This is a handicap league: a round is judged on the net score (gross minus handicap "
                          "strokes), so a big gross number can still be a good round.")
-            if gross := [s.label for s in self.sides if self.gross_side(s)]:
-                facts.append(f"{_join(gross)} play{'s' if len(gross) == 1 else ''} in a flight scored gross: no "
-                             "handicap strokes, judged on the gross score.")
         guessed = self.teams_guessed()
         if guessed:
             facts.append("This scramble's teams aren't known yet: GSPro pairs the players after everyone's first "
@@ -1490,7 +1494,7 @@ class Round:
         before, now = leaders(through - 2), leaders(through - 1)
         if set(before) == set(now):
             return []
-        card = f"on the card ({'net' if net and not self.all_gross else 'gross'})" if self.is_league else "on the card"
+        card = f"on the card ({self._card_word(net)})" if self.is_league else "on the card"
         was = (f"{names[before[0]]} led alone" if len(before) == 1
                else f"{_join([names[c] for c in before])} were tied for the lead")
         if len(now) == 1:
@@ -1515,7 +1519,7 @@ class Round:
         now = [t[through - 1] for t in totals]
         low = min(now)
         leads = [names[c] for c, v in enumerate(now) if v == low]
-        card = f" ({'net' if net and not self.all_gross else 'gross'})" if self.is_league else ""
+        card = f" ({self._card_word(net)})" if self.is_league else ""
         n = f"{through} hole{'s' if through != 1 else ''}"
         # Who's behind, and by how many, named: given only the leader, a line had the leader "one behind".
         back = "".join(f"; {names[c]} is {v - low} back" for c, v in sorted(enumerate(now), key=lambda x: x[1])
@@ -1524,6 +1528,12 @@ class Round:
             return f"On the card{card} after {n}: {_join(leads)} are tied for the lead{back}."
         margin = min(v for v in now if v != low) - low
         return f"On the card{card} after {n}: {leads[0]} leads by {margin} shot{'s' if margin != 1 else ''}{back}."
+
+    def _card_word(self, net: bool) -> str:
+        """How the card's league totals are scored: net, gross, or each side as its flight is."""
+        if not net or self.all_gross:
+            return "gross"
+        return "net or gross, as each team's flight is scored" if any(map(self.gross_side, self.sides)) else "net"
 
     def _running_totals(self, through: int, extra: tuple[str, int, int] | None = None):
         """(competitor names, each one's running total after holes 1..through, net or not), or None

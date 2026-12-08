@@ -128,7 +128,11 @@ file by hand.
 - **Gross flights.** A Shotcast Cloud league can score a flight gross (its setup's flight
   `scoring: gross`; the pack's `weeks.gross` says which teams are, week by week). Such a team gets
   no handicap strokes, and the booth talks of its scores, the week board and the stakes in gross,
-  without the "handicap league" line. A league file has no gross flights.
+  without the "handicap league" line; a round with teams of both kinds says which is which. Its
+  round is kept with no net score, so it isn't one of the player's or team's net rounds. Posted
+  scores are said as the pack they came from scores them; a team whose flight changed scoring
+  mid-round isn't measured against them. The pack's `weeks.gross` cells are 0 or 1 (a blank one is
+  the setup's word; a column with anything else isn't read). A league file has no gross flights.
 - **Squabbit week cards.** `python -m commentator squabbit --cards` saves each league week's
   Squabbit card to `data/squabbit_cards.json` (beside the league file, gitignored): the tee's
   rating and slope, par and stroke index for that tee, and the format's handicap settings. A league

@@ -240,13 +240,17 @@ class CloudLeague(League):
 
     def gross(self, team: str | None, week_id: str | None = None) -> bool:
         """`team` is scored gross for the week (`week_id`, else the decided one): the pack's word (the
-        flight it plays the week in, as the server scores it), else its flight's in the setup now."""
+        flight it plays the week in, as the server scores it), else its flight's in the setup now. The
+        pack's word is a 0 or 1; a column with anything else in it isn't read at all."""
         if not team:
             return False
         at, t = self._weeks.get(week_id or self.week_id or ""), self._teams.get(self.team_ids.get(team, ""))
-        rows = (((self.pack or {}).get("weeks") or {}).get("gross") or [])
-        if at is not None and t is not None and at < len(rows) and isinstance(rows[at], list) and t < len(rows[at]):
-            return bool(rows[at][t])
+        rows = ((self.pack or {}).get("weeks") or {}).get("gross")
+        ok = isinstance(rows, list) and all(
+            isinstance(r, list) and all(c is None or (type(c) is int and c in (0, 1)) for c in r) for r in rows)
+        if ok and at is not None and t is not None and at < len(rows) and t < len(rows[at]) \
+                and rows[at][t] is not None:
+            return rows[at][t] == 1
         return (self.flight(team) or ("",))[0] in self._gross_flights
 
     def listed(self, uuid: str) -> bool:

@@ -729,10 +729,11 @@ class FactsMixin:
             if t and t != team and (o := r.team_net(t)):
                 facts.append(f"{self.league.team_name(t)} are {kind(t)} {to_par(o[0])} through {o[1]} holes.")
         if (others := self._week_others(r, team)):
-            best = self.league.team_name(others[0].team)
+            best, posted = self.league.team_name(others[0].team), self._posted_word(r)
             facts.append(f"The best week {r.schedule.get('week')} score posted{self._posted_on(r, team)}: "
-                         f"{best} at {kind(others[0].team)} {to_par(others[0].net)}.")
-            if tn[1] + holes_left == r.holes:   # the card is current, so "the last N holes" is exact
+                         f"{best} at {posted(others[0].team)} {to_par(others[0].net)}.")
+            # (a gap only between scores of one kind: not if the team's flight changed it mid-round)
+            if tn[1] + holes_left == r.holes and posted(others[0].team) == kind(team):
                 facts.append(_week_gap_fact(self.league.team_name(team), tn[0], best, others[0].net, holes_left,
                                             kind(team)))
         if (cf := self._closing_fact(side)):
