@@ -63,8 +63,10 @@ from pathlib import Path
 from typing import Any
 
 from shotcast_scoring import replay
+from shotcast_scoring.handicap import TEAM_BALL
 
 from . import cloud_league
+from .stored_stats import _hole
 
 
 log = logging.getLogger(__name__)
@@ -518,7 +520,7 @@ def body(db: sqlite3.Connection, uuid: str, unanswered: bool = False) -> tuple[d
                              holes=("scores", "hole_pars"), dates=("date",)) | {"side_id": side_of[c["side"]]}
                        for c in cards if c["side"] in side_of],
         "player_rounds": [_wire(p, "id", "session_id", "round_uuid", "player", "excluded", flags=_CARD_FLAGS,
-                                holes=("scores", "hole_pars")) for p in players],
+                                holes=("scores", "hole_pars")) | {"penalties": _penalties(p, shots)} for p in players],
         "week_results": [_wire(w, "id", "round_id", holes=("holes",))
                          | ({"side_id": side_of[card_side[w["round_id"]]]} if card_side.get(w["round_id"]) in side_of
                             else {}) for w in weeks],
@@ -527,6 +529,42 @@ def body(db: sqlite3.Connection, uuid: str, unanswered: bool = False) -> tuple[d
         "course_card": _course_card(tees, folder["folder"] if folder else None, lengths),
         "hole_layouts": _hole_layouts(layouts, shots, until),
     }, rec["gen"]
+
+
+def _penalties(card: dict[str, Any], shots: list[dict[str, Any]]) -> int | None:
+    """A player's penalty strokes, as the booth counts a side's (Round.side_stats): the gaps in their
+    ball's stroke numbers on the holes their card scored, but not a gap that's a stroke the record
+    lacks (one next to the green). The store keeps no player's own count. None when their strokes are
+    a team's ball (a one-ball format, or GSPro's copied team scores) or the card scored no hole; a hole
+    with a stroke whose number wasn't read, read twice or past its score isn't counted (which stroke
+    is missing isn't known)."""
+    mine = [s for s in shots
+            if (s["slot_id"] == card["slot_id"] if card["slot_id"] else s["player"] == card["player"])]
+    scored = _holes(card["scores"])
+    if card["fmt"] in TEAM_BALL or any(s["shared_ball"] for s in mine) or not scored:
+        return None
+    by_hole: dict[int, list[dict[str, Any]]] = {}
+    for s in mine:
+        if not s["mulligan"] and s["outcome"] != "gimme" and (number := _hole(s["hole"])[0]) is not None \
+                and str(number) in scored:
+            by_hole.setdefault(number, []).append(s)
+    count = 0
+    for number, rows in by_hole.items():
+        numbers = [r["shot_number"] for r in rows]
+        # (a stroke past the hole's score: one misread, from another hole)
+        if not all(numbers) or len(set(numbers)) < len(numbers) or max(numbers) > scored[str(number)]:
+            continue
+        rows.sort(key=lambda r: r["shot_number"])
+        count += sum(b["shot_number"] - a["shot_number"] - 1 for a, b in zip(rows, rows[1:])
+                     if b["shot_number"] - a["shot_number"] > 1 and not _lacks_one(a, b))
+    return count
+
+
+def _lacks_one(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """A gap between two strokes that's one the record lacks, not a penalty (_missing_between), by
+    their lies where known: a putter off the green (from the fringe into water) can be a penalty."""
+    return (a["lie_after"] == "green" if a["lie_after"] else bool(a["is_putt"])) \
+        or (b["lie_before"] == "green" if b["lie_before"] else bool(b["is_putt"]))
 
 
 def _point(x: Any, z: Any) -> list[float] | None:

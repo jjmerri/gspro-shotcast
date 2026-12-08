@@ -1185,3 +1185,49 @@ def test_a_source_checkout_s_version_has_its_commit(monkeypatch, tmp_path):
         raise FileNotFoundError("git")
     monkeypatch.setattr(subprocess, "run", no_git)
     assert cloud_rounds._version.__wrapped__() == "0.1.0"
+
+
+def test_each_players_card_carries_their_own_penalty_strokes(tmp_path, api):
+    """The store keeps no player's own penalty count, so the body works it out as the booth counts a
+    side's: a gap in a ball's stroke numbers on a scored hole (an OB re-tee, a drop from water, a putt
+    from the fringe into it), but not a gap next to the green (a stroke the record lacks), a mulligan's,
+    one on a hole left unfinished or one whose strokes weren't all read. A team ball's card has none."""
+    cfg, s, cl = _booth(tmp_path, api)
+    u = s.begin_round("r1", course="Pebble", players={"Ann": None, "Bo": None, "Cy": None})
+    strokes = [("Ann", "Hole 1", 1, "tee", "fairway", 0, 0), ("Ann", "Hole 1", 3, "tee", "fairway", 0, 0),  # OB
+               ("Ann", "Hole 2", 1, "tee", "rough", 0, 0), ("Ann", "Hole 2", 2, "rough", "rough", 1, 0),  # mulligan
+               ("Ann", "Hole 2", 2, "rough", "green", 0, 0), ("Ann", "Hole 2", 4, "green", None, 0, 1),   # lacks one
+               ("Ann", "Hole 3", 1, "tee", "fringe", 0, 0), ("Ann", "Hole 3", 2, "fringe", "water", 0, 1),
+               ("Ann", "Hole 3", 4, "rough", "green", 0, 0),                                       # putt into water
+               ("Ann", "Hole 4", 1, "tee", "rough", 0, 0), ("Ann", "Hole 4", None, "rough", "rough", 0, 0),
+               ("Ann", "Hole 4", 3, "rough", "green", 0, 0),                                         # unread
+               ("Ann", "Hole 5", 1, "tee", "rough", 0, 0), ("Ann", "Hole 5", 3, "tee", "rough", 0, 0),  # unfinished
+               ("Bo", "Hole 1", 1, "tee", "fairway", 0, 0), ("Bo", "Hole 1", 2, "fairway", "fairway", 0, 0),
+               ("Bo", "Hole 1", 4, "fairway", "green", 0, 0),                                       # water
+               ("Cy", "Hole 1", 1, "tee", "fairway", 0, 0), ("Cy", "Hole 1", 3, "fairway", "green", 0, 0)]
+    for at, (who, hole, n, before, after, mull, putt) in enumerate(strokes, 1):
+        sid = _hit(s, who, at)
+        s.db.execute("UPDATE shots SET hole = ?, shot_number = ?, lie_before = ?, lie_after = ?, mulligan = ?,"
+                     " is_putt = ?, shared_ball = ? WHERE id = ?",
+                     (hole, n, before, after, mull, putt, int(who == "Cy"), sid))
+    s.end_round(u, complete=False)
+    cards = {"Ann": '{"1": 4, "2": 4, "3": 5, "4": 4}', "Bo": '{"1": 4}', "Cy": '{"1": 3}'}
+    for name, scores in cards.items():
+        s.db.execute("INSERT INTO player_rounds (session_id, ended_at, round_uuid, player, slot_id, fmt, scores)"
+                     " VALUES (?, 9, ?, ?, (SELECT slot_id FROM round_slots WHERE round_uuid = ? AND name = ?), ?, ?)",
+                     (s.session_id, u, name, u, name, "scramble" if name == "Bo" else None, scores))
+    s.db.commit()
+    slot = {r[0]: r[1] for r in s.db.execute("SELECT name, slot_id FROM round_slots WHERE round_uuid = ?", (u,))}
+
+    def penalties():
+        return {n: c["penalties"] for n in slot for c in cloud_rounds.body(s.db, u)[0]["player_rounds"]
+                if c["slot_id"] == slot[n]}
+    assert penalties() == {"Ann": 2, "Bo": None, "Cy": None}
+    s.db.execute("UPDATE player_rounds SET fmt = NULL WHERE player = 'Bo'")
+    s.db.commit()
+    assert penalties()["Bo"] == 1
+    # a stroke read past the hole's score (misread, from another hole), or a card with no hole scored
+    s.db.execute("UPDATE player_rounds SET scores = '{\"1\": 3}' WHERE player = 'Bo'")
+    s.db.execute("UPDATE player_rounds SET scores = '{}' WHERE player = 'Ann'")
+    s.db.commit()
+    assert penalties() == {"Ann": None, "Bo": 0, "Cy": None}
