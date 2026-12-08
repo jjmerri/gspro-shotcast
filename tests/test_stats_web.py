@@ -704,19 +704,22 @@ def test_the_pages_units_show_yards_or_metres_and_mph_or_kmh_as_the_viewer_picke
     show = """console.log(JSON.stringify([dist(152), dist(12.4), dist(null), dist(245.6, 0), feet(12), feet(40),
       feet(null), feetRange("3-6 ft"), feetRange("20+ ft"), speed(2), speed(101.2), gimme(2.5), gimme(3),
       unitsKey(), saved, unitText("Bo holes out from 64 yd for par"), unitText("Ann stuffs it to 3 ft from 152 yd"),
-      unitText("Holed out from ? yd (rough, 8i)"), unitText("Eagle 3 on the par-5 4th")]));"""
+      unitText("Holed out from ? yd (rough, 8i)"), unitText("Eagle 3 on the par-5 4th"),
+      unitText("6 ft Under splits the fairway, 250 yd, and 6 ft Under holes a 12 ft putt")]));"""
     run = lambda stored, then="": json.loads(subprocess.run(
         [node], input=_units_js(page, stored) + then + show, capture_output=True, encoding="utf-8", check=True).stdout)
     # Nothing picked: yards, feet and mph, as the stats have them.
     assert run({}) == ["152 yd", "12.4 yd", "–", "246 yd", "12 ft", "40 ft", "–", "3-6 ft", "20+ ft", "2 mph", "101 mph",
                        "2.5 ft", "3 ft", "yd,mph", {}, "Bo holes out from 64 yd for par",
-                       "Ann stuffs it to 3 ft from 152 yd", "Holed out from ? yd (rough, 8i)", "Eagle 3 on the par-5 4th"]
+                       "Ann stuffs it to 3 ft from 152 yd", "Holed out from ? yd (rough, 8i)", "Eagle 3 on the par-5 4th",
+                       "6 ft Under splits the fairway, 250 yd, and 6 ft Under holes a 12 ft putt"]
     # Remembered on the device: metres and km/h.
     assert run({"shotcast.dist": "m", "shotcast.speed": "kmh"}) == [
         "139 m", "11.3 m", "–", "225 m", "3.7 m", "12 m", "–", "0.9-1.8 m", "6.1+ m", "3 km/h", "163 km/h",
         "0.76 m", "0.91 m", "m,kmh",
         {"shotcast.dist": "m", "shotcast.speed": "kmh"}, "Bo holes out from 59 m for par",
-        "Ann stuffs it to 0.9 m from 139 m", "Holed out from ? m (rough, 8i)", "Eagle 3 on the par-5 4th"]
+        "Ann stuffs it to 0.9 m from 139 m", "Holed out from ? m (rough, 8i)", "Eagle 3 on the par-5 4th",
+        "6 ft Under splits the fairway, 229 m, and 6 ft Under holes a 3.7 m putt"]
     # Picked in the menu: saved for next time, and back to yards forgets it.
     assert run({}, "setUnits('m,mph');")[13:15] == ["m,mph", {"shotcast.dist": "m"}]
     assert run({"shotcast.dist": "m"}, "setUnits('yd,kmh');")[13:15] == ["yd,kmh", {"shotcast.speed": "kmh"}]
