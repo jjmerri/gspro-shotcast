@@ -453,17 +453,19 @@ def _rate_words(hits: int, total: int) -> str:
     return f"almost {words}" if frac in (0.0, 1.0) else f"about {words}"
 
 
-def _week_gap_fact(team: str, net: int, leader: str, best: int, holes_left: int) -> str:
-    """Where a team stands against the week's best posted net with holes to play, and what it takes."""
+def _week_gap_fact(team: str, net: int, leader: str, best: int, holes_left: int, kind: str = "net") -> str:
+    """Where a team stands against the week's best posted net with holes to play, and what it takes.
+    `kind`: "gross" for a team in a flight scored gross."""
     last = "the last hole" if holes_left == 1 else f"the last {holes_left} holes"
     gap = net - best
     if gap > 0:
-        return (f"{team} are {gap} shot{'s' if gap != 1 else ''} behind {leader}: net {to_par(-gap)} over {last} "
-                f"ties them, net {to_par(-gap - 1)} beats them.")
+        return (f"{team} are {gap} shot{'s' if gap != 1 else ''} behind {leader}: {kind} {to_par(-gap)} over {last} "
+                f"ties them, {kind} {to_par(-gap - 1)} beats them.")
     if gap == 0:
-        return f"{team} are level with {leader}: net under par over {last} puts them ahead, net par keeps it tied."
-    return (f"{team} are {-gap} shot{'s' if gap != -1 else ''} ahead of {leader}: net {to_par(-gap - 1)} or better "
-            f"over {last} keeps them in front, net {to_par(-gap)} ties.")
+        return (f"{team} are level with {leader}: {kind} under par over {last} puts them ahead, {kind} par keeps "
+                "it tied.")
+    return (f"{team} are {-gap} shot{'s' if gap != -1 else ''} ahead of {leader}: {kind} {to_par(-gap - 1)} or "
+            f"better over {last} keeps them in front, {kind} {to_par(-gap)} ties.")
 
 
 def _distance_text(yards: float) -> str:

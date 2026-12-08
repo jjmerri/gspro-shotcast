@@ -58,7 +58,7 @@ TEAMS = ["tm_a", "tm_d", "tm_h", "tm_b"]
 
 
 def pack(s, net=None, flight=None, closed=(0, 0), played=None, talk=True, ctp=None, drive=None, holes=None,
-         rounds=None, trimmed=False, flight_names=None):
+         rounds=None, trimmed=False, flight_names=None, gross=None):
     out = {
         "v": 1, "league": L1, "generation": 1, "revision": 1, "built_at": "2026-11-28T00:00:00Z",
         "timezone": None, "season_start": day(-20), "teams": TEAMS,
@@ -68,6 +68,8 @@ def pack(s, net=None, flight=None, closed=(0, 0), played=None, talk=True, ctp=No
         "handicaps": {"wk_1": {f"p_{p}": 10.0 for p in ("mike", "sarah", "tony", "priya", "hal", "ida", "bea", "bo")}},
         "rounds": rounds or {"id": [], "week": [], "counted": [], "drive": []}, "trimmed": trimmed,
     }
+    if gross is not None:
+        out["weeks"]["gross"] = gross
     if talk:
         out["weeks"]["net"] = net if net is not None else [[-3, -1, -1, 2], [None, -4, -2, -6]]
         out["weeks"]["flight"] = flight if flight is not None else [["fl_a", "fl_a", "fl_a", "fl_b"],
@@ -248,6 +250,29 @@ def test_the_closer_places_the_teams_net_in_its_flight_and_measures_tonights_ctp
     assert "By the booth's count Aces finish week 2 at net 3 under par. Against the 2 other teams in the A flight with " \
            "a week 2 score so far, that would be 2nd for the week (the league's results page posts the official result)." in facts
     assert e._closer_week_ctp(r) == {5: ("Tony", "12 feet", 4.0), 7: ("Birdies", "27 feet", 9.0)}
+
+
+def test_a_flight_scored_gross_is_played_and_talked_of_in_gross(tmp_path):
+    # The pack's word: the A flight is gross this week (its teams' boards are their gross to par).
+    e = paired(tmp_path, gross=[[0, 0, 0, 0], [1, 1, 1, 0]])
+    r = league_round(e)
+    assert [s.strokes for s in r.sides] == [0, 0] and r.all_gross
+    opener = r.opening_facts({}, None, None)
+    assert not any("handicap league" in f or "receiving" in f for f in opener)
+    assert any("flight scored gross" in f for f in opener)
+    assert any(f.startswith("This round's format: best ball.") and "better of the two gross scores" in f
+               for f in opener)
+    assert "Week 2 so far in the A flight: 2 of the other 2 teams have posted. Duffers have the best at gross 4 " \
+           "under par, then Hackers at gross 2 under par." in e._league_facts(r)
+    r.team_net = lambda team: (-1, r.holes - 3) if team == "Aces" else None
+    assert "The best week 2 score posted in the A flight: Duffers at gross 4 under par." in e._net_stakes(r, "Mike", 3)
+    # Without the pack's word (an older server), the setup's flight says it.
+    s = setup()
+    s["flights"][0]["scoring"] = "gross"
+    lg = cloud_league.CloudLeague(L1, s, pack(s))
+    assert lg.gross("Aces", "wk_1") and not lg.gross("Birdies", "wk_1")
+    # With it, the pack's (the week as the server scores it: a closed week keeps its flights' scoring).
+    assert not cloud_league.CloudLeague(L1, s, pack(s, gross=[[0] * 4, [0] * 4])).gross("Aces", "wk_1")
 
 
 def test_the_stakes_late_on_name_the_best_posted_in_the_teams_flight(tmp_path):

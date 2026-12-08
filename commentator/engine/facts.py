@@ -722,17 +722,19 @@ class FactsMixin:
         tn = r.team_net(team) if team else None
         if not tn:
             return []
+        kind = r.score_word
         facts = [f"{holes_left} hole{'s' if holes_left != 1 else ''} to play.",
-                 f"{self.league.team_name(team)} are net {to_par(tn[0])} through {tn[1]} holes."]
+                 f"{self.league.team_name(team)} are {kind(team)} {to_par(tn[0])} through {tn[1]} holes."]
         for t in r.teams:
             if t and t != team and (o := r.team_net(t)):
-                facts.append(f"{self.league.team_name(t)} are net {to_par(o[0])} through {o[1]} holes.")
+                facts.append(f"{self.league.team_name(t)} are {kind(t)} {to_par(o[0])} through {o[1]} holes.")
         if (others := self._week_others(r, team)):
             best = self.league.team_name(others[0].team)
             facts.append(f"The best week {r.schedule.get('week')} score posted{self._posted_on(r, team)}: "
-                         f"{best} at net {to_par(others[0].net)}.")
+                         f"{best} at {kind(others[0].team)} {to_par(others[0].net)}.")
             if tn[1] + holes_left == r.holes:   # the card is current, so "the last N holes" is exact
-                facts.append(_week_gap_fact(self.league.team_name(team), tn[0], best, others[0].net, holes_left))
+                facts.append(_week_gap_fact(self.league.team_name(team), tn[0], best, others[0].net, holes_left,
+                                            kind(team)))
         if (cf := self._closing_fact(side)):
             facts.append(cf)
         return facts
@@ -906,12 +908,13 @@ class FactsMixin:
         if (ht := self._hole_type_fact(side, par)):
             facts.append(ht)
         if side and r.seq > 1 and (tn := r.team_net(side.team or side.key)):
-            facts.append(f"{self.league.team_name(side.team or side.key)} are net {to_par(tn[0])} through "
-                         f"{tn[1]} hole{'s' if tn[1] != 1 else ''}.")
+            facts.append(f"{self.league.team_name(side.team or side.key)} are {r.score_word(side.team or side.key)} "
+                         f"{to_par(tn[0])} through {tn[1]} hole{'s' if tn[1] != 1 else ''}.")
             if (others := self._week_others(r, side.team or side.key)):
                 facts.append(f"The best week {r.schedule.get('week')} score posted"
                              f"{self._posted_on(r, side.team or side.key)} is "
-                             f"{self.league.team_name(others[0].team)} at net {to_par(others[0].net)}.")
+                             f"{self.league.team_name(others[0].team)} at {r.score_word(others[0].team)} "
+                             f"{to_par(others[0].net)}.")
         return facts
 
     FIELD_MIN_SCORES = 2       # league cards on a hole before its scoring is worth a word

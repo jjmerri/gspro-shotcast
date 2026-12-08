@@ -265,6 +265,10 @@ class League:
         """`team`'s flight (id, name): None, this league has no flights."""
         return None
 
+    def gross(self, team: str | None, week_id: str | None = None) -> bool:
+        """`team` is scored gross (its flight is): no handicap strokes. Never in a league file's."""
+        return False
+
     @property
     def schedule(self) -> list[dict[str, Any]]:
         """The season's weeks (the league file's `schedule`)."""

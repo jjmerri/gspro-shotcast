@@ -329,6 +329,7 @@ class WeekMixin:
             return []
         here = [t for t in r.teams if t]
         name = self.league.team_name
+        kind = r.score_word
 
         flighted = any(e.flight is not None for e in board.entries(week))
 
@@ -352,10 +353,11 @@ class WeekMixin:
                     continue
                 best = [e for e in rest if e.net == rest[0].net]
                 lead = (" and ".join(name(e.team) for e in best)
-                        + f" {'share' if len(best) > 1 else 'have'} the best at net {to_par(rest[0].net)}")
+                        + f" {'share' if len(best) > 1 else 'have'} the best at {kind(rest[0].team)} "
+                          f"{to_par(rest[0].net)}")
                 nxt = next((e for e in rest if e.net != rest[0].net), None)
                 facts.append(f"Week {week} so far{of(f)}: {len(rest)} of the other {field} teams have posted. {lead}"
-                             + (f", then {name(nxt.team)} at net {to_par(nxt.net)}" if nxt else "") + ".")
+                             + (f", then {name(nxt.team)} at {kind(nxt.team)} {to_par(nxt.net)}" if nxt else "") + ".")
             return facts
         # Where tonight's net would place: the posted nets, and this bay's own finished rounds of the week
         # the pack doesn't have yet (never posted: only for this comparison).
@@ -375,11 +377,11 @@ class WeekMixin:
             nets = [e.net for e in others(f)] + [n for t, n in sims.items() if t not in here and t not in posted
                                                   and self._week_flight(board, week, t) == f]
             if not nets:
-                facts.append(f"By the booth's count {label} finish week {week} at net {to_par(tn[0])}. No other team"
+                facts.append(f"By the booth's count {label} finish week {week} at {kind(team)} {to_par(tn[0])}. No other team"
                              f"{of(f)} has a week {week} score yet, so that's the score to beat.")
                 continue
             pos, tied = place(tn[0], nets + [tn[0]])
-            facts.append(f"By the booth's count {label} finish week {week} at net {to_par(tn[0])}. Against the "
+            facts.append(f"By the booth's count {label} finish week {week} at {kind(team)} {to_par(tn[0])}. Against the "
                          f"{len(nets)} other team{'s' if len(nets) != 1 else ''}{of(f)} with a week {week} score so "
                          f"far, that would be {'tied ' if tied else ''}{ordinal(pos)} for the week (the league's "
                          f"results page posts the official result).")

@@ -652,16 +652,33 @@ class Round:
         server scores with too): by the week's Squabbit card where there is one, else the index scaled
         to the holes played, then the format's allowance. A side with a handicap missing keeps what it has.
         Practice rounds get no strokes - they're gross-only, and the opener says as much, so leaving
-        them None keeps the "receiving N handicap strokes" line from contradicting that."""
+        them None keeps the "receiving N handicap strokes" line from contradicting that. A team in a
+        flight scored gross gets none either: its net is its gross."""
         if not self.is_league:
             return
         holes = [self.start_hole + seq - 1 for seq in range(1, self.holes + 1)]
         allow = self._allowances()
         for side in sides:
+            if side.team and self.league.gross(side.team):
+                side.strokes = 0
+                continue
             given = scoring.strokes(self.format, [self.league.handicap(p) for p in side.players], holes, allow,
                                     self.week_card)
             if given is not None:
                 side.strokes = given
+
+    def gross_side(self, side: Side) -> bool:
+        """A league side whose team's flight is scored gross: no handicap strokes, judged on its gross."""
+        return self.is_league and bool(side.team) and self.league.gross(side.team)
+
+    def score_word(self, team: str | None) -> str:
+        """How a league team's score is said: "gross" in a flight scored gross, else "net"."""
+        return "gross" if self.is_league and team and self.league.gross(team) else "net"
+
+    @property
+    def all_gross(self) -> bool:
+        """Every side of this league round is scored gross: the card's race is gross too."""
+        return bool(self.sides) and all(self.gross_side(s) for s in self.sides)
 
     def _apply_week_card(self) -> None:
         """Squabbit's par and stroke index for the week's tee win over GSPro's card: Squabbit scores
@@ -1249,7 +1266,8 @@ class Round:
     def format_facts(self) -> list[str]:
         if not self.format:
             return []
-        facts = [f"This round's format: {FORMAT_NAMES[self.format]}. {FORMATS[self.format]}"]
+        about = FORMATS[self.format].replace(" net ", " gross ") if self.all_gross else FORMATS[self.format]
+        facts = [f"This round's format: {FORMAT_NAMES[self.format]}. {about}"]
         if self.anonymous_players():
             if self.format == "alternate":
                 facts[0] += " " + ALTERNATE_UNNAMED
@@ -1288,9 +1306,15 @@ class Round:
         if self.ctp_holes:
             facts.append("Closest-to-the-pin holes this week: " + " and ".join(str(h) for h in self.ctp_holes) + ".")
         facts += self.format_facts()
-        if self.is_league:
+        if self.is_league and self.all_gross:
+            facts.append("This round is in a flight scored gross: no handicap strokes, a round is judged on the "
+                         "gross score. Don't mention handicaps or net scores.")
+        elif self.is_league:
             facts.append("This is a handicap league: a round is judged on the net score (gross minus handicap "
                          "strokes), so a big gross number can still be a good round.")
+            if gross := [s.label for s in self.sides if self.gross_side(s)]:
+                facts.append(f"{_join(gross)} play{'s' if len(gross) == 1 else ''} in a flight scored gross: no "
+                             "handicap strokes, judged on the gross score.")
         guessed = self.teams_guessed()
         if guessed:
             facts.append("This scramble's teams aren't known yet: GSPro pairs the players after everyone's first "
@@ -1302,10 +1326,11 @@ class Round:
                 facts += _season_facts(side.label, season.get(side.key), self.holes, self.is_league, self.is_tournament)
                 continue
             line = f"Playing: {self.describe_side(side)}"
-            if side.strokes is not None:
+            if side.strokes is not None and not self.gross_side(side):
                 line += f", receiving {side.strokes} handicap strokes over these {self.holes} holes"
             facts.append(line + ".")
-            facts += _season_facts(side.label, season.get(side.key), self.holes, self.is_league, self.is_tournament)
+            facts += _season_facts(side.label, season.get(side.key), self.holes, self.is_league, self.is_tournament,
+                                   self.gross_side(side))
         if first_up:
             facts.append(f"First on the tee: {first_up}.")
         return facts
@@ -1465,7 +1490,7 @@ class Round:
         before, now = leaders(through - 2), leaders(through - 1)
         if set(before) == set(now):
             return []
-        card = f"on the card ({'net' if net else 'gross'})" if self.is_league else "on the card"
+        card = f"on the card ({'net' if net and not self.all_gross else 'gross'})" if self.is_league else "on the card"
         was = (f"{names[before[0]]} led alone" if len(before) == 1
                else f"{_join([names[c] for c in before])} were tied for the lead")
         if len(now) == 1:
@@ -1490,7 +1515,7 @@ class Round:
         now = [t[through - 1] for t in totals]
         low = min(now)
         leads = [names[c] for c, v in enumerate(now) if v == low]
-        card = f" ({'net' if net else 'gross'})" if self.is_league else ""
+        card = f" ({'net' if net and not self.all_gross else 'gross'})" if self.is_league else ""
         n = f"{through} hole{'s' if through != 1 else ''}"
         # Who's behind, and by how many, named: given only the leader, a line had the leader "one behind".
         back = "".join(f"; {names[c]} is {v - low} back" for c, v in sorted(enumerate(now), key=lambda x: x[1])
@@ -1581,7 +1606,7 @@ class Round:
         line = f"{who}: gross {s.gross} over {s.holes_scored} holes"
         if s.par:
             line += f" ({to_par(s.gross - s.par)}, par {s.par})"
-        net = self.net_to_par(side, s)
+        net = None if self.gross_side(side) else self.net_to_par(side, s)
         if net is not None:
             line += (f"; with {side.strokes} handicap strokes that's a net {s.gross - side.strokes}, "
                      f"net {to_par(net)}")
@@ -1673,6 +1698,7 @@ class Round:
         for team, sides in by_team.items():
             if len(sides) < 2 or any(s.strokes is None for s in sides):
                 continue
+            kind = "gross" if self.gross_side(sides[0]) else "net"
             stats = [all_stats[s.key] for s in sides]
             if any(st.holes_scored < self.holes for st in stats):
                 continue
@@ -1682,7 +1708,7 @@ class Round:
             official = tn[0] if tn and tn[1] == self.holes else None
             if self.format == "aggregate":
                 net = 2 * par + official if official is not None else sum(st.gross - s.strokes for s, st in zip(sides, stats))
-                facts.append(f"Team {team} (team sum): combined net {net}, net {to_par(net - 2 * par)} "
+                facts.append(f"Team {team} (team sum): combined {kind} {net}, {kind} {to_par(net - 2 * par)} "
                              f"against a combined par of {2 * par}.")
             elif self.format == "best_ball":
                 if official is not None:
@@ -1691,7 +1717,7 @@ class Round:
                     net = 0
                     for seq in range(1, self.holes + 1):
                         net += min(st.scores[seq] - s.hole_strokes.get(seq, 0) for s, st in zip(sides, stats))
-                facts.append(f"Team {team} (best ball): net {net}, net {to_par(net - par)}.")
+                facts.append(f"Team {team} (best ball): {kind} {net}, {kind} {to_par(net - par)}.")
         return facts
 
 
@@ -1718,15 +1744,16 @@ def _best_note(best: float, label: str = "") -> str:
 
 
 def _season_facts(who: str, season: dict | None, holes: int = 9, league: bool = True,
-                  tournament: bool = False) -> list[str]:
+                  tournament: bool = False, gross: bool = False) -> list[str]:
     """The opener's season line for a side, from season_rounds sliced to this round's kind: league
-    rounds (judged net) for a league round, non-league rounds (judged gross) otherwise."""
+    rounds (judged net) for a league round, non-league rounds (judged gross) otherwise. `gross`: a
+    league side scored gross, whose net average isn't its measure."""
     kind = "league" if league else "non-league" if tournament else "practice"
     if not season or not season.get("rounds"):
         return [f"{who} has no earlier {kind} rounds recorded this season."]
     facts = [f"{possessive(who)} earlier {kind} rounds this season: {season['rounds']}."]
     scale = holes / 9   # season numbers are per nine holes
-    if league and season.get("avg_net_to_par") is not None:
+    if league and not gross and season.get("avg_net_to_par") is not None:
         n = season.get("net_rounds") or season["rounds"]
         facts.append(f"{possessive(who)} average net score in {'them' if n == season['rounds'] else f'the {n} with a handicap'}"
                      f"{_scaled_note(holes)}: {to_par(round(season['avg_net_to_par'] * scale))}; "
