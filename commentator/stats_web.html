@@ -343,6 +343,8 @@ const feet = f => {
   const m = f * FT_M;
   return (m < 10 ? +m.toFixed(1) : Math.round(m)) + " m";
 };
+// A gimme circle's radius, kept to its tenth of a foot (2.5 ft, not 3 ft), or 0.76 m.
+const gimme = f => units.m ? +(f * FT_M).toFixed(2) + " m" : +(+f).toFixed(1) + " ft";
 // A putting range the stats give in feet ("3-6 ft", "20+ ft") in the picked unit.
 const feetRange = s => units.m && / ft$/.test(s || "") ? s.replace(/[\d.]+/g, n => +(n * FT_M).toFixed(1)).replace(/ ft$/, " m") : s;
 // A speed in mph as shown: "2 mph" or "3 km/h".
@@ -1139,7 +1141,7 @@ function useHcp() {
   }
 }
 // `card`: in the Handicap index card, which says what it is: no label, shorter buttons.
-const hcpToggle = (card = false) => `<div class="seg small" title="Which rounds the handicap index is worked out from: every one, or only those with no mulligan taken. A putt GSPro read under ${speed(2)} is a misread (the ball being set), never held against a round.">${card ? "" : '<span class="sub">Handicap from</span>'}${
+const hcpToggle = (card = false) => `<div class="seg small" title="Which rounds the handicap index is worked out from: every one, or only those with no mulligan taken. A putt GSPro read under 2 mph${units.kmh ? " (about 3.2 km/h)" : ""} is a misread (the ball being set), never held against a round.">${card ? "" : '<span class="sub">Handicap from</span>'}${
   [["0", card ? "All" : "All rounds"], ["1", card ? "No mulligans" : "No-mulligan rounds"]].map(([v, label]) =>
     `<button data-hcpclean="${v}" class="${(v === "1") === state.hcpClean ? "on" : ""}">${label}</button>`).join("")}</div>`;
 // How many of a player's rounds the index leaves out for a mulligan.
@@ -1398,7 +1400,7 @@ function renderPlayer(p) {
         { key: "pct", label: "%" }, { key: "bar", label: "", cls: "l", val: b => b.pct }],
         b => `<tr><td>${feetRange(b.range)}</td><td>${b.attempts ? `${b.made}/${b.attempts}` : "–"}</td><td>${dash(b.pct, "%")}</td>
         <td class="l"><div class="bar"><i style="width:${Math.min(100, b.pct || 0)}%"></i></div></td></tr>`, { key: "order" })}
-      <p class="sub">Putts with a known result. Gimmes (inside GSPro's ${state.data.gimme_ft ? `${feet(state.data.gimme_ft)} ` : ""}circle${state.data.gimme_ft ? ", the one most rounds use" : ""}) are conceded, not putted, so they're left out.</p>
+      <p class="sub">Putts with a known result. Gimmes (inside GSPro's ${state.data.gimme_ft ? `${gimme(state.data.gimme_ft)} ` : ""}circle${state.data.gimme_ft ? ", the one most rounds use" : ""}) are conceded, not putted, so they're left out.</p>
       <h2>Three-putts by first putt</h2>${threePuttChart(p.three_putting)}
       <p class="sub">How often a hole took three putts or more, by the length of its first putt (a conceded tap-in counts, as on the card). Scramble and alternate-shot holes are left out.</p></div>
   </div>
@@ -1747,7 +1749,7 @@ const KIND_NAMES = { league: "League", tournament: "Tournament", practice: "Prac
 function roundTags(r) {
   const d = state.data;
   return (!d.has_league && !d.has_tournament ? "" : `<span class="tag">${roundKind(r)}</span>`) + (r.complete ? "" : '<span class="tag">quit early</span>')
-    + (r.gimme_ft != null && d.gimme_ft != null && r.gimme_ft !== d.gimme_ft ? `<span class="tag" title="This round's gimme circle differs from the usual ${feet(d.gimme_ft)}">${feet(r.gimme_ft)} gimmes</span>` : "");
+    + (r.gimme_ft != null && d.gimme_ft != null && r.gimme_ft !== d.gimme_ft ? `<span class="tag" title="This round's gimme circle differs from the usual ${gimme(d.gimme_ft)}">${gimme(r.gimme_ft)} gimmes</span>` : "");
 }
 const freshTag = r => state.seen && r.ended > state.seen ? '<span class="tag new">new</span>' : "";
 
