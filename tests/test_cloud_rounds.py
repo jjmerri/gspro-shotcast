@@ -1168,14 +1168,17 @@ def test_hint_hows_tells_a_file_it_cant_read_from_none(tmp_path, api, monkeypatc
     assert cloud_leagues.hint_hows(logs, cl.bound) is None
 
 
-def test_a_source_checkout_s_version_has_its_commit(monkeypatch):
+def test_a_source_checkout_s_version_has_its_commit(monkeypatch, tmp_path):
     # (its package version stays put across `git pull`: an update there resets refusals too)
     import subprocess
 
     from commentator import updater
 
     monkeypatch.setattr(updater, "current_version", lambda: "0.1.0")
+    monkeypatch.setattr(cloud_rounds, "__file__", str(tmp_path / "commentator" / "cloud_rounds.py"))
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "abc123\n", ""))
+    assert cloud_rounds._version.__wrapped__() == "0.1.0"   # (an installed copy: no checkout)
+    (tmp_path / ".git").mkdir()
     assert cloud_rounds._version.__wrapped__() == "0.1.0+abc123"
 
     def no_git(*a, **k):

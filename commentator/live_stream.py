@@ -309,7 +309,7 @@ class Mirror:
             return
         for i in range(0, len(keys), 1000):
             self.client.delete_objects(Bucket=self.bucket, Delete={"Objects": [{"Key": k} for k in keys[i:i + 1000]]})
-        self.writes += 1
+            self.writes += 1
 
     def _status(self, live: bool) -> None:
         body = {"live": live, "session": self.session, "since": self.since, "at": round(self.clock())} \
@@ -770,7 +770,7 @@ class Mirror:
                     log.warning("Live stream upload still failing (%d tries): %s", failed, e)
                 self._stop.wait(self.upload_retry)
                 continue
-            if failed and self.writes > writes:
+            if failed and (self.writes > writes or not self.bucket):   # (a local-only copy: any pass)
                 log.info("Live stream upload working again after %d failed tries", failed)
                 failed = 0
         if self.session:   # here, not in close(): only this thread touches the session

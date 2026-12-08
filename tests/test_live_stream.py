@@ -945,7 +945,8 @@ def test_a_failing_upload_is_retried_at_once_and_logged_once_then_now_and_then(t
     caplog.set_level(logging.INFO)
     now = [0.0]
     monkeypatch.setattr(time, "monotonic", lambda: now[0])
-    m = Mirror(tmp_path / "hls", "", client=FakeS3())
+    s3 = FakeS3()
+    m = Mirror(tmp_path / "hls", "bkt", client=s3)
     m.upload_retry, m.upload_log_every = 1.0, 100.0
     waits, calls = [], []
     m.clear = lambda: None
@@ -953,23 +954,24 @@ def test_a_failing_upload_is_retried_at_once_and_logged_once_then_now_and_then(t
     def wait(t):
         waits.append(t)
         now[0] += 40
-        return len(calls) >= 6
+        return len(calls) >= 7
     m._stop.wait = wait
 
     def step():
         calls.append(1)
-        if len(calls) < 4:
+        if len(calls) in (1, 2, 3, 5):
             raise OSError("S3 unreachable")
-        if len(calls) == 5:
-            m.writes += 1   # the 4th pass had nothing to send: not a recovery yet
+        if len(calls) == 6:
+            m._put("stream0.ts", b"x", "no-cache")   # the 4th pass had nothing to send: not a recovery
     m.step = step
     t = threading.Thread(target=m.run, args=(0.5,))
     t.start()
     t.join(5)
-    assert waits == [0.5, 1.0] * 3 + [0.5] * 4   # (no longer than the playlist keeps a segment)
+    assert waits == [0.5, 1.0] * 3 + [0.5] + [0.5, 1.0] + [0.5] * 3   # (no longer than the playlist keeps a segment)
     assert caplog.text.count("Live stream upload failed") == 1
     assert caplog.text.count("still failing (3 tries)") == 1   # (once it's been upload_log_every)
-    assert caplog.text.count("working again after 3 failed tries") == 1
+    assert "working again" not in caplog.text.split("still failing (4 tries)")[0]
+    assert caplog.text.count("working again after 4 failed tries") == 1
 
 
 def _tidy_tries(tmp_path, monkeypatch, fresh_from=None):
