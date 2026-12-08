@@ -66,7 +66,7 @@ from shotcast_scoring import replay
 from shotcast_scoring.handicap import TEAM_BALL
 
 from . import cloud_league
-from .stored_stats import _hole, _missing_between
+from .stored_stats import _hole
 
 
 log = logging.getLogger(__name__)
@@ -533,22 +533,35 @@ def body(db: sqlite3.Connection, uuid: str, unanswered: bool = False) -> tuple[d
 
 def _penalties(card: dict[str, Any], shots: list[dict[str, Any]]) -> int | None:
     """A player's penalty strokes, as the booth counts a side's (Round.side_stats): the gaps in their
-    ball's stroke numbers on a hole, but not a gap that's a stroke the record lacks (_missing_between).
-    The store keeps no player's own count. None in a one-ball format, whose strokes are the team's."""
-    if card["fmt"] in TEAM_BALL:
-        return None
-    mine = [s for s in shots if not s["mulligan"] and s["outcome"] != "gimme" and s["shot_number"]
+    ball's stroke numbers on the holes their card scored, but not a gap that's a stroke the record
+    lacks (one next to the green). The store keeps no player's own count. None when their strokes are
+    a team's ball (a one-ball format, or GSPro's copied team scores); a hole with a stroke whose number
+    wasn't read, or read twice, isn't counted (which stroke is missing isn't known)."""
+    mine = [s for s in shots if not s["mulligan"] and s["outcome"] != "gimme"
             and (s["slot_id"] == card["slot_id"] if card["slot_id"] else s["player"] == card["player"])]
+    if card["fmt"] in TEAM_BALL or any(s["shared_ball"] for s in mine):
+        return None
+    scored = set(_holes(card["scores"]) or {})
     by_hole: dict[int, list[dict[str, Any]]] = {}
     for s in mine:
-        if (number := _hole(s["hole"])[0]) is not None:
+        if (number := _hole(s["hole"])[0]) is not None and (not scored or str(number) in scored):
             by_hole.setdefault(number, []).append(s)
     count = 0
     for rows in by_hole.values():
+        numbers = [r["shot_number"] for r in rows]
+        if not all(numbers) or len(set(numbers)) < len(numbers):
+            continue
         rows.sort(key=lambda r: r["shot_number"])
         count += sum(b["shot_number"] - a["shot_number"] - 1 for a, b in zip(rows, rows[1:])
-                     if b["shot_number"] - a["shot_number"] > 1 and not _missing_between(a, b))
+                     if b["shot_number"] - a["shot_number"] > 1 and not _lacks_one(a, b))
     return count
+
+
+def _lacks_one(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """A gap between two strokes that's one the record lacks, not a penalty (_missing_between), by
+    their lies where known: a putter off the green (from the fringe into water) can be a penalty."""
+    return (a["lie_after"] == "green" if a["lie_after"] else bool(a["is_putt"])) \
+        or (b["lie_before"] == "green" if b["lie_before"] else bool(b["is_putt"]))
 
 
 def _point(x: Any, z: Any) -> list[float] | None:
