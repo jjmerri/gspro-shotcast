@@ -120,29 +120,30 @@ def test_tts_active_voices_follows_the_provider():
     assert TTSConfig(provider="google").active_instructions == {}
 
 
-# Full UTF-8 prompt fingerprints from origin/main (979ee05), with the default cast and no league notes.
+# Full UTF-8 prompt fingerprints from origin/main (979ee05) with the league bullet's gross-flight exception,
+# with the default cast and no league notes.
 @pytest.mark.parametrize(("language", "variant", "digest"), [
-    ("en", "league", "78b8d23cc223e25d388489b1ca629de1229692e88fba12f4c69fc9496c1c58af"),
-    ("en", "practice", "510ec7c4260ff299991aa4f8b643bc8c86acfdaa1e0206588080c259f00aa1c0"),
-    ("en", "tournament", "b7b55cf5ebeffccad6e0d9857121e5f593d0ee629f6c669c2f5587059c44ae78"),
-    ("fr", "league", "b2d0442fa88cca698253ac7d3cbd41bb0f466e89cf11215ad0f3f462b6d63189"),
-    ("fr", "practice", "d51107728ab675ba6ca683323f3e7710c6e7062c0b8f29802d1d15144ac8ace1"),
-    ("fr", "tournament", "a8d39e2e38d994c3a61bab79c446477f9fba27976ee26f253092dbab134fba30"),
-    ("es", "league", "ac7cb31de3055005d90c04ba78369428bbf6e534f1df901350e73bc3d8545159"),
-    ("es", "practice", "3907b7659242fc2887c023ce1090aad63a95b53d0f818e2a3b6833e150002799"),
-    ("es", "tournament", "5afddce0b435267196bac9642c7f869d82d77c396ae2bcff10df6c2424ee74fd"),
-    ("de", "league", "b0a3a6a54f60ac0d4a46f16ea67b7c77ea8864d88d4054a84c669c04323904dc"),
-    ("de", "practice", "b8a6a7dc4ee70c83da046038c463ac68cde6faf17e3c46b4801d6c8654ed5acb"),
-    ("de", "tournament", "a1dff537e9f56f99bd51fbc0389c105d60f1e6c51ac75c3bac742835f0844a18"),
-    ("it", "league", "45742cd461a5b91e65b478f81b17317e7c4c0d58901ddbe28c25be2e532b34b1"),
-    ("it", "practice", "c7629159b06662c09d8f20af57965caa950e998434449274e0fa8ce757373975"),
-    ("it", "tournament", "e1f6995f254067b25cf5de2a14eed39e13e2b321bfdef33eede4b236066ce3e5"),
-    ("pt", "league", "6c87aa5863c45ff0490e47a977dc454b6578337f53126af9b7cc91b686c0a204"),
-    ("pt", "practice", "a286bc27064ad4d6964cf70dd46b714e644b4a21b5b7b35424b6652f3a64701d"),
-    ("pt", "tournament", "479de53884a683aa225ddc9dc0b22db90d1dfc0756767e1a9ee58693d73fdd5f"),
-    ("nl", "league", "c8c95c04307145d9204290ef41be3e75c7c6e9c66444d24973f2a4dea867ef19"),
-    ("nl", "practice", "650f83aba056f39536b810f745929f0187f5f5851f667fef3fb91a80bb7a1131"),
-    ("nl", "tournament", "70d03e7e1d39c74251d9758ec033a1cb2c8acbeac53e5b4d2a661695f32d83df"),
+    ("en", "league", "984c3e45718283853c0cdbcbf88884e1da9d991770439fa578cfd9dba713b125"),
+    ("en", "practice", "1c0e0e592b9bdd36daf75a38a25e4297a91b0e1908720965eabd27a811cc25cd"),
+    ("en", "tournament", "926a604bebe4c6160eca413b636a08e5fe9fdb6f8631b3334ae8137d90979873"),
+    ("fr", "league", "4f09ef02160328e8f502230bb1bb2ce43c27cf803f05075463d4c13a04cf7556"),
+    ("fr", "practice", "5960492d1be081cd4c5abe146aa00c963a7a3df72736a9172dcead1072b471e3"),
+    ("fr", "tournament", "abedbb4aa2b81e873d4785f4178f171382bc272b0a351c706a5eefc221fff88f"),
+    ("es", "league", "724ff01461d3ed78de282cc782da2e5afd7edf9c97ae711c50f4c181f63cf151"),
+    ("es", "practice", "ed94816942442a6f6198026ddb39f14bb9c23c82a89b3573f3cf706b8bce7236"),
+    ("es", "tournament", "fb9bf0f3e0e78e0fe65bc105ba21c99e4f6ad30820789edb9293cc3d0a02b269"),
+    ("de", "league", "76f2c1d05f253d41226c61eabe953da9de93917638b4d10a578c9c9701521eba"),
+    ("de", "practice", "9530d2c8bfd1c47b5f72e47cabc0cf2ab16f33e4294ac11c5414c06cead5597b"),
+    ("de", "tournament", "e4cbc1077a7f4ed0b12670ce852456080dcba5bd50d1df602b3c2aa87e45e2b1"),
+    ("it", "league", "cd7fe8edfe72ad84dbca18112d4f67a8b741b246fd446fe0660d4e75afc946c1"),
+    ("it", "practice", "6ff833926ee7e564173abbdb5f7a2b9af29de7412d031f976c5c7451219af357"),
+    ("it", "tournament", "9217bb3aa4d01882d38e9a067912150e9a78435576993d1bbd80038470314155"),
+    ("pt", "league", "6b19da44e386875759673bdd25f1dfa1dbf07bda6e9b8246ab231a1e4ecfe451"),
+    ("pt", "practice", "08347c831edec3130d5c2a5d170ba96e0054ea1cefefa875e65c1b1f9712d345"),
+    ("pt", "tournament", "447443130ec311600c7e0feeb93728cbf168487857d78faf47c3cccc450a6da3"),
+    ("nl", "league", "708e4cdfa74254aadcb75e2b8259c278c8f0fc4d65ab325ac23352b8fb1fdcfc"),
+    ("nl", "practice", "881263a6d76891a14f4a4ebae078a6565f4aafbb661e8116d4782bfffee5bae5"),
+    ("nl", "tournament", "6658e3b6ba24f81edea17da2f7e96ed40397ecfe2d73237cf4a63736b546aa18"),
 ])
 def test_default_and_explicit_broadcast_keep_the_cached_system_prompt(language, variant, digest):
     from hashlib import sha256

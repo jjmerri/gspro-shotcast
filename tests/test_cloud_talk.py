@@ -58,7 +58,7 @@ TEAMS = ["tm_a", "tm_d", "tm_h", "tm_b"]
 
 
 def pack(s, net=None, flight=None, closed=(0, 0), played=None, talk=True, ctp=None, drive=None, holes=None,
-         rounds=None, trimmed=False, flight_names=None):
+         rounds=None, trimmed=False, flight_names=None, gross=None):
     out = {
         "v": 1, "league": L1, "generation": 1, "revision": 1, "built_at": "2026-11-28T00:00:00Z",
         "timezone": None, "season_start": day(-20), "teams": TEAMS,
@@ -68,10 +68,12 @@ def pack(s, net=None, flight=None, closed=(0, 0), played=None, talk=True, ctp=No
         "handicaps": {"wk_1": {f"p_{p}": 10.0 for p in ("mike", "sarah", "tony", "priya", "hal", "ida", "bea", "bo")}},
         "rounds": rounds or {"id": [], "week": [], "counted": [], "drive": []}, "trimmed": trimmed,
     }
+    if gross is not None:
+        out["weeks"]["gross"] = gross
     if talk:
         out["weeks"]["net"] = net if net is not None else [[-3, -1, -1, 2], [None, -4, -2, -6]]
         out["weeks"]["flight"] = flight if flight is not None else [["fl_a", "fl_a", "fl_a", "fl_b"],
-                                                                      [None, "fl_a", "fl_a", "fl_b"]]
+                                                                      ["fl_a", "fl_a", "fl_a", "fl_b"]]
         out |= {"flights": {"fl_a": "A", "fl_b": "B"} if flight_names is None else flight_names,
                 "ctp": ctp if ctp is not None else {"wk_1": [[5, "Tony", 4.0], [7, "Birdies", 9.0]]},
                 "longest_drive": drive, "holes": holes if holes is not None else {}}
@@ -95,8 +97,10 @@ def league_round(e, names=("MikeD", "Sarah")):
 
 
 def local_round(e, uuid, *, week="wk_1", days_ago=0, sent=None, error=None, shots=(), scores=None, net=None,
-                team="Aces", course="Pebble Beach", listed=False):
-    """One of this bay's league rounds, decided for the league's week, with its shots, card and week net."""
+                team="Aces", course="Pebble Beach", listed=False, played_in=""):
+    """One of this bay's league rounds, decided for the league's week, with its shots, card and week net
+    (kept with its team ID and the flight it played in: `played_in`, else its flight; None: a row kept
+    before they were)."""
     db = e.store.db
     db.execute("INSERT INTO round_records (uuid, kind, started_at, state, assigned) VALUES (?, 'round', ?,"
                " 'finished', 'live')", (uuid, NOW - days_ago * 86400))
@@ -117,8 +121,10 @@ def local_round(e, uuid, *, week="wk_1", days_ago=0, sent=None, error=None, shot
                          (e.store.session_id, NOW, day(-days_ago), course, team, team,
                           json.dumps(scores or {}), uuid)).lastrowid
         if net is not None:
-            db.execute("INSERT INTO week_results (ended_at, week, end_date, team, net, round_id) VALUES (?, 2, ?, ?, ?, ?)",
-                       (NOW, day(3), team, net, rid))
+            flight = "fl_b" if team == "Birdies" else "fl_a" if played_in == "" else played_in
+            db.execute("INSERT INTO week_results (ended_at, week, end_date, team, net, round_id, team_id, flight)"
+                       " VALUES (?, 2, ?, ?, ?, ?, ?, ?)",
+                       (NOW, day(3), team, net, rid, None if played_in is None else tid, flight))
     db.commit()
 
 
@@ -169,7 +175,7 @@ def test_this_bays_finished_rounds_place_tonights_net_but_are_never_posted_final
     assert "By the booth's count Aces finish week 2 at net 3 under par. Against the 2 other teams in the A " \
            "flight with a week 2 score so far, that would be 3rd for the week (the league's results page posts " \
            "the official result)." in e._week_board_facts(r, True)
-    assert talk(e).sim_nets("wk_1", but=r.uuid) == {"Hackers": -5}
+    assert talk(e).sim_nets("wk_1", but=r.uuid) == {"tm_h": (-5, False, "fl_a")}
     # A refused round never stands in; listed by the pack, its word stands (no figure of this bay's).
     e.store.db.execute("INSERT INTO cloud_uploads (uuid, revision, error) VALUES ('r-hackers', 0, 'refused')")
     assert talk(e).sim_nets("wk_1") == {}
@@ -195,11 +201,16 @@ def test_a_null_flight_is_no_flight_that_week_and_a_week_with_none_is_one_table(
     assert "Season standings after 1 final week: 1st Aces with 10 points, tied 2nd Duffers with 4.5 points, tied " \
            "2nd Hackers with 4.5 points, of 4 teams." in e._league_facts(r)
     # A posted team in no flight among flighted teams: said naturally.
-    e = paired(tmp_path / "b", flight=[["fl_a", "fl_a", "fl_a", "fl_b"], [None, None, "fl_a", "fl_b"]])
+    e = paired(tmp_path / "b", flight=[["fl_a", "fl_a", "fl_a", "fl_b"], ["fl_a", None, "fl_a", "fl_b"]])
     r = league_round(e)
     r.team_net = lambda team: (-1, r.holes - 3) if team == "Aces" else None
     assert e._posted_on(r, "Duffers") == " among the teams in no flight"
     assert e._posted_on(r, "Aces") == " in the A flight"
+    # A team yet to post is in the flight the server says too, none included; without the cell, its flight now.
+    e = paired(tmp_path / "c", flight=[["fl_a"] * 3 + ["fl_b"], [None, "fl_a", "fl_a"]])
+    b = talk(e).board()
+    assert [(x.team, x.net, x.flight) for x in b.entries(2) if x.team in ("Aces", "Birdies")] == \
+        [("Aces", None, None), ("Birdies", -6, "fl_b")]
 
 
 def test_the_leagues_day_without_a_time_zone_is_utcs_as_the_results_page(tmp_path):
@@ -248,6 +259,200 @@ def test_the_closer_places_the_teams_net_in_its_flight_and_measures_tonights_ctp
     assert "By the booth's count Aces finish week 2 at net 3 under par. Against the 2 other teams in the A flight with " \
            "a week 2 score so far, that would be 2nd for the week (the league's results page posts the official result)." in facts
     assert e._closer_week_ctp(r) == {5: ("Tony", "12 feet", 4.0), 7: ("Birdies", "27 feet", 9.0)}
+
+
+def test_a_flight_scored_gross_is_played_and_talked_of_in_gross(tmp_path):
+    # The pack's word: the A flight is gross this week (its teams' boards are their gross to par).
+    e = paired(tmp_path, gross=[[0, 0, 0, 0], [1, 1, 1, 0]])
+    r = league_round(e)
+    assert [s.strokes for s in r.sides] == [0, 0] and r.all_gross
+    opener = r.opening_facts({}, None, None)
+    assert not any("handicap league" in f or "receiving" in f for f in opener)
+    assert any("flight scored gross" in f for f in opener)
+    assert any(f.startswith("This round's format: best ball.") and "better of the two gross scores" in f
+               for f in opener)
+    assert "Week 2 so far in the A flight: 2 of the other 2 teams have posted. Duffers have the best at gross 4 " \
+           "under par, then Hackers at gross 2 under par." in e._league_facts(r)
+    r.team_net = lambda team: (-1, r.holes - 3) if team == "Aces" else None
+    assert "The best week 2 score posted in the A flight: Duffers at gross 4 under par." in e._net_stakes(r, "Mike", 3)
+    # Without the pack's word (an older server), the setup's flight says it.
+    s = setup()
+    s["flights"][0]["scoring"] = "gross"
+    lg = cloud_league.CloudLeague(L1, s, pack(s))
+    assert lg.gross("Aces", "wk_1") and not lg.gross("Birdies", "wk_1")
+    # With it, the pack's (the week as the server scores it: a closed week keeps its flights' scoring).
+    assert not cloud_league.CloudLeague(L1, s, pack(s, gross=[[0] * 4, [0] * 4])).gross("Aces", "wk_1")
+    # Only a 0 or 1 is its word: a blank cell is the setup's, and a column with anything else isn't read.
+    assert cloud_league.CloudLeague(L1, s, pack(s, gross=[[None] * 4, [None] * 4])).gross("Aces", "wk_1")
+    for bad in ([[0] * 4, [0, 0, 0, "1"]], [[0] * 4, [False] * 4], [[0] * 4, [2] * 4], [None, None], "0"):
+        assert cloud_league.CloudLeague(L1, s, pack(s, gross=bad)).gross("Aces", "wk_1"), bad
+        assert not cloud_league.CloudLeague(L1, setup(), pack(setup(), gross=bad)).gross("Aces", "wk_1"), bad
+
+
+def test_a_round_of_a_gross_and_a_net_flight_says_each_is_judged_its_own_way(tmp_path):
+    from commentator.hud import Scorecard
+    from commentator.prompts import closer_prompt
+
+    e = paired(tmp_path, gross=[[0, 0, 0, 0], [0, 0, 0, 1]])
+    # (two teams' players on the tee: the pick refuses it, but a round can still hold them)
+    entry, _ = e._pick_round(["MikeD", "Sarah"], "Pebble Beach")
+    r = e._build_round(["MikeD", "Bea"], "Pebble Beach", entry, True)
+    e._start_round(r)
+    assert [s.strokes for s in r.sides] != [0, 0] and not r.all_gross
+    opener = " ".join(r.opening_facts({}, None, None))
+    assert "a round is judged on the net score" not in opener
+    assert "Birdies plays in a flight scored gross" in opener and "Aces is judged on the net score" in opener
+    about = r.format_facts()[0]
+    assert "net scores" not in about.replace("Aces counts net scores", "")
+    assert "Birdies counts gross scores (no handicap strokes); Aces counts net scores." in about
+    r.apply_scorecard(Scorecard(holes=[1, 2], par={1: 4, 2: 4}, scores={"MikeD": {1: 4, 2: 4}, "Bea": {1: 4, 2: 4}}))
+    assert r.standing_fact(2).startswith("On the card (net or gross, as each team's flight is scored) after 2")
+    # The booth judges each team its own way, the closer too.
+    assert "flight scored gross: judge its score on the gross" in e._system_of(r).replace("\n", " ")
+    assert "is scored gross (its flight is) is judged on its gross" in closer_prompt(facts=[], recent_lines=[])[0]
+
+
+def test_a_round_scored_gross_is_kept_with_no_net(tmp_path):
+    from commentator.hud import Scorecard
+
+    e = paired(tmp_path, gross=[[0, 0, 0, 0], [1, 1, 1, 0]])
+    r = league_round(e)
+    holes = list(range(1, r.holes + 1))
+    r.apply_scorecard(Scorecard(holes=holes, par={h: 4 for h in holes},
+                                scores={"MikeD": {h: 5 for h in holes}, "Sarah": {h: 4 for h in holes}}))
+    r.seq = r.holes
+    e._record_round_stats(r, "test")
+    rows = e.store.db.execute("SELECT gross, net_to_par, nine_net_to_par FROM rounds ORDER BY id").fetchall()
+    assert [tuple(x) for x in rows] == [(45, None, None), (36, None, None)]
+    assert [tuple(x) for x in e.store.db.execute("SELECT team, gross FROM week_results")] == [("Aces", 1)]
+    # Not one of the season's net rounds, so no net average or best comes of it.
+    e.store.session_id += 1
+    season = e.store.season_rounds(r.sides[0].key)
+    assert (season["rounds"], season["net_rounds"], season["avg_net_to_par"]) == (1, 0, None)
+
+
+def test_posted_scores_are_said_as_the_pack_they_came_from_scores_them(tmp_path):
+    e = paired(tmp_path)
+    r = league_round(e)
+    r.team_net = lambda team: (-1, r.holes - 3) if team == "Aces" else None
+    # A pack mid-round: the A flight is scored gross now. Its posted scores are gross; Aces' round, begun
+    # net, isn't measured against them.
+    s = setup()
+    keep(tmp_path, {L1: s}, {L1: pack(s, gross=[[0] * 4, [1, 1, 1, 0]]) | {"generation": 2}})
+    facts = e._net_stakes(r, "Mike", 3)
+    assert "Aces are net 1 under par through 6 holes." in facts
+    assert "The best week 2 score posted in the A flight: Duffers at gross 4 under par." in facts
+    assert not any("behind Duffers" in f or "ahead of Duffers" in f for f in facts)
+    assert "Duffers have the best at gross 4 under par" in " ".join(e._league_facts(r))
+    e.round, r.seq, r.par[4] = r, 4, 4
+    assert "is Duffers at gross 4 under par." in " ".join(e._hole_field_facts("Mike"))
+    r.team_net = lambda team: (-1, r.holes) if team == "Aces" else None
+    closer = " ".join(e._cloud_week_facts(r, closing=True))
+    assert "finish week 2 at net 1 under par (the league's results page" in closer and "for the week" not in closer
+    # The first to finish too: no score to beat of another scoring.
+    keep(tmp_path, {L1: s}, {L1: pack(s, net=[[-3, -1, -1, 2], [None] * 4], gross=[[0] * 4, [1, 1, 1, 0]])
+                             | {"generation": 3}})
+    closer = " ".join(e._cloud_week_facts(r, closing=True))
+    assert "finish week 2 at net 1 under par (the league's results page" in closer and "score to beat" not in closer
+
+
+def test_this_bays_week_results_kept_the_other_way_are_not_compared(tmp_path):
+    e = paired(tmp_path, net=[[-3, -1, -1, 2], [None, None, None, -6]])
+    r = league_round(e)
+    local_round(e, "r-hackers", net=-5, team="Hackers")                 # (kept net)
+    assert talk(e).sim_nets("wk_1", but=r.uuid) == {"tm_h": (-5, False, "fl_a")}
+    # The A flight scored gross since: Aces' gross round isn't placed against the Hackers' net one, nor
+    # said to be the score to beat (there is one, just not of its kind).
+    s = setup()
+    keep(tmp_path, {L1: s}, {L1: pack(s, net=[[-3, -1, -1, 2], [None, None, None, -6]],
+                                      gross=[[0] * 4, [1, 1, 1, 0]]) | {"generation": 2}})
+    r = league_round(e)
+    r.team_net = lambda team: (-3, r.holes) if team == "Aces" else None
+    closer = " ".join(e._cloud_week_facts(r, closing=True))
+    assert "finish week 2 at gross 3 under par (the league's results page" in closer
+    assert "score to beat" not in closer and "for the week" not in closer
+    # Kept gross: it counts.
+    e.store.db.execute("UPDATE week_results SET gross = 1")
+    assert "Against the 1 other team in the A flight with a week 2 score so far, that would be 2nd" \
+        in " ".join(e._cloud_week_facts(r, closing=True))
+
+
+def test_this_bays_week_results_are_placed_by_team_id_and_the_flight_they_played_in(tmp_path):
+    e = paired(tmp_path, net=[[-3, -1, -1, 2], [None, None, None, -6]])
+    local_round(e, "r-hackers", net=-5, team="Hackers")                 # (played in A)
+    r = league_round(e)
+    r.team_net = lambda team: (-3, r.holes) if team == "Aces" else None
+    # Since: the Hackers renamed and moved to B. Their week was played in A: Aces are placed against it.
+    s = setup()
+    s["teams"][2] |= {"name": "Hack Attack", "flight": "fl_b"}
+    keep(tmp_path, {L1: s}, {L1: pack(s, net=[[-3, -1, -1, 2], [None, None, None, -6]],
+                                      flight=[["fl_a"] * 3 + ["fl_b"], ["fl_a", "fl_a", "fl_b", "fl_b"]])
+                             | {"generation": 2}})
+    closer = " ".join(e._cloud_week_facts(r, closing=True))
+    assert "Against the 1 other team in the A flight with a week 2 score so far, that would be 2nd" in closer
+    # A row kept before its team was: no place, and no score to beat either.
+    e.store.db.execute("UPDATE week_results SET team_id = NULL, flight = NULL")
+    closer = " ".join(e._cloud_week_facts(r, closing=True))
+    assert "finish week 2 at net 3 under par (the league's results page" in closer
+    assert "score to beat" not in closer and "for the week" not in closer
+    # Kept by this booth: its team's ID and the flight it played in.
+    e.store.db.execute("DELETE FROM week_results")
+    e._record_week_results(r, {"Aces": 1})
+    assert [tuple(x) for x in e.store.db.execute("SELECT team, team_id, flight FROM week_results")] == \
+        [("Aces", "tm_a", "fl_a")]
+
+
+def test_a_fact_reads_one_pack_though_another_lands_while_its_made(tmp_path):
+    from commentator.cloud_league import CloudLeague
+
+    e = paired(tmp_path)
+    r = league_round(e)
+    r.team_net = lambda team: (-1, r.holes - 3) if team == "Aces" else None
+    e.round, r.seq, r.par[4] = r, 4, 4
+    s = setup()
+    lg = e._leagues()[0]
+    newer = Talk(CloudLeague(L1, s, pack(s, net=[[-3, -1, -1, 2], [None, 2, 2, -6]], gross=[[0] * 4, [1, 1, 1, 0]])),
+                 e.store)
+    for fact in (lambda: e._cloud_week_facts(r, closing=False), lambda: e._net_stakes(r, "Mike", 3),
+                 lambda: e._hole_field_facts("Mike")):
+        reads = iter([Talk(lg, e.store)])
+        e._league_talk = lambda r=None: next(reads, newer)   # (the newer pack lands after a first read)
+        said = " ".join(fact())
+        assert "net 4 under par" in said or "gross 2 over par" in said, said   # (either pack's, all of it)
+        assert "gross 4 under par" not in said and "net 2 over par" not in said, said
+
+
+def test_a_week_renumbered_mid_round_is_read_by_its_id(tmp_path):
+    e = paired(tmp_path)
+    r = league_round(e)
+    r.team_net = lambda team: (-3, r.holes) if team == "Aces" else None
+    # Week 2 (wk_1) is week 3 now, and wk_0 week 2; the A flight is scored gross in wk_1.
+    s = setup()
+    s["schedule"][0]["week"], s["schedule"][1]["week"] = 2, 3
+    keep(tmp_path, {L1: s}, {L1: pack(s, gross=[[0] * 4, [1, 1, 1, 0]]) | {"generation": 2}})
+    e._leagues()[0].pack["weeks"]["week"] = [2, 3]
+    assert "Week 3 so far in the A flight: 2 of the other 2 teams have posted. Duffers have the best at gross 4 " \
+           "under par, then Hackers at gross 2 under par." in e._cloud_week_facts(r, closing=False)
+    # The week gone from the pack: no comparison.
+    e._leagues()[0].pack["weeks"]["id"] = ["wk_0", "wk_9"]
+    assert e._cloud_week_facts(r, closing=False) == []
+    assert not any("that would be" in f or "score to beat" in f for f in e._cloud_week_facts(r, closing=True))
+
+
+def test_a_team_renamed_mid_round_is_placed_in_its_flight_by_its_id(tmp_path):
+    e = paired(tmp_path)
+    r = league_round(e)
+    r.team_net = lambda team: (-3, r.holes) if team == "Aces" else None
+    s = setup()
+    s["teams"][0]["name"] = "Ace High"
+    keep(tmp_path, {L1: s}, {L1: pack(s) | {"generation": 2}})
+    closer = " ".join(e._cloud_week_facts(r, closing=True))
+    assert "Against the 2 other teams in the A flight with a week 2 score so far, that would be 2nd" in closer
+    # One the pack hasn't any more: no place.
+    s["teams"][0]["id"] = "tm_x"
+    keep(tmp_path, {L1: s}, {L1: pack(s) | {"generation": 3}})
+    closer = " ".join(e._cloud_week_facts(r, closing=True))
+    assert "finish week 2 at net 3 under par (the league's results page" in closer and "for the week" not in closer
 
 
 def test_the_stakes_late_on_name_the_best_posted_in_the_teams_flight(tmp_path):

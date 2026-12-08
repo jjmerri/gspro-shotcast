@@ -116,6 +116,8 @@ class CloudLeague(League):
         self._fuzzy = False
         flights = {f["id"]: str(f.get("name") or "") for f in setup.get("flights") or []
                    if isinstance(f, dict) and f.get("id")}
+        self._gross_flights = {f["id"] for f in setup.get("flights") or []
+                               if isinstance(f, dict) and f.get("id") and f.get("scoring") == "gross"}
         self.team_ids: dict[str, str] = {}
         self.person_ids: dict[str, str] = {}
         self._flights: dict[str, tuple[str, str]] = {}
@@ -235,6 +237,21 @@ class CloudLeague(League):
         if at is None or t is None or at >= len(rows) or not isinstance(rows[at], list) or t >= len(rows[at]):
             return False
         return bool(rows[at][t])
+
+    def gross(self, team: str | None, week_id: str | None = None) -> bool:
+        """`team` is scored gross for the week (`week_id`, else the decided one): the pack's word (the
+        flight it plays the week in, as the server scores it), else its flight's in the setup now. The
+        pack's word is a 0 or 1; a column with anything else in it isn't read at all."""
+        if not team:
+            return False
+        at, t = self._weeks.get(week_id or self.week_id or ""), self._teams.get(self.team_ids.get(team, ""))
+        rows = ((self.pack or {}).get("weeks") or {}).get("gross")
+        ok = isinstance(rows, list) and all(
+            isinstance(r, list) and all(c is None or (type(c) is int and c in (0, 1)) for c in r) for r in rows)
+        if ok and at is not None and t is not None and at < len(rows) and t < len(rows[at]) \
+                and rows[at][t] is not None:
+            return rows[at][t] == 1
+        return (self.flight(team) or ("",))[0] in self._gross_flights
 
     def listed(self, uuid: str) -> bool:
         """The pack lists this round of the bay's (its word on it is in `played` already)."""

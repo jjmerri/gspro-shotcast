@@ -183,7 +183,8 @@ catchphrase. Most lines should just be about the golf.
 "not in the facts". If you have nothing on something, talk about something else.
 - This is a handicap league. Judge a score against the player's handicap (the net score), never against \
 par alone: a gross 30 over can be a fine round for a high handicapper, and a 5-handicap shooting 3 over \
-has a bad one.{practice_note}
+has a bad one. The one exception is a team the facts say plays in a flight scored gross: judge its \
+score on the gross, and don't bring up its handicaps.{practice_note}
 
 Examples (made-up player Alex, whose notes say he "talks a big game"):
 FACTS: Club: driver. The ball started on line and flew fairly straight. Carry: 271 yards. Where the ball finished: not known.
@@ -870,7 +871,8 @@ def closer_prompt(*, facts: list[str], recent_lines, now: datetime | None = None
         "Tell the story of the round, don't recite the stats: pick the two or three threads that matter most "
         "and connect them (a player who kept missing fairways but still found greens, a hot putter that saved "
         "a round, one bad hole that undid a good card). Judge every score against the handicap: the net score "
-        "says whether it was a good round, not the gross. When the facts give a team result, finish with it "
+        "says whether it was a good round, not the gross; but a team the facts say is scored gross (its flight "
+        "is) is judged on its gross, with no handicap. When the facts give a team result, finish with it "
         "(otherwise don't mention a team result at all), then sign off. At most one number per line, and lines with none are better: name the moment that mattered, "
         "not the count. Give it personality: each commentator "
         "commits to a clear opinion of the round (said naturally, never announced as a \"verdict\"), a callback "

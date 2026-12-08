@@ -6,6 +6,7 @@ from fractions import Fraction
 from typing import Any
 
 from .common import _lie_family, _lie_prep, _misread_putt, _rate_words, _week_gap_fact, log
+from .week import FRESH
 from .. import recall
 from ..facts import SCORE_NAMES, _fmt_to_par, _to_par_value, club_name, ordinal, putt_count_fact, to_yards
 from ..hud import Hud
@@ -722,31 +723,37 @@ class FactsMixin:
         tn = r.team_net(team) if team else None
         if not tn:
             return []
+        kind = r.score_word
         facts = [f"{holes_left} hole{'s' if holes_left != 1 else ''} to play.",
-                 f"{self.league.team_name(team)} are net {to_par(tn[0])} through {tn[1]} holes."]
+                 f"{self.league.team_name(team)} are {kind(team)} {to_par(tn[0])} through {tn[1]} holes."]
         for t in r.teams:
             if t and t != team and (o := r.team_net(t)):
-                facts.append(f"{self.league.team_name(t)} are net {to_par(o[0])} through {o[1]} holes.")
-        if (others := self._week_others(r, team)):
-            best = self.league.team_name(others[0].team)
-            facts.append(f"The best week {r.schedule.get('week')} score posted{self._posted_on(r, team)}: "
-                         f"{best} at net {to_par(others[0].net)}.")
-            if tn[1] + holes_left == r.holes:   # the card is current, so "the last N holes" is exact
-                facts.append(_week_gap_fact(self.league.team_name(team), tn[0], best, others[0].net, holes_left))
+                facts.append(f"{self.league.team_name(t)} are {kind(t)} {to_par(o[0])} through {o[1]} holes.")
+        talk = self._league_talk(r) if r.is_league else None   # (one pack for the board and its words)
+        if (others := self._week_others(r, team, talk)):
+            best, posted = self.league.team_name(others[0].team), self._posted_word(r, talk)
+            facts.append(f"The best week {r.schedule.get('week')} score posted{self._posted_on(r, team, talk)}: "
+                         f"{best} at {posted(others[0].team)} {to_par(others[0].net)}.")
+            # (a gap only between scores of one kind: not if the team's flight changed it mid-round)
+            if tn[1] + holes_left == r.holes and posted(others[0].team) == kind(team):
+                facts.append(_week_gap_fact(self.league.team_name(team), tn[0], best, others[0].net, holes_left,
+                                            kind(team)))
         if (cf := self._closing_fact(side)):
             facts.append(cf)
         return facts
 
-    def _posted_on(self, r: Round, team: str | None) -> str:
+    def _posted_on(self, r: Round, team: str | None, talk=FRESH) -> str:
         """Where a week's scores are posted, as the facts say it: " on Squabbit" self-hosted; paired,
         the league's, within `team`'s flight when the league has flights."""
         if self._cloud_from is None:
             return " on Squabbit"
-        board, week = self._cloud_board(r), r.schedule.get("week")
+        if talk is FRESH:
+            talk = self._league_talk(r)
+        board, week = self._pack_week(r, talk)
         if board is None:
             return ""
         flighted = any(e.flight is not None for e in board.entries(week))
-        return self._flight_words(board, self._week_flight(board, week, team), flighted)
+        return self._flight_words(board, self._week_flight(board, week, self._on_board(r, talk, team)), flighted)
 
     def _streak_facts(self, player: str | None) -> list[str]:
         """On the tee: a run the card shows but the booth can't see in a score total (two birdies in a
@@ -906,12 +913,14 @@ class FactsMixin:
         if (ht := self._hole_type_fact(side, par)):
             facts.append(ht)
         if side and r.seq > 1 and (tn := r.team_net(side.team or side.key)):
-            facts.append(f"{self.league.team_name(side.team or side.key)} are net {to_par(tn[0])} through "
-                         f"{tn[1]} hole{'s' if tn[1] != 1 else ''}.")
-            if (others := self._week_others(r, side.team or side.key)):
+            facts.append(f"{self.league.team_name(side.team or side.key)} are {r.score_word(side.team or side.key)} "
+                         f"{to_par(tn[0])} through {tn[1]} hole{'s' if tn[1] != 1 else ''}.")
+            talk = self._league_talk(r)   # (one pack for the board and its words)
+            if (others := self._week_others(r, side.team or side.key, talk)):
                 facts.append(f"The best week {r.schedule.get('week')} score posted"
-                             f"{self._posted_on(r, side.team or side.key)} is "
-                             f"{self.league.team_name(others[0].team)} at net {to_par(others[0].net)}.")
+                             f"{self._posted_on(r, side.team or side.key, talk)} is "
+                             f"{self.league.team_name(others[0].team)} at {self._posted_word(r, talk)(others[0].team)} "
+                             f"{to_par(others[0].net)}.")
         return facts
 
     FIELD_MIN_SCORES = 2       # league cards on a hole before its scoring is worth a word

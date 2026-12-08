@@ -109,7 +109,9 @@ class RoundEndMixin:
         # A finished round can still hold a side that didn't play all of it (joined late, or left
         # early): that side is stored as part-played, so a seven-hole card isn't a season round.
         whole = {s.key: complete and stats[s.key].holes_scored >= r.holes for s in r.sides}
-        net = {s.key: (r.net_to_par(s, stats[s.key]) if whole[s.key] else r.net_to_par_played(s, stats[s.key]))
+        # A side scored gross (its flight is) has no net: it isn't one of the season's net rounds.
+        net = {s.key: None if r.gross_side(s) else
+               r.net_to_par(s, stats[s.key]) if whole[s.key] else r.net_to_par_played(s, stats[s.key])
                for s in r.sides}
         for side in r.sides:
             st = stats[side.key]
@@ -129,7 +131,7 @@ class RoundEndMixin:
                                         stats=st, strokes=side.strokes, net_to_par=net[side.key],
                                         hole_number=r.hole_number, hole_pars=r.par, is_league=r.is_league,
                                         is_tournament=r.is_tournament, complete=whole[side.key],
-                                        first_nine=r.first_nine(st, r.hole_strokes_for(side)), physics=r.physics,
+                                        first_nine=r.first_nine(st, None if r.gross_side(side) else r.hole_strokes_for(side)), physics=r.physics,
                                         record=r.uuid)
                 stored.append(row)
         r.stored_rows = stored

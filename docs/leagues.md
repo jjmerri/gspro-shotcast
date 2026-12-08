@@ -125,6 +125,21 @@ file by hand.
   format allowance (`handicap_allowances`). With `squabbit.enabled: true`, the booth signs in at
   round start and overwrites the file's handicaps with each player's live Squabbit profile index
   (read-only, best-effort). `python -m commentator squabbit --handicaps` prints them for a check.
+- **Gross flights.** A Shotcast Cloud league can score a flight gross (its setup's flight
+  `scoring: gross`; the pack's `weeks.gross` says which teams are, week by week). Such a team gets
+  no handicap strokes, and the booth talks of its scores, the week board and the stakes in gross,
+  without the "handicap league" line; a round with teams of both kinds says which is which. Its
+  round is kept with no net score, so it isn't one of the player's or team's net rounds. Posted
+  scores are said as the pack they came from scores them; a team whose flight changed scoring
+  mid-round isn't measured against them, nor against this bay's week results kept the other way
+  (`week_results.gross`): with one of those in its flight it gets no place and no score to beat.
+  Those results are matched by team ID in the flight they were played in (`week_results.team_id`,
+  `flight`); one kept before those were never says "the score to beat". Each
+  fact reads one pack, so a pack landing mid-fact can't pair one pack's score with the next's word,
+  and finds the round's week and teams in it by their IDs (renumbered or renamed mid-round); one it
+  hasn't gets no comparison. The pack's `weeks.flight` cell is the flight a team plays the week in,
+  posted or not (null: none); without the cell, its flight now. The pack's `weeks.gross` cells are 0 or 1 (a blank one is
+  the setup's word; a column with anything else isn't read). A league file has no gross flights.
 - **Squabbit week cards.** `python -m commentator squabbit --cards` saves each league week's
   Squabbit card to `data/squabbit_cards.json` (beside the league file, gitignored): the tee's
   rating and slope, par and stroke index for that tee, and the format's handicap settings. A league

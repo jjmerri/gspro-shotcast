@@ -180,7 +180,8 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   played each week, this bay's rounds with the server's word on each, and the talk facts), fetched
   when `GET /api/sync` says they moved, and used only as a matching pair (the pack built from that
   setup's revision). The booth reads them as leagues (`cloud_league.py`: a `CloudLeague` per league,
-  names matched exactly, the decided week's handicaps and stroke index from the pack), and each round
+  names matched exactly, the decided week's handicaps and stroke index from the pack, and which teams
+  play it in a flight scored gross: no strokes, talked of in gross), and each round
   picks its league across them by the server's rules (`engine/leagues.py`): one live league passing
   decides it, every one failing makes it not a league round, anything else leaves it undecided.
   Undecided with a league and week the players could confirm (two leagues passing, one on a stale
