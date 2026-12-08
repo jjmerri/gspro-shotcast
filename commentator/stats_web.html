@@ -348,8 +348,8 @@ const gimme = f => units.m ? +(f * FT_M).toFixed(2) + " m" : +(+f).toFixed(1) + 
 // A putting range the stats give in feet ("3-6 ft", "20+ ft") in the picked unit.
 const feetRange = s => units.m && / ft$/.test(s || "") ? s.replace(/[\d.]+/g, n => +(n * FT_M).toFixed(1)).replace(/ ft$/, " m") : s;
 // Text the app wrote in yards and feet ("holes out from 64 yd", "a 12 ft putt") in the picked unit: only
-// a distance after one of its words ("from", "a", "to", "the", "one", "yet:", a comma), never a name's.
-const unitText = s => units.m && s ? s.replace(/(\b(?:from|an?|to|the|one)|yet:|,) (\d+(?:\.\d+)?|\?) (yd|ft)\b/g, (_, w, n, u) =>
+// a distance after one of its words ("from", "a", "to", "the", "one", "yet:", "fairway,", "green,"), never a name's.
+const unitText = s => units.m && s ? s.replace(/(\b(?:from|an?|to|the|one|fairway,|green,)|yet:) (\d+(?:\.\d+)?|\?) (yd|ft)\b/g, (_, w, n, u) =>
   `${w} ${n === "?" ? "? m" : u === "yd" ? dist(+n, 0) : feet(+n)}`) : s;
 // A speed in mph as shown: "2 mph" or "3 km/h".
 const speed = v => v === null || v === undefined ? "–" : units.kmh ? Math.round(v * MPH_KMH) + " km/h" : Math.round(v) + " mph";
