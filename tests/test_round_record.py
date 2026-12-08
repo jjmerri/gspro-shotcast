@@ -669,6 +669,83 @@ def test_an_opener_left_in_the_old_sessions_practice_moves_to_its_round(tmp_path
     assert s.db.execute("PRAGMA user_version").fetchone()[0] == FORMAT
 
 
+def test_an_opening_tee_shot_left_in_practice_just_before_its_round_moves_into_it(tmp_path):
+    path = str(tmp_path / "s.db")
+    s = Store(path)
+    db, sid = s.db, s.session_id
+
+    def record(u, kind, at):
+        db.execute("INSERT INTO round_records (uuid, kind, session_id, started_at, ended_at, state, assigned, course)"
+                   " VALUES (?, ?, ?, ?, ?, 'finished', 'live', 'Bethpage Black')", (u, kind, sid, at, at + 600))
+
+    def shot(player, rec, at, n, hole="Hole 1, par 4", fmt=None, league=0, shared=0, slot=None):
+        return db.execute("INSERT INTO shots (session_id, ts, player, course, hole, shot_number, is_putt, fmt,"
+                          " is_league, shared_ball, raw, record_uuid, slot_id) VALUES (?, ?, ?, 'Bethpage Black',"
+                          " ?, ?, 0, ?, ?, ?, '{}', ?, ?)",
+                          (sid, at, player, hole, n, fmt, league, shared, rec, slot)).lastrowid
+
+    # Jason's drive, struck 14 s before the round started, alone in practice. These stay: Bo's on the
+    # range an hour before; Ann's just before, but she's not in the round; Andy's, who has his opener;
+    # an unnamed one; and Cal's two, either of which could be his.
+    record("p", "practice", T0 - 14)
+    record("bo", "practice", T0 - 3600)
+    record("ann", "practice", T0 - 10)
+    record("andy", "practice", T0 - 8)
+    record("anon", "practice", T0 - 6)
+    record("cal", "practice", T0 - 20)
+    record("r", "round", T0)
+    drive = shot("Jason", "p", T0 - 14, 1)
+    gimme = db.execute("INSERT INTO shots (session_id, ts, player, course, hole, shot_number, is_putt, outcome, raw,"
+                       " record_uuid, derived_from) SELECT session_id, ts, player, course, hole, 2, 1, 'gimme', '{}',"
+                       " record_uuid, uid FROM shots WHERE id = ?", (drive,)).lastrowid   # conceded off the tee
+    shot("Bo", "bo", T0 - 3600, 1)
+    shot("Ann", "ann", T0 - 10, 1)
+    shot("Andy", "andy", T0 - 8, 1)
+    shot("unknown", "anon", T0 - 6, 1)
+    shot("unknown", "r", T0 + 40, 2)
+    shot("Cal", "cal", T0 - 20, 1)
+    shot("Cal", "cal", T0 - 18, 1)
+    shot("Cal", "r", T0 + 50, 2)
+    # Dee's opener is in the round under GSPro's name; her practice one, under her roster name, stays.
+    record("dee", "practice", T0 - 4)
+    db.execute("INSERT INTO round_slots (slot_id, round_uuid, seat, name, player, matched_by)"
+               " VALUES ('sd', 'r', 1, 'Dee', 'Dee Roster', 'booth')")
+    shot("Dee Roster", "dee", T0 - 4, 1)
+    shot("Dee", "r", T0 + 70, 1, slot="sd")
+    shot("Dee Roster", "r", T0 + 90, 2, slot="sd")
+    # Eve's tee shot in the round has no stroke number read: it may be her opener; hers in practice stays.
+    record("eve", "practice", T0 - 3)
+    shot("Eve", "eve", T0 - 3, 1)
+    shot("Eve", "r", T0 + 95, None)
+    # Kim's drive, recorded under her roster name; her shots in the round go by GSPro's: it takes that.
+    record("kim", "practice", T0 - 2)
+    db.execute("INSERT INTO round_slots (slot_id, round_uuid, seat, name, player, matched_by)"
+               " VALUES ('sk', 'r', 2, 'Kim', 'Kim Roster', 'booth')")
+    kim = shot("Kim Roster", "kim", T0 - 2, 1)
+    shot("Kim", "r", T0 + 99, 2, slot="sk")
+    shot("Andy", "r", T0 + 30, 1, fmt="scramble", league=1, shared=1)
+    db.execute("INSERT INTO round_slots (slot_id, round_uuid, seat, name, player, matched_by)"
+               " VALUES ('sj', 'r', 0, 'Jason', 'Jason Mahosky', 'booth')")
+    shot("Jason", "r", T0 + 60, 2, fmt="scramble", league=1, shared=1, slot="sj")
+    db.execute("INSERT INTO lines (session_id, ts, kind, speaker, text, record_uuid, shot_id)"
+               " VALUES (?, ?, 'shot', 'pbp', 'Striped', 'p', ?)", (sid, T0 - 12, drive))
+    db.execute("UPDATE shots SET excluded = 1 WHERE record_uuid = 'r'")   # the round, taken out of the stats
+    db.execute("PRAGMA user_version = 10")
+    db.commit()
+    s.close()
+    s = Store(path, new_session=False)
+    got = s.db.execute("SELECT record_uuid, fmt, is_league, shared_ball, slot_id, excluded FROM shots WHERE id = ?",
+                       (drive,)).fetchone()
+    assert tuple(got) == ("r", "scramble", 1, 1, "sj", 1)
+    assert tuple(s.db.execute("SELECT record_uuid, fmt, slot_id FROM shots WHERE id = ?", (gimme,)).fetchone()) \
+        == ("r", "scramble", "sj")
+    assert tuple(s.db.execute("SELECT record_uuid, excluded FROM lines WHERE text = 'Striped'").fetchone()) == ("r", 1)
+    assert tuple(s.db.execute("SELECT record_uuid, slot_id, player FROM shots WHERE id = ?", (kim,)).fetchone()) \
+        == ("r", "sk", "Kim")
+    assert {u for (u,) in s.db.execute("SELECT uuid FROM round_records")} == {"bo", "ann", "andy", "anon", "cal", "dee", "eve", "r"}
+    assert s.db.execute("PRAGMA user_version").fetchone()[0] == FORMAT
+
+
 def test_a_picked_up_holes_last_stroke_stored_as_holed_is_left_where_it_stopped(tmp_path):
     path = str(tmp_path / "s.db")
     s = Store(path)

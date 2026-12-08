@@ -6,7 +6,7 @@ import datetime
 import json
 import time
 
-from .common import NEWS_TRIGGER_TAGS, PreparedNews, log
+from .common import DAY_CHECK_SECONDS, LEAGUE_RETRIES, LEAGUE_RETRY_SECONDS, NEWS_TRIGGER_TAGS, PreparedNews, log
 from ..facts import course_listing_facts
 from ..llm import LLMClient
 from ..models import Line
@@ -21,13 +21,35 @@ class AsidesMixin:
     """What the booth says between shots: news, stories, course trivia and live scores."""
 
     async def _league_page_midnight(self) -> None:
-        """Re-write the league cards just after each midnight, from the board already read: a week whose
-        deadline has passed is final, and its points count, without a new Squabbit read."""
+        """Re-write the league cards once the date's changed (just after midnight, or on waking from a
+        sleep through it), from the board already read: a week whose deadline has passed is final, its
+        points count and its recap's built, without a new Squabbit read. With no board read yet this run
+        (the start's read failed, say, the network not up yet on waking), Squabbit's read again, and a
+        failed upload of the cards put up again: after LEAGUE_RETRY_SECONDS, then twice as long each time,
+        LEAGUE_RETRIES times, then not till the next day or a read of its own (a round's). Squabbit saying
+        it has no such league isn't tried again before the next day."""
+        day, tried, misses = datetime.date.today(), time.monotonic(), 0   # (the start's read)
+        asks, had = self._board_asks, self.board is not None
         while True:
-            now = datetime.datetime.now()
-            nxt = datetime.datetime.combine(now.date() + datetime.timedelta(days=1), datetime.time(0, 1))
-            await asyncio.sleep((nxt - now).total_seconds())
-            self._publish_league_page()
+            await asyncio.sleep(DAY_CHECK_SECONDS)
+            today, new_day = datetime.date.today(), False
+            if today != day:
+                day, new_day = today, True
+            arrived, had = self.board is not None and not had, self.board is not None
+            if (self._board_asks != asks or new_day or arrived
+                    or (self.board is not None and not self._league_upload_failed)):
+                asks, tried, misses = self._board_asks, time.monotonic(), 0   # a fresh start
+            due = (misses < LEAGUE_RETRIES
+                   and time.monotonic() - tried >= LEAGUE_RETRY_SECONDS * 2 ** misses)
+            if self.board is None:
+                reading = self._board_task is not None and not self._board_task.done()
+                if not reading and (new_day or (due and not self._board_missing)):
+                    tried, misses = time.monotonic(), misses + (not new_day)
+                    self._reread_board()
+                    asks = self._board_asks
+            elif new_day or (due and self._league_upload_failed and not self._league_uploading):
+                tried, misses = time.monotonic(), misses + (not new_day)
+                self._publish_league_page()
 
     async def _bookings_ready(self, timeout: float = 5.0, stale_after: float = 600.0) -> None:
         """Let a fetch in flight land before a round is classified, so it decides on fresh bookings.

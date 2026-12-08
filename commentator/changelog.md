@@ -4,16 +4,71 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
-## 0.1.184
+## 0.1.194
 
 ### Stats page
 - Pick yards or meters and mph or km/h in the menu at the top of the stats page; your browser remembers it. Drives, carries, putts, the hole replays and course lengths all follow it.
+
+## 0.1.192
+
+### Stats page
+- A week's recap shows the standings as that week left them, even when a later week was due the same day.
+- The home page's league weeks link only their own recaps, not the latest one.
+
+## 0.1.191
+
+### Stats page
+- League recaps tell the story of the week: the shots that swung the race, picked by strokes gained, with each clip trimmed to its shot and called as it happens.
+- Each team's recap ends on the shot that finished its own round, even when two teams played the same round.
+- In best ball, a recap shows the ball that counted after handicap strokes, not just the lowest score.
+- Recap clips play on until the ball comes to rest.
+
+## 0.1.190
+
+### Stats page
+- When two league weeks are due on the same date, each gets its own recap.
+- League recaps and standings now catch up after the computer sleeps through midnight or Shotcast restarts, instead of waiting for the next round.
+
+## 0.1.189
+
+### Stats page
+- Highlight reels play an approach that set up a birdie or eagle together with the putt that holed it, and count a close approach from 175 yards or more as a bigger moment.
+
+## 0.1.188
+
+### Booth
+- If you quit on the first tee or GSPro restarts, playing the same tee again now starts a fresh round and keeps your drive on the new card.
+
+## 0.1.187
+
+### Booth
+- A player who just goes by a short first name is called by full name or that name: David Hayes or Dave, not David "Dave" Hayes.
+
+## 0.1.186
+
+### Stats page
+- In a round summary, fairways and greens show how many as well as the percent (like 3/9), for each partner too.
+
+## 0.1.185
+
+### Stats page
+- In alternate shot and scramble round summaries, each partner now gets their greens in regulation too, next to their fairways.
+
+## 0.1.184
+
+### Booth
+- A new Tone setting (Settings > Booth > Tone): keep the friendly broadcast, or have the booth roast the golf. It never swears or gets personal.
+- A round's first tee shot, hit before the booth has finished starting the round, now stays in the round instead of being filed as practice.
+
+### Stats page
+- Alternate shot and scramble rounds now get a round summary: the team's strokes gained, best and worst shots and holes, and a toggle to see each partner's own, against their season.
+- In a scramble, a partner's missed putts the team didn't play now count in their putting strokes gained, so it no longer reads too high.
+- A few past rounds whose first tee shot was filed as practice get it back.
 
 ## 0.1.183
 
 ### Booth
 - With a Shotcast booth, the commentary for each shot starts a little sooner: the app keeps its connection to the booth open between shots.
-- A new Tone setting (Settings > Booth > Tone): keep the friendly broadcast, or have the booth roast the golf. It never swears or gets personal.
 
 ### Stats page
 - In alternate shot, a long putt that drops after the booth has moved on now counts as holed (and shows up in the records, like the longest putt), and a putt that stops short now counts as missed.

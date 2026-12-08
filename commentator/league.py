@@ -160,6 +160,12 @@ class League:
                 out[g] = n
         return out
 
+    def plain_full_names(self) -> set[str]:
+        """Nicknamed roster players whose full name is said as it is (David Hayes, then Dave), not
+        First "Nick" Last: a short form of the first name (`nickname_in_full: false`)."""
+        return {p for p, info in self.player_info.items()
+                if info.get("nickname_in_full") is False and self.nickname(p) and len(p.split()) > 1}
+
     def names_for(self, player: str) -> list[str]:
         """Every name a player goes by: roster name, aliases and GSPro name."""
         return sorted({alias for alias, name in self._aliases.items() if name == player} | {player.lower()})
@@ -327,18 +333,22 @@ class OnAir:
     """Players who go by a nickname, as the booth should say them. A prompt names a nicknamed player
     in full as First "Nick" Last and by first name as the nickname, so the model never sees the first
     name alone; a line that says it anyway is a slip. A first name someone else in `others` shares
-    is left alone: only the full name is sure to be them."""
+    is left alone: only the full name is sure to be them. A name in `plain` (Dave, short for David)
+    keeps its full name as it is: David Hayes, or Dave, never David alone."""
 
-    def __init__(self, nicknamed: dict[str, str], others: list[str], present: list[str] | None = None) -> None:
+    def __init__(self, nicknamed: dict[str, str], others: list[str], present: list[str] | None = None,
+                 plain: set[str] | frozenset[str] = frozenset()) -> None:
         """`nicknamed`: name as written -> nickname. `others`: everyone else the booth may name (the
         roster, guests, the commentators), whose full names are theirs. `present`: those of them a
         first name alone could mean (the round's players and the commentators; default `others`): a
         rostered Mike who isn't playing doesn't stop Mike being Ozzy. Names match as written,
         capitalised: "will" isn't Will."""
-        self._full: list[tuple[re.Pattern, str, str]] = []           # (pattern, nickname, name)
+        self._full: list[tuple[re.Pattern, str | None, str]] = []    # (pattern, nickname or None if plain, name)
         self._first: list[tuple[re.Pattern, str, bool, str]] = []    # (pattern, nickname, a word too, name)
         self._named: list[tuple[re.Pattern, str]] = []         # the nickname back to the name
         self._intros: list[re.Pattern] = []                    # First "Nick" Last, said right
+        self._plain: list[re.Pattern] = []                     # First Last, said right for a plain name
+        self._plain_quoted: list[tuple[re.Pattern, str]] = []  # First "Nick" Last or Nick Last, wrong for a plain name
         # Someone else's full name is theirs, even with a nicknamed first name in it: Dan Scott's "Scott".
         whole = sorted({o for o in others if len(o.split()) > 1 and o not in nicknamed}, key=len, reverse=True)
         self._others = re.compile(r"\b(?:" + "|".join(r"\s+".join(map(re.escape, o.split())) for o in whole)
@@ -360,9 +370,17 @@ class OnAir:
                 continue
             quoted = rf"\s+[{_OPEN_QUOTE}]{re.escape(nick)}[{_CLOSE_QUOTE}]"
             rest = r"\s+".join(map(re.escape, words[1:]))
-            self._intros.append(re.compile(rf"\b{re.escape(words[0])}{quoted}" + (rf"(?:\s+{rest}\b)?" if rest else "")))
+            intro = re.compile(rf"\b{re.escape(words[0])}{quoted}" + (rf"(?:\s+{rest}\b)?" if rest else ""))
+            if name in plain and len(words) > 1:
+                self._plain_quoted.append((re.compile(rf"\b{re.escape(words[0])}{quoted}\s+{rest}\b"), nick))
+                self._plain_quoted.append((re.compile(
+                    rf"(?<!\w)[{_OPEN_QUOTE}]?{re.escape(nick)}[{_CLOSE_QUOTE}]?\s+{rest}\b"), nick))
+                self._plain.append(re.compile(rf"\b{re.escape(words[0])}\s+{rest}\b"))
+            else:
+                self._intros.append(intro)
             if len(words) > 1:
-                self._full.append((re.compile(rf"\b({re.escape(words[0])})(?:{quoted})?\s+({rest})\b"), nick, name))
+                self._full.append((re.compile(rf"\b({re.escape(words[0])})(?:{quoted})?\s+({rest})\b"),
+                                   None if name in plain else nick, name))
             if not taken.get(words[0].casefold(), set()) - {name.casefold(), f"\x00{nick}"}:
                 self._first.append((re.compile(rf"\b{re.escape(words[0])}\b(?!{quoted})"), nick,
                                     words[0].casefold() in _WORD_NAMES, name))
@@ -389,7 +407,7 @@ class OnAir:
             return f"\x00{len(held) - 1}\x00"
 
         for pattern, nick, _ in self._full:
-            text = pattern.sub(lambda m: hold(f'{m[1]} "{nick}" {m[2]}'), text)
+            text = pattern.sub(lambda m: hold(f'{m[1]} "{nick}" {m[2]}' if nick else f"{m[1]} {m[2]}"), text)
         for protect in (self._others, self._nicks):
             if protect:
                 text = protect.sub(lambda m: hold(m[0]), text)
@@ -399,11 +417,19 @@ class OnAir:
         return re.sub(r"\x00(\d+)\x00", lambda m: held[int(m[1])], text)
 
     def slip(self, line: str) -> tuple[str, str] | None:
-        """(the first name said, the nickname) when a line calls a nicknamed player by first name."""
+        """(the first name said, the nickname) when a line calls a nicknamed player by first name, or
+        names a plain one First "Nick" Last or Nick Last."""
         def mask(m: re.Match) -> str:
             return "\x00" * len(m[0])
 
-        for protect in (*self._intros, self._others, self._nicks):
+        # A full name said right is that player's, even one that reads as someone's Nick Last.
+        for protect in (self._others, *self._plain):
+            if protect:
+                line = protect.sub(mask, line)
+        for pattern, nick in self._plain_quoted:
+            if m := pattern.search(line):
+                return m[0], nick
+        for protect in (*self._intros, self._nicks):
             if protect:
                 line = protect.sub(mask, line)
         for pattern, nick, word, name in self._first:
@@ -418,9 +444,18 @@ class OnAir:
 
     def named(self, line: str) -> str:
         """The line with each nickname as the player's name, for checks that know players by name."""
+        held: list[str] = []
+
+        def hold(s: str) -> str:
+            held.append(s)
+            return f"\x00{len(held) - 1}\x00"
+
+        # A name, written or just put in, is the name: none of it is another player's nickname.
+        for pattern in self._plain:
+            line = pattern.sub(lambda m: hold(m[0]), line)
         for pattern, name in self._named:
-            line = pattern.sub(name, line)
-        return line
+            line = pattern.sub(lambda m, name=name: hold(name), line)
+        return re.sub(r"\x00(\d+)\x00", lambda m: held[int(m[1])], line)
 
 
 _COURSE_FILLER = {"the", "golf", "club", "course", "cc", "country", "gc", "at", "and", "of", "dpc", "resort"}

@@ -204,7 +204,7 @@ class PairedEngine(Engine):
         self.ai.leave()
         super()._start_round(r)  # begin_round has now resolved the UUID, including a resumed round
         self.ai.in_play = lambda hole: not r.ended and not r.closing and hole == self._confirmed == (r.uuid, r.seq)
-        adopted = self._opening_fire and any(self._played_here(r, rec) for _, rec, _, _ in self._fire_rows.values())
+        adopted = (self._opening_fire or self._quick_fires) and any(self._played_here(r, rec) for _, rec, _, _ in self._fire_rows.values())
         if adopted and not self._practice and not self._on_range():
             self._confirm(r)
 

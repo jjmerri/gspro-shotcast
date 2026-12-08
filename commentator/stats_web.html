@@ -271,7 +271,7 @@ const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { 
 const state = { tab: "home", ctx: "", data: null, player: null, me: "", mine: null, lastView: {},
                 seen: Number(store.get("shotcast.seen")) || 0, hcpClean: store.get("shotcast.hcpclean") === "1",
                 round: null, roundGroup: null, sort: {}, more: {}, course: null, versus: [null, null],
-                session: null, transcript: null, transcriptFor: null, replays: {}, details: {}, readFrom: null, replayHole: null, replayOnly: false, shotView: null,
+                session: null, transcript: null, transcriptFor: null, replays: {}, details: {}, sumWho: {}, readFrom: null, replayHole: null, replayOnly: false, shotView: null,
                 vods: undefined, vodsAll: null, clips: undefined, vod: null, schedule: undefined, period: null };
 
 // A link holds the view: #view?player=…&ctx=… and the view's own keys (hashFor): a round and hole,
@@ -467,8 +467,12 @@ function withDetails(r) {
   const { ctx, ...own } = det;
   const x = { ...r, ...own, ...((ctx || {})[state.ctx || "all"] || {}) };
   if (x.summary) {
-    const p = state.data.players.find(p => p.name === r.side);
-    x.summary = { ...x.summary, vs: x.summary.vs.map(v => ({ ...v, season: p && p[v.of] != null ? p[v.of] : null })) };
+    const season = (name, vs) => {
+      const p = state.data.players.find(p => p.name === name);
+      return vs.map(v => ({ ...v, season: p && p[v.of] != null ? p[v.of] : null }));
+    };
+    x.summary = { ...x.summary, vs: season(r.side, x.summary.vs),
+                  ...(x.summary.players ? { players: x.summary.players.map(p => ({ ...p, vs: season(p.name, p.vs) })) } : {}) };
   }
   return x;
 }
@@ -1254,9 +1258,7 @@ function renderHome() {
   const pickHint = me ? "" : `<p class="sub">Pick yourself in the “Everyone” menu at the top to see your own numbers here and on every tab.</p>`;
   const lg = state.league, at = lg ? leagueDate(lg) : null;
   const league = lg ? at.weeks.map(weekCard).join("") + ctpCard(at.weeks) + standingsCard(lg.standings) : "";
-  const recaps = at ? recapList().filter(([, r]) => at.weeks.some(w => w.week === r.week && (!at.date || !r.end_date || r.end_date === at.date))) : [];
-  const latest = recapList()[0], recap = recaps.length ? `<p>${recaps.map(([k, r]) => recapBtn(k, r)).join(" · ")}</p>`
-    : latest ? `<p>${recapBtn(latest[0], latest[1])}</p>` : "";
+  const recap = weekRecaps(at);
   return `<div class="home"><h2>${meTitle("Home")}</h2>${newsCard()}${pickHint}${cards.length ? `<div class="cards">${cards.join("")}</div>` : ""}
     ${league ? `<h2>League <span class="sub">from Squabbit and the sim · updated ${esc(when(lg.updated * 1000, { weekday: "short", hour: "numeric", minute: "2-digit" }))}</span></h2>${leagueNav(lg, at)}${recap}<div class="league">${league}</div>` : ""}
     <h2>${me ? "Their latest rounds" : "Latest rounds"}</h2>${recent}
@@ -1576,20 +1578,29 @@ function replayPart(reps, round) {
 const SCORE_NAMES = { "-3": "albatross", "-2": "eagle", "-1": "birdie", "0": "par", "1": "bogey", "2": "double bogey", "3": "triple bogey" };
 const scoreName = (score, par) => score === 1 ? "hole-in-one" : SCORE_NAMES[score - par] || `+${score - par}`;
 function shotText(s) {
+  const who = s.player ? `${esc(s.player)} · ` : "";
   const from = s.putt ? `${feet(s.to_pin * 3)} putt` : `${esc(s.club || "?")} from ${dist(s.to_pin, 0)}${s.lie ? ` (${esc(s.lie)})` : ""}`;
   const to = s.outcome === "holed" ? ", holed" : s.putt ? (s.outcome ? `, ${esc(s.outcome)}` : "")
     : s.finish !== null && s.finish !== undefined ? `, to ${s.finish < 10 ? feet(s.finish * 3) : dist(s.finish, 0)}` : "";
-  return `Hole ${s.hole}: ${from}${to} <span class="${s.sg >= 0 ? "good" : "bad"}">${signed(s.sg)}</span>`;
+  return `${who}Hole ${s.hole}: ${from}${to} <span class="${s.sg >= 0 ? "good" : "bad"}">${signed(s.sg)}</span>`;
 }
 
 // A player's round against their season: the numbers, strokes gained, best and worst shots and holes.
+// A team format's (scramble, alternate shot) is the team's, with a toggle to each partner's own: their
+// numbers against their season, strokes gained and best and worst shots.
 function roundSummary(r) {
-  const m = r.summary;
-  if (!m) return "";
-  const fmt = { to_par: toPar, pct: v => v + "%", num: v => v.toFixed(2) };
+  const all = r.summary;
+  if (!all) return "";
+  const partners = all.players || [];
+  const pick = state.sumWho[r.id] !== undefined ? state.sumWho[r.id] : partners.some(p => p.name === state.me) ? state.me : "";
+  const m = partners.find(p => p.name === pick) || all;
+  const toggle = partners.length ? `<div class="seg small">${[["", "Team"], ...partners.map(p => [p.name, p.name])].map(([k, label]) =>
+    `<button data-sumwho="${esc(k)}" data-sumround="${r.id}" class="${(m === all ? "" : m.name) === k ? "on" : ""}">${esc(label)}</button>`).join("")}</div>`
+    + (m !== all && r.format === "scramble" ? `<p class="sub">Every ball ${esc(m.name)} hit, whether the team played it or not.</p>` : "") : "";
+  const fmt = { to_par: toPar, pct: v => v + "%", num: v => v.toFixed(2), yd: v => dist(v, 0) };
   const vs = m.vs.map(v => {
-    const cls = v.season === null ? "" : (v.round - v.season) * v.better > 0 ? "good" : (v.round - v.season) * v.better < 0 ? "bad" : "";
-    return `<div class="card"><div class="k">${v.label}</div><div class="v ${cls}">${fmt[v.fmt](v.round)}</div><div class="sub">season ${v.season === null ? "–" : fmt[v.fmt](v.season)}</div></div>`;
+    const cls = v.season == null ? "" : (v.round - v.season) * v.better > 0 ? "good" : (v.round - v.season) * v.better < 0 ? "bad" : "";
+    return `<div class="card"><div class="k">${v.label}</div><div class="v ${cls}">${fmt[v.fmt](v.round)}${v.count ? ` <span class="sub">${frac(v.count)}</span>` : ""}</div><div class="sub">season ${v.season == null ? "–" : fmt[v.fmt](v.season)}</div></div>`;
   }).join("");
   const sg = m.sg ? `<p class="sub">Strokes gained this round: ${Object.entries(SG_LABELS).map(([k, label]) =>
     `${label.toLowerCase()} <b class="${m.sg[k] >= 0 ? "good" : "bad"}">${signed(m.sg[k], 1)}</b>`).join(" · ")}</p>` : "";
@@ -1599,7 +1610,7 @@ function roundSummary(r) {
     m.best_hole && `<div><span class="sub">Best hole</span><br>Hole ${m.best_hole.hole}: ${scoreName(m.best_hole.score, m.best_hole.par)} ${m.best_hole.score} on the par ${m.best_hole.par}</div>`,
     m.worst_hole && `<div><span class="sub">Worst hole</span><br>Hole ${m.worst_hole.hole}: ${scoreName(m.worst_hole.score, m.worst_hole.par)} ${m.worst_hole.score} on the par ${m.worst_hole.par}</div>`,
   ].filter(Boolean).join("");
-  return `<h3 class="rsum">Round summary</h3><div class="cards">${vs}</div>${sg}${moments ? `<div class="moments">${moments}</div>` : ""}`;
+  return `<h3 class="rsum">Round summary</h3>${toggle}${vs ? `<div class="cards">${vs}</div>` : ""}${sg}${moments ? `<div class="moments">${moments}</div>` : ""}`;
 }
 
 // Who a round row is: a league round's side (a player, or a team in a one-ball format), else the
@@ -2526,6 +2537,11 @@ function reelPart() {
 // A league week's recap (recap.py): newest first, each a button to its own player.
 const recapList = () => Object.entries(state.recaps || {}).sort((a, b) => String(b[1].end_date || "").localeCompare(String(a[1].end_date || "")) || (b[1].week - a[1].week));
 const recapBtn = (k, r, label) => `<button class="link" data-recap="${esc(k)}" title="The week told by the booth over its best moments">${label || `▶ Week ${esc(r.week)} recap`}</button>`;
+// The recaps of the league date shown (leagueDate), none for a date without one yet.
+const weekRecaps = at => {
+  const list = at ? recapList().filter(([, r]) => at.weeks.some(w => w.week === r.week && (!at.date || !r.end_date || r.end_date === at.date))) : [];
+  return list.length ? `<p>${list.map(([k, r]) => recapBtn(k, r)).join(" · ")}</p>` : "";
+};
 function recapPart() {
   const id = state.vod && state.vod.recap, x = id && state.recaps && state.recaps[id], list = recapList();
   const head = x ? `<h2>Week ${esc(x.week)} recap <span class="sub">${[x.course, x.end_date].filter(Boolean).map(esc).join(" · ")}</span></h2><div id="liveslot"></div>
@@ -2894,7 +2910,7 @@ document.addEventListener("click", (e) => {
     return;
   }
   const t = e.target.closest("[data-tab],[data-section],[data-ctx],[data-sort],[data-player],[data-round],[data-course],"
-                             + "[data-share],[data-replay],[data-replayagain],[data-replayonly],[data-shotview],[data-exclround],[data-delround],[data-delvod],[data-leagueround],[data-sharecard],[data-retryround],[data-period],[data-vod],[data-clip],[data-reel],[data-link],[data-more],[data-onlyme],[data-hcpclean],[data-dispclub],[data-recap]");
+                             + "[data-share],[data-replay],[data-replayagain],[data-replayonly],[data-sumwho],[data-shotview],[data-exclround],[data-delround],[data-delvod],[data-leagueround],[data-sharecard],[data-retryround],[data-period],[data-vod],[data-clip],[data-reel],[data-link],[data-more],[data-onlyme],[data-hcpclean],[data-dispclub],[data-recap]");
   if (!t) return;
   if ("dispclub" in t.dataset) {
     state.dispClub = t.dataset.dispclub || null;
@@ -2994,6 +3010,9 @@ document.addEventListener("click", (e) => {
     shareLink(hashFor(), "this view", t);
   } else if (t.dataset.replayonly !== undefined) {
     state.replayOnly = !state.replayOnly;
+    render();
+  } else if (t.dataset.sumwho !== undefined) {
+    state.sumWho[t.dataset.sumround] = t.dataset.sumwho;
     render();
   } else if (t.dataset.replayagain !== undefined) {
     state.replayPlayed = null;

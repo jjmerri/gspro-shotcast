@@ -542,11 +542,14 @@ class Engine(HudWatchMixin,
         self._league_page_on = False   # keeping the stats page's league.json (_publish_league_page)
         self._league_body: bytes | None = None   # the newest league.json to put up
         self._league_uploading = False
+        self._league_upload_failed = False
         self._recap_task: asyncio.Task | None = None   # building a league week's recap (_build_recap)
         self._recap_again = False   # something changed while it was: look again after
-        self._recap_tried: tuple | None = None   # the last recap built or tried, (key, digest)
+        self._recap_tried: dict[str, str] = {}   # each recap built or tried: its key's digest
         self._recap_holes: dict[tuple[int, str], tuple[int, dict]] = {}   # (week, team) -> (net, Squabbit's holes)
         self._board_task: asyncio.Task | None = None
+        self._board_missing = False   # Squabbit's said it has no league for the invite
+        self._board_asks = 0   # _reread_board calls, so _league_page_midnight sees a round's
         self._board_again = False   # read Squabbit's leaderboards again once the read out now is done
         # Posting a league round to Squabbit as it's played (squabbit_live.py), once the players say yes:
         # the booth's record of what it wrote (made on the first league round), and this round's state
@@ -603,6 +606,7 @@ class Engine(HudWatchMixin,
         self._new_round_struck: int | None = None
         self._range_exits_seen = 0
         self._opening_fire: tuple[int, int] | None = None   # (round id, its first fire): see _adopt_opening_shots
+        self._quick_fires: tuple[int, set[int]] | None = None   # (round id, fires due): see _adopt_quick_openers
         # Shot handlers run in the background (the wait for the ball at rest and the reaction mustn't block the loop); keep
         # references so they aren't garbage-collected mid-flight.
         self._shot_tasks: set[asyncio.Task] = set()
@@ -691,6 +695,7 @@ class Engine(HudWatchMixin,
             self._league_page_on = bool(self.cfg.squabbit.enabled and self.league.squabbit_invite)
             if self._league_page_on:
                 asyncio.create_task(self._league_page_midnight(), name="league-page-midnight")
+                self._reread_board()   # (a week final since the last run: its cards and recap now, not at a round)
             else:
                 asyncio.create_task(asyncio.to_thread(self._remove_league_page), name="league-page-remove")
         tasks = [asyncio.create_task(self.speech.run(), name="speech")]

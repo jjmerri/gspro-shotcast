@@ -44,6 +44,87 @@ class RepairsMixin:
                 self.db.execute("DELETE FROM round_slots WHERE round_uuid = ?", (p,))
                 self.db.execute("DELETE FROM round_records WHERE uuid = ?", (p,))
 
+    OPENING_SHOT_LEAD_SECONDS = 60   # an opening tee shot struck before its round started comes this soon before it
+
+    def _repair_stranded_opening_shots(self) -> None:
+        """A round's opening tee shot struck before the booth's first setup read started the round (a quick
+        swing) was left in a practice stretch of its own, so the round had no first stroke on its opening
+        hole (the engine takes it in now, _adopt_quick_openers). A stretch of nothing but shot 1s, each
+        struck just before a round in its session on the same course started, on that round's opening hole,
+        by a named player of it who has no stroke 1 there: the shot is the round's, filed as the player's
+        other shots in it are (league or not, format, shared ball, slot). Two such for one player and round:
+        neither (which was the opener isn't known). The stretch left empty goes."""
+        from ..round_record import Live, _same
+
+        def hole_no(label: str | None) -> str | None:
+            m = re.match(r"Hole (\d+)", label or "")
+            return m[1] if m else None
+
+        live, found, emptied = Live(self.db), {}, set()
+        for p, sid in self.db.execute("SELECT uuid, session_id FROM round_records WHERE kind = 'practice'"
+                                      " AND state != 'in_progress'").fetchall():
+            rows = self.db.execute("SELECT id, ts, player, hole, shot_number, course, uid, outcome, derived_from"
+                                   " FROM shots WHERE record_uuid = ?", (p,)).fetchall()
+            shots = [s[:6] for s in rows if s[4] == 1]
+            uids = {s[6] for s in rows if s[4] == 1}
+            if not shots or any(s[4] != 1 and not (s[7] == "gimme" and s[8] in uids) for s in rows):
+                continue   # (a gimme off one of them, a putt conceded off the tee, goes with it)
+            emptied.add(p)
+            for shot_id, ts, player, hole, _, course in shots:
+                if not player or player == "unknown" or not (course or "").strip() or hole_no(hole) is None:
+                    continue
+                r = self.db.execute(
+                    "SELECT uuid, course FROM round_records WHERE kind = 'round' AND session_id IS ? AND started_at >= ?"
+                    " AND started_at - ? <= ? ORDER BY started_at LIMIT 1",
+                    (sid, ts, ts, self.OPENING_SHOT_LEAD_SECONDS)).fetchone()
+                if not r or not _same(course, r[1]):
+                    continue
+                first = self.db.execute("SELECT hole FROM shots WHERE record_uuid = ? ORDER BY ts, id LIMIT 1",
+                                        (r[0],)).fetchone()
+                if not first or hole_no(first[0]) != hole_no(hole):
+                    continue
+                # The player's shots in it: under this name, or in the slot it is (GSPro's name or the roster's).
+                slot = live._find(r[0], player)
+                theirs = self.db.execute("SELECT hole, shot_number FROM shots WHERE record_uuid = ?"
+                                         " AND (player = ? OR slot_id = ?)", (r[0], player, slot)).fetchall()
+                if theirs and not any(n in (1, None) and hole_no(h) == hole_no(hole) for h, n in theirs):
+                    found.setdefault((r[0], slot or player), []).append((shot_id, p, player, slot))
+        touched = set()
+        for (u, _), got in found.items():
+            if len(got) != 1:
+                log.info("Left practice shots %s: more than one could be round %s's opener for %s",
+                         [g[0] for g in got], u, got[0][2])
+                continue
+            shot_id, p, player, slot = got[0]
+            mate = self.db.execute("SELECT is_league, fmt, attributed, shared_ball, is_tournament, slot_id, excluded, player"
+                                   " FROM shots"
+                                   " WHERE record_uuid = ? AND (player = ? OR slot_id = ?)"
+                                   " ORDER BY slot_id = ? DESC, ts, id LIMIT 1", (u, player, slot, slot)).fetchone()
+            # A round taken out of the stats, or deleted, takes it out too. Its name: one the player's shots
+            # in the slot go by (another name for the same slot, theirs).
+            name = player if not slot or mate[5] != slot or self.db.execute(
+                "SELECT 1 FROM shots WHERE record_uuid = ? AND slot_id = ? AND player = ?", (u, slot, player)
+            ).fetchone() else mate[7]
+            slot_id = mate[5] or live.slot(u, player)
+            for sid in [shot_id, *self.gimmes_of([shot_id])]:
+                self.db.execute("UPDATE shots SET is_league = ?, fmt = ?, attributed = ?, shared_ball = ?,"
+                                " is_tournament = ?, record_uuid = ?, slot_id = ?, excluded = MAX(excluded, ?),"
+                                " player = ? WHERE id = ?", (*mate[:5], u, slot_id, mate[6] or 0, name, sid))
+                self.db.execute("UPDATE lines SET record_uuid = ?, excluded = MAX(excluded, ?) WHERE shot_id = ?",
+                                (u, mate[6] or 0, sid))
+            touched.add(u)
+            log.info("Moved opening shot %s from practice stretch %s into round %s", shot_id, p, u)
+        for p in emptied:
+            if not self.db.execute("SELECT 1 FROM shots WHERE record_uuid = ?1 UNION ALL"
+                                   " SELECT 1 FROM lines WHERE record_uuid = ?1 LIMIT 1", (p,)).fetchone():
+                self.db.execute("DELETE FROM round_slots WHERE round_uuid = ?", (p,))
+                self.db.execute("DELETE FROM round_records WHERE uuid = ?", (p,))
+        for u in touched:
+            try:
+                self.refresh_round_stats(u)
+            except Exception:
+                log.exception("Couldn't work round %s's stats out again: left as recorded", u)
+
     def refresh_round_stats(self, uuid: str | None) -> int:
         """A recorded round's FIR, GIR, scrambling, sand, putts, penalties and longest drive, worked out
         again from its shots as the store has them now (GSPro's round file corrects the screen's reads,

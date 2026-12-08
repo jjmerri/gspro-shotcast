@@ -427,6 +427,14 @@ BOARD_WAIT_SECONDS = 3.0
 # How long after a finished round's last post to Squabbit the booth reads the leaderboards again, giving
 # Squabbit time to total the team's round.
 BOARD_REREAD_SECONDS = 30.0
+# How often the booth looks whether the date's changed (_league_page_midnight): a minute after midnight,
+# or after waking from a sleep through it.
+DAY_CHECK_SECONDS = 60.0
+# While the booth has no Squabbit board read this run, or the league cards' last upload failed, it tries
+# again after this, then twice as long each time, LEAGUE_RETRIES times (10+20+40+80 minutes), then waits for
+# the next day or round (_league_page_midnight).
+LEAGUE_RETRY_SECONDS = 600.0
+LEAGUE_RETRIES = 4
 
 
 _RATE_WORDS = ((0.0, "never"), (1 / 10, "one time in ten"), (1 / 5, "one time in five"),

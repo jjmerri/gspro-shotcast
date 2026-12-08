@@ -3951,6 +3951,165 @@ def test_no_round_starts_from_a_tee_left_on_screen_after_end_round(tmp_path):
     assert e._is_round_start(tee)
 
 
+@pytest.fixture
+async def tee_watcher(tmp_path):
+    import asyncio
+
+    from commentator.models import RoundEndEvent, RoundStartEvent
+
+    e = _log_engine(tmp_path)
+    e.cfg.screen.hud_poll_seconds = e.cfg.commentary.preshot_settle_seconds = 0
+    e.cfg.screen.send_images = e.cfg.health.enabled = e.cfg.backup.enabled = False
+    e._snap_hole = lambda hud: None
+    frames, idle = asyncio.Queue(), asyncio.Event()
+
+    class Screen:
+        last_read_seconds = last_capture_seconds = 0.0
+
+        async def read_hud_async(self, parts):
+            if "player_box" not in parts:
+                return Hud(lie="tee")
+            if frames.empty():
+                idle.set()
+            return await frames.get()
+
+    async def show(*huds):
+        idle.clear()
+        for hud in huds:
+            frames.put_nowait(hud)
+        await asyncio.wait_for(idle.wait(), 2)   # watcher has processed every frame
+        events = []
+        while not e._events.empty():
+            event = e._events.get_nowait()
+            events.append(event)
+            if isinstance(event, RoundStartEvent):
+                await e.handle_round_start(event)
+            elif isinstance(event, RoundEndEvent):
+                await e.handle_round_end(event)
+        return events
+
+    e.screen = Screen()
+    tee = Hud(player_text="MikeD E Shot 1 400 YDS", shot_number=1, score_to_par="E", to_pin="400 yards", par=4)
+    watcher = asyncio.create_task(e._watch_hud())
+    try:
+        yield e, tee, show
+    finally:
+        watcher.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await watcher
+
+
+async def test_end_round_on_the_opening_tee_then_play_the_same_tee_again(tee_watcher):
+    e, tee, show = tee_watcher
+    e.gspro.enter_course("wynn_gsp", "Wynn")
+    await show(tee, tee)
+    first = e.round
+    assert first and not first.ended
+    e.gspro.end_round()
+    await show(tee, tee, Hud())   # stale tee in the menus, then a blank loading screen
+    assert e.round is first and first.ended
+    e.gspro.enter_course("wynn_gsp", "Wynn")
+    await show(tee, tee)
+    assert not e.round.ended and e.round.uuid != first.uuid
+
+
+async def test_priming_the_log_after_the_tee_settles_does_not_repeat_the_preshot(tee_watcher, tmp_path):
+    from commentator.models import PreShotEvent
+    from commentator.sources.gspro_log import GsproLogFollower
+
+    e, tee, show = tee_watcher
+    path = tmp_path / "Player.log"
+    path.write_text("Selected Course: wynn_gsp\nLoading course Wynn\n")
+    e._follower = GsproLogFollower(str(path), e.gspro)
+    before = await show(tee, tee)
+    assert sum(isinstance(ev, PreShotEvent) for ev in before) == 1
+    e._follower._prime()
+    after = await show(tee, tee)
+    assert not any(isinstance(ev, PreShotEvent) for ev in after)
+
+
+async def test_blank_then_stale_opening_tee_does_not_restart_an_ended_round(tee_watcher):
+    from commentator.sources.gspro_log import LogEvent
+
+    e, tee, show = tee_watcher
+    e.gspro.enter_course("wynn_gsp", "Wynn")
+    await show(tee, tee)
+    first = e.round
+    e.gspro.end_round()
+    await show(Hud())
+    assert first.ended
+    await show(tee, tee, tee, tee)   # long enough to infer a course and settle again
+    assert e.round is first
+    e.gspro.apply(LogEvent("course_display", display="Wynn"))   # a logged load, even without a selection
+    await show(tee, tee)
+    assert not e.round.ended and e.round.uuid != first.uuid
+
+
+@pytest.mark.parametrize("yards", [400, 410], ids=["same-tee", "different-tee"])
+async def test_tee_on_a_new_course_entry_waits_for_the_closing_round(tee_watcher, yards):
+    import asyncio
+    from dataclasses import replace
+
+    from commentator.models import PreShotEvent, RoundStartEvent
+    from commentator.sources.gspro_log import LogEvent
+
+    e, tee, show = tee_watcher
+    e.gspro.apply(LogEvent("course", course="wynn_gsp"))
+    await show(tee, tee)
+    first = e.round
+    next_tee = replace(tee, player_text=f"MikeD E Shot 1 {yards} YDS", to_pin=f"{yards} yards")
+    shot = asyncio.get_running_loop().create_future()
+    e._shot_tasks.add(shot)
+    e.gspro.end_round()
+    e._check_log_round()
+    closing = asyncio.create_task(e.handle_round_end(e._events.get_nowait()))
+    try:
+        await asyncio.sleep(0)   # End Round is waiting for the in-flight shot
+        assert first.closing and not first.ended
+        e.gspro.apply(LogEvent("course", course="wynn_gsp"))
+        during = await show(next_tee, next_tee)
+        assert not any(isinstance(ev, (RoundStartEvent, PreShotEvent)) for ev in during)
+        assert e.round is first and not first.ended
+    finally:
+        shot.set_result(None)
+        await closing
+    assert first.ended
+    after = await show(next_tee, next_tee, next_tee, next_tee)
+    assert [(type(ev), ev.hud.to_pin) for ev in after if isinstance(ev, (RoundStartEvent, PreShotEvent))] == [
+        (RoundStartEvent, next_tee.to_pin), (PreShotEvent, next_tee.to_pin)]
+    assert not e.round.ended and e.round.uuid != first.uuid
+
+
+async def test_course_entry_after_a_failed_close_retries_the_tee_at_the_deadline(tee_watcher, monkeypatch):
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from commentator.models import PreShotEvent
+
+    e, tee, show = tee_watcher
+    e.gspro.enter_course("wynn_gsp", "Wynn")
+    await show(tee, tee)
+    first = e.round
+    monkeypatch.setattr(e, "_log_name_summary", Mock(side_effect=RuntimeError("summary failed")))
+    e.gspro.end_round()
+    with pytest.raises(RuntimeError, match="summary failed"):
+        await show(Hud())
+    assert e._round_end_queued and not first.ended and not first.closing
+
+    e.gspro.enter_course("wynn_gsp", "Wynn")
+    fresh = replace(tee, player_text="MikeD E Shot 1 410 YDS", to_pin="410 yards")
+    await show(fresh, fresh)
+    assert e.round is first
+
+    # The same tee after a quiet gap qualifies as a restart even though the old round never closed.
+    e.cfg.commentary.round_restart_idle_seconds = e.cfg.commentary.wrap_wait_seconds
+    monotonic = time.monotonic
+    monkeypatch.setattr(time, "monotonic", lambda: monotonic() + e.cfg.commentary.wrap_wait_seconds + 2)
+    after = await show(fresh, fresh)
+    assert any(isinstance(ev, PreShotEvent) and ev.hud.to_pin == fresh.to_pin for ev in after)
+    assert not e.round.ended and e.round.uuid != first.uuid
+
+
 def test_booth_started_mid_round_joins_it_without_an_opener(tmp_path):
     e = _log_engine(tmp_path)
     tee = Hud(player_text="MikeD E Shot 1 400 YDS", shot_number=1, score_to_par="E", to_pin="400 yards")
@@ -4024,6 +4183,109 @@ def test_a_tee_shot_struck_before_the_first_setup_read_still_starts_the_round(tm
     assert not e._is_round_start(tee) and e._should_join(tee)
     e._join_tried, g.current_hole, g.live_shots_since_course = False, 0, 0   # the shot was in the log at startup
     assert not e._is_round_start(tee) and e._should_join(tee)
+
+
+def test_a_round_started_after_a_quick_first_swing_takes_the_tee_shot(tmp_path):
+    # Jason, Bethpage: his opening drive came 14 s before the booth's first setup read started the
+    # round, recorded with none open (practice, on its own); the round never had his first stroke.
+    e = _log_engine(tmp_path)
+    g = e.gspro
+    g.mode, g.first_hole, g.current_hole = "course", 0, 0
+    g.shots_since_course = g.live_shots_since_course = g.fires = 1
+    drive = ShotRecord("Jason", Shot(carry=250.0), "Hole 1, par 4", Hud(), [], shot_number=1)
+    drive.shot_id = e.store.record_shot(player="Jason", hole="Hole 1, par 4", shot=Shot(club="Dr", timestamp=0),
+                                        before=Hud(), after=Hud(), tags=[], carry_game_yards=None,
+                                        total_yards=None, offline_yards=None, course="Bethpage Black")
+    practice = e.store.db.execute("SELECT record_uuid FROM shots WHERE id = ?", (drive.shot_id,)).fetchone()[0]
+    gimme = e.store.record_gimme(drive.shot_id, 0.5)   # it stopped inside the circle: its putt, conceded
+    e._fire_rows[1] = (drive.shot_id, drive, None, None)
+    r = Round(league=e.league, gspro_players=["Jason", "Andy"], course="Bethpage Black", scheduled_format=None)
+    r.slot_names = ["Jason", "Andy"]
+    r.is_league = True
+    e._start_round(r)
+    assert (drive.round_id, drive.hole_seq) == (r.id, 1) and r.shot_floor == drive.shot_id - 1
+    got = [tuple(x) for x in e.store.db.execute("SELECT record_uuid, is_league FROM shots ORDER BY id")]
+    assert [x[0] for x in got] == [r.uuid, r.uuid] and got[0][1] == got[1][1] == int(r.is_league)
+    assert not e.store.db.execute("SELECT 1 FROM round_records WHERE uuid = ?", (practice,)).fetchone()
+
+
+def test_a_quick_first_swing_is_not_taken_by_a_round_joined_later_or_elsewhere(tmp_path):
+    e = _log_engine(tmp_path)
+    g = e.gspro
+    g.mode, g.first_hole, g.current_hole, g.fires = "course", 0, 2, 9
+    g.shots_since_course = g.live_shots_since_course = 1   # on hole 3 already: a round under way, joined
+    drive = ShotRecord("Jason", Shot(carry=250.0), "Hole 3, par 4", Hud(), [], shot_number=1)
+    e._fire_rows[9] = (None, drive, None, None)
+    r = Round(league=e.league, gspro_players=["Jason"], course="Bethpage Black", scheduled_format=None)
+    e._start_round(r)
+    assert drive.round_id is None and e._opening_fire is None
+    # On the opening hole, but GSPro's log has it as his second stroke there: not the opener.
+    e2 = _log_engine(tmp_path / "2")
+    g = e2.gspro
+    g.mode, g.first_hole, g.current_hole, g.fires = "course", 0, 0, 1
+    g.shots_since_course = g.live_shots_since_course = 1
+    g._fire_info[1] = {"player": None, "hole": 0, "score": 2}
+    second = ShotRecord("Jason", Shot(carry=150.0), "Hole 1, par 4", Hud(), [])
+    e2._fire_rows[1] = (None, second, None, None)
+    e2._start_round(Round(league=e2.league, gspro_players=["Jason"], course="Bethpage Black", scheduled_format=None))
+    assert second.round_id is None
+    # Andy's drive taken, then a swing after it GSPro had as a stroke 2: neither (the round's record
+    # would take every shot from the first one taken).
+    e3 = _log_engine(tmp_path / "3")
+    g = e3.gspro
+    g.mode, g.first_hole, g.current_hole, g.fires = "course", 0, 0, 2
+    g.shots_since_course = g.live_shots_since_course = 2
+    g._fire_info[2] = {"player": None, "hole": 0, "score": 2}
+    tee, again = (ShotRecord("Andy", Shot(carry=c), "Hole 1, par 4", Hud(), []) for c in (250.0, 90.0))
+    e3._fire_rows[1], e3._fire_rows[2] = (None, tee, None, None), (None, again, None, None)
+    e3._start_round(Round(league=e3.league, gspro_players=["Andy", "Jason"], course="X", scheduled_format=None))
+    assert tee.round_id is None and again.round_id is None
+    # One on hole 3 by its score line, its fire's hole gone from the log's memory: not the opener.
+    e4 = _log_engine(tmp_path / "4")
+    g = e4.gspro
+    g.mode, g.first_hole, g.current_hole, g.fires = "course", 0, 0, 1
+    g.shots_since_course = g.live_shots_since_course = 1
+    elsewhere = ShotRecord("Andy", Shot(carry=250.0), "Hole 3, par 4", Hud(), [], log_hole=3)
+    e4._fire_rows[1] = (None, elsewhere, None, None)
+    e4._start_round(Round(league=e4.league, gspro_players=["Andy"], course="X", scheduled_format=None))
+    assert elsewhere.round_id is None
+    # A range swing recorded after the drive, out of order: the round's record would take it too.
+    e5 = _log_engine(tmp_path / "5")
+    g = e5.gspro
+    g.mode, g.first_hole, g.current_hole, g.fires = "course", 0, 0, 1
+    g.shots_since_course = g.live_shots_since_course = 1
+
+    def stored(course):
+        return e5.store.record_shot(player="Andy", hole="Hole 1, par 4", shot=Shot(club="Dr", timestamp=0),
+                                    before=Hud(), after=Hud(), tags=[], carry_game_yards=None, total_yards=None,
+                                    offline_yards=None, course=course)
+    tee = ShotRecord("Andy", Shot(carry=250.0), "Hole 1, par 4", Hud(), [], shot_number=1)
+    tee.shot_id = stored("X")
+    stored("Range")
+    e5._fire_rows[1] = (tee.shot_id, tee, None, None)
+    e5._start_round(r := Round(league=e5.league, gspro_players=["Andy"], course="X", scheduled_format=None))
+    assert tee.round_id is None
+    assert e5.store.db.execute("SELECT record_uuid FROM shots WHERE id = ?", (tee.shot_id,)).fetchone()[0] != r.uuid
+
+
+def test_a_quick_first_swing_recorded_after_its_round_started_is_its_opener(tmp_path):
+    e = _log_engine(tmp_path)
+    g = e.gspro
+    g.mode, g.first_hole, g.current_hole, g.fires = "course", 0, 0, 1
+    g.shots_since_course = g.live_shots_since_course = 1
+    r = Round(league=e.league, gspro_players=["Jason", "Andy"], course="Bethpage Black", scheduled_format=None)
+    e._start_round(r)
+    # No stroke number read, and by the time it's recorded the log has moved on and so has the round.
+    drive = ShotRecord("Jason", Shot(carry=250.0), "Hole 1, par 4", Hud(), [], log_hole=1, lie_before="fairway")
+    g._fire_info[1] = {"player": None, "score": 1}
+    e._fire_rows[1] = (None, drive, None, None)
+    r.seq = 2
+    e._adopt_late_shot(1)
+    assert (drive.round_id, drive.hole_seq, drive.shot_number, drive.lie_before) == (r.id, 1, 1, "tee")
+    later = ShotRecord("Jason", Shot(carry=250.0), "Hole 1, par 4", Hud(), [], shot_number=2)
+    e._fire_rows[2] = (None, later, None, None)
+    e._adopt_late_shot(2)   # a fire after the round started: the shot handler's
+    assert later.round_id is None
 
 
 async def test_joining_takes_the_start_and_current_hole_from_the_log(tmp_path):

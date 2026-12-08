@@ -10,6 +10,7 @@ import pytest
 
 from commentator import stats_site, stats_web
 from commentator.models import Line
+from commentator.sources.gspro_log import M_TO_YD
 from commentator.store import Store
 
 PARS = {str(h): p for h, p in zip(range(1, 10), [4, 4, 3, 5, 4, 3, 4, 5, 4])}   # par 36
@@ -597,11 +598,50 @@ def test_the_page_shows_a_rounds_details_as_its_context_has_them_with_its_player
         state.ctx = ctx; const x = withDetails(r);
         out.push([x.card.length, x.summary.sg.total, x.summary.vs[0].season, "ctx" in x]);
       }
+      // a team format's partners each get their own season's figure
+      state.ctx = ""; state.details[7][7].summary.players = ["Ann", "Bob"].map(name => ({ name, vs: state.details[7][7].summary.vs }));
+      out.push(withDetails(r).summary.players.map(p => p.vs[0].season));
       state.data.players = [];
       out.push(withDetails(r).summary.vs[0].season, withDetails({ id: 8, round: 8 }), withDetails({ id: 9, round: 9 }));
       console.log(JSON.stringify(out));""")
     got = json.loads(subprocess.run([node], input=script, capture_output=True, encoding="utf-8", check=True).stdout)
-    assert got == [[1, 1.5, 40, False], [1, 1.5, 40, False], [1, -0.5, 40, False], None, None, None]
+    assert got == [[1, 1.5, 40, False], [1, 1.5, 40, False], [1, -0.5, 40, False], [40, None], None, None, None]
+
+
+def test_a_team_rounds_summary_toggles_between_the_team_and_each_partner():
+    import re
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("needs node")
+    page = (Path(__file__).parent.parent / "commentator" / "stats_web.html").read_text(encoding="utf-8")
+    fns = "".join(re.search(rf"\nfunction {f}\(.*?\n}}\n", page, re.S).group(0) for f in ("roundSummary", "shotText"))
+    shot = {"id": 5, "hole": 1, "putt": True, "to_pin": 4, "outcome": "holed", "sg": 0.7}
+    summary = {"vs": [], "sg": None, "best_shot": {**shot, "player": "Ann"}, "worst_shot": None,
+               "best_hole": None, "worst_hole": None,
+               "players": [{"name": p, "vs": [{"label": "Avg drive", "round": 250, "of": "avg_drive", "better": 1,
+                                               "fmt": "yd", "season": None},
+                                              {"label": "Greens", "round": 33.3, "count": [3, 9], "of": "gir_pct",
+                                               "better": 1, "fmt": "pct", "season": None}],
+                            "sg": None, "best_shot": shot, "worst_shot": None} for p in ("Ann", "Bob")]}
+    script = ("const esc = s => String(s), toPar = v => v, signed = v => String(v), scoreName = () => '',"
+              " shotActions = () => '', SG_LABELS = {}, frac = p => `${p[0]}/${p[1]}`; const state = { sumWho: {}, me: '' };" + fns + f"""
+      const r = {{ id: 7, format: "scramble", summary: {json.dumps(summary)} }}, out = [];
+      for (const who of [undefined, "Bob"]) {{
+        if (who !== undefined) state.sumWho[7] = who;
+        const h = roundSummary(r);
+        const counts = h.includes('33.3% <span class="sub">3/9</span>') && !h.includes("yd <span");   // a rate's, not a yardage's
+        out.push([h.match(/data-sumwho="([^"]*)"[^>]*class="on"/)[1], h.includes("250 yd") && counts, h.includes("Ann · Hole 1"),
+                  h.includes("whether the team played it")]);
+      }}
+      state.sumWho = {{}}; state.me = "Ann";   // the viewer's own partner view first
+      out.push(roundSummary(r).match(/data-sumwho="([^"]*)"[^>]*class="on"/)[1]);
+      console.log(JSON.stringify(out));""")
+    got = json.loads(subprocess.run([node], input=script, capture_output=True, encoding="utf-8", check=True).stdout)
+    assert got == [["", False, True, False], ["Bob", True, False, True], "Ann"]
 
 
 def test_the_pages_tee_line_gives_the_whole_course_and_the_nine_played():
@@ -1052,6 +1092,7 @@ def test_a_players_round_is_summed_up_against_their_season(tmp_path):
         m = stats_web.summary(ro)["rounds"][0]["summary"]
     vs = {v["label"]: (v["round"], v["season"]) for v in m["vs"]}
     assert vs["Score / 9"] == (1.0, 5.0) and vs["Greens"] == (55.6, 33.3) and vs["Putts / hole"] == (2.0, 2.0)
+    assert {v["label"]: v.get("count") for v in m["vs"]}["Greens"] == [5, 9]   # shown as 5/9 by its percent
     # The 9-footer gained most; the left-out 60-footer isn't counted; no shot lost strokes, so none cost any.
     assert m["best_shot"]["id"] == 2 and m["worst_shot"] is None
     assert m["sg"]["total"] == 0.99
@@ -1062,6 +1103,342 @@ def test_a_players_round_is_summed_up_against_their_season(tmp_path):
     with stats_web.connect(path) as ro:
         m = stats_web.summary(ro)["rounds"][0]["summary"]
     assert m["vs"][0]["round"] == -1
+
+
+def _team_round(db, fmt, scores):
+    db.execute("INSERT INTO rounds (session_id, ended_at, date, course, side, players, format, holes, holes_played,"
+               " gross, scores, hole_pars, is_league) VALUES (1, 100, '2026-10-16', 'Pebble', 'Team',"
+               " '[\"Ann\", \"Bob\"]', ?, 9, ?, 36, ?, ?, 0)",
+               (fmt, len(scores), json.dumps({str(h): s for h, s in scores.items()}), json.dumps(PARS)))
+
+
+def test_a_scramble_is_summed_up_for_the_team_and_each_partner_by_every_ball_they_hit(tmp_path):
+    path, db = _db(tmp_path)
+    _player_round(db, "Ann", {h: PARS[str(h)] for h in range(1, 10)}, fir_hit=3, fir_tries=6, gir_hit=3, gir_tries=9)
+    _team_round(db, "scramble", {h: PARS[str(h)] for h in range(1, 10)} | {1: 3})
+    s = {"course": "Pebble", "hole": "Hole 1, par 4", "fmt": "scramble", "shared_ball": 1}
+    _shot(db, "Ann", ts=1, club="DR", shot_number=1, lie_before="tee", to_pin_yards=400, finish_yards=150,
+          lie_after="fairway", total_yards=250, picked=1, **s)
+    _shot(db, "Bob", ts=2, club="DR", shot_number=1, lie_before="tee", to_pin_yards=400, finish_yards=170,
+          lie_after="rough", total_yards=230, picked=0, **s)
+    _shot(db, "Ann", ts=3, club="9I", shot_number=2, lie_before="fairway", to_pin_yards=150, finish_yards=30,
+          lie_after="green", picked=0, **s)
+    _shot(db, "Bob", ts=4, club="9I", shot_number=2, lie_before="fairway", to_pin_yards=150, finish_yards=4,
+          lie_after="green", picked=1, **s)
+    _shot(db, "Ann", ts=5, club="PT", shot_number=3, is_putt=1, lie_before="green", to_pin_yards=4, outcome="holed", **s)
+    db.commit()
+    with stats_web.connect(path) as ro:
+        m = stats_web.summary(ro)["rounds"][0]["summary"]
+    # The team's strokes gained is the ball it played: Ann's drive, Bob's approach, Ann's putt.
+    assert m["sg"]["total"] == 0.99 and m["vs"] == [] and m["worst_shot"] is None
+    assert (m["best_shot"]["id"], m["best_shot"]["player"]) == (5, "Ann")
+    assert (m["best_hole"]["hole"], m["best_hole"]["score"]) == (1, 3)
+    ann, bob = m["players"]
+    # Each partner's counts every ball they hit, the ones left too; their figures against their own season.
+    assert (ann["name"], ann["sg"]["total"], ann["worst_shot"]["id"]) == ("Ann", 0.27, 3)
+    assert (bob["name"], bob["sg"]["total"], bob["best_shot"]["id"], bob["worst_shot"]["id"]) == ("Bob", -0.01, 4, 2)
+    assert "player" not in ann["best_shot"]
+    assert [(v["label"], v["round"], v["season"]) for v in ann["vs"]] == \
+        [("Fairways", 100.0, 50.0), ("Greens", 100.0, 33.3), ("Avg drive", 250, 250)]
+    assert [(v["label"], v["round"]) for v in bob["vs"]] == [("Fairways", 0.0), ("Greens", 100.0), ("Avg drive", 230)]
+    assert [v.get("count") for v in bob["vs"]] == [[0, 1], [1, 1], None]
+
+
+def test_a_scramble_hole_started_again_leaves_the_try_given_up_out_of_its_partners_stats(tmp_path):
+    path, db = _db(tmp_path)
+    _team_round(db, "scramble", {h: PARS[str(h)] for h in range(1, 10)})
+    s = {"course": "Pebble", "hole": "Hole 1, par 4", "fmt": "scramble", "shared_ball": 1}
+    _shot(db, "Ann", ts=1, club="DR", shot_number=1, lie_before="tee", to_pin_yards=400, finish_yards=300,
+          lie_after="rough", total_yards=100, picked=1, **s)
+    _shot(db, "Ann", ts=2, club="7I", shot_number=2, lie_before="rough", to_pin_yards=300, finish_yards=200,
+          lie_after="rough", picked=1, **s)
+    for i, (who, picked) in enumerate((("Ann", 1), ("Bob", 0))):
+        _shot(db, who, ts=3 + i, club="DR", shot_number=1, lie_before="tee", to_pin_yards=400, finish_yards=150,
+              lie_after="fairway", total_yards=250, picked=picked, **s)
+    _shot(db, "Bob", ts=5, club="9I", shot_number=2, lie_before="fairway", to_pin_yards=150, outcome="holed", **s)
+    db.commit()
+    with stats_web.connect(path) as ro:
+        ann = stats_web.summary(ro)["rounds"][0]["summary"]["players"][0]
+    assert {v["label"]: v["round"] for v in ann["vs"]} == {"Fairways": 100.0, "Avg drive": 250}
+    assert ann["sg"]["approach"] == 0.0
+
+
+def test_a_tap_in_logged_holes_later_stays_with_its_hole():
+    def row(i, hole, n, outcome=None):
+        return {"id": i, "session_id": 1, "course": "Pebble", "hole": f"Hole {hole}, par 4, {300 + hole} yards",
+                "shot_number": n, "outcome": outcome}
+
+    def segs(rows):
+        return [[r["id"] for r in seg] for seg in stats_web._hole_segments(rows)]
+    rows = [row(1, 2, 1), row(2, 2, 2), row(3, 3, 1), row(4, 2, 3, "gimme"), row(5, 3, 2, "holed")]
+    assert segs(rows) == [[1, 2, 4], [3, 5]]
+    # Put in a few holes on, it still goes back to the hole it finishes.
+    rows = [row(1, 2, 1), row(2, 2, 2), row(3, 3, 1), row(4, 3, 2, "holed"), row(5, 4, 1), row(6, 2, 3, "gimme"),
+            row(7, 4, 2, "holed")]
+    assert segs(rows) == [[1, 2, 6], [3, 4], [5, 7]]
+    # And so does one given the number of the putt before it.
+    rows = [row(1, 2, 1), row(2, 2, 2), row(3, 3, 1), row(4, 2, 2, "gimme")]
+    assert segs(rows) == [[1, 2, 4], [3]]
+    # Partners on different tees: one hole, whatever its yards; and a number read late.
+    rows = [row(1, 2, 1), {**row(2, 2, 2), "hole": "Hole 2, par 4, 260 yards"}]
+    assert segs(rows) == [[1, 2]]
+    rows = [{**row(1, 2, 1), "hole": "par 4, 302 yards"}, row(2, 2, 1), row(3, 2, 2)]
+    assert segs(rows) == [[1, 2, 3]]
+
+
+def test_an_unused_scramble_ball_into_a_penalty_area_isnt_scored_to_where_it_was_read_to_stop():
+    r = {"hazard_x": None, "tags": '["out_of_bounds"]', "lie_before": "tee", "is_putt": 0, "to_pin_yards": 400.0,
+         "outcome": None, "finish_yards": 15.0, "lie_after": "rough", "gimme_yards": None}
+    assert stats_web._own_sg(r, None) is None
+    assert stats_web._own_sg({**r, "tags": "[]"}, None) is not None
+    assert stats_web._own_sg({**r, "tags": "[]", "track_penalty": 1}, None) is None
+    # Its hazard entry is a penalty unless GSPro's track has it finish dry.
+    assert stats_web._own_sg({**r, "tags": "[]", "hazard_x": 5.0}, None) is None
+    assert stats_web._own_sg({**r, "tags": "[]", "hazard_x": 5.0, "track_penalty": 0}, None) is not None
+    # Where its track stopped, from the cup: scored on the lie it was read to finish on, not water.
+    r = {**r, "tags": "[]", "finish_yards": None, "lie_after": None, "track_finish": 15.0, "track_lie": None}
+    assert stats_web._own_sg(r, None) is None
+    assert stats_web._own_sg({**r, "track_lie": "rough"}, None) is not None
+    assert stats_web._own_sg({**r, "track_lie": "water"}, None) is None
+
+
+def test_an_unused_scramble_putt_missed_with_no_finish_read_is_scored_by_where_its_track_stopped(tmp_path):
+    path, db = _db(tmp_path)
+    _team_round(db, "scramble", {h: PARS[str(h)] for h in range(1, 10)})
+    s = {"course": "Pebble", "hole": "Hole 1, par 4", "fmt": "scramble", "shared_ball": 1}
+    _shot(db, "Ann", ts=1, club="DR", shot_number=1, lie_before="tee", to_pin_yards=400, finish_yards=150,
+          lie_after="fairway", picked=1, **s)
+    _shot(db, "Bob", ts=2, club="9I", shot_number=2, lie_before="fairway", to_pin_yards=150, finish_yards=5,
+          lie_after="green", picked=1, **s)
+    _shot(db, "Ann", ts=3, club="PT", shot_number=3, is_putt=1, lie_before="green", to_pin_yards=5,
+          outcome="missed", picked=0, **s)
+    _shot(db, "Bob", ts=4, club="PT", shot_number=3, is_putt=1, lie_before="green", to_pin_yards=5,
+          outcome="holed", picked=1, **s)
+    # (world metres, the cup at 100, 0, 50; the approach stopped 5 yd from it, 3 short and 4 above,
+    # Ann's putt 1 m past)
+    for sid, x, y in ((2, 100 - 3 / M_TO_YD, 4 / M_TO_YD), (3, 101.0, 0), (4, 100.0, 0)):
+        db.execute("INSERT INTO shot_tracks (shot_id, gspro_shot_id, end_x, end_y, end_z, lie_after)"
+                   " VALUES (?, ?, ?, ?, 50, 'green')", (sid, f"g{sid}", x, y))
+    db.execute("INSERT INTO hole_layouts (session_id, ts, course, hole, pin_x, pin_y, pin_z)"
+               " VALUES (1, 9, 'Pebble', 1, 100, 0, 50)")
+    db.execute("INSERT INTO logged_pins (session_id, ts, x, y, z) VALUES (1, 0, 300, 0, 50)")
+    db.commit()
+
+    def ann():
+        with stats_web.connect(path) as ro:
+            return stats_web.summary(ro)["rounds"][0]["summary"]["players"][0]["sg"]["putting"]
+    missed = ann()
+    assert missed < 0
+    # The cup is where the ball holed there stopped, at a pin GSPro logged; no other stroke need fit it.
+    db.execute("UPDATE shots SET finish_yards = NULL WHERE id = 2")
+    db.commit()
+    assert ann() == missed
+    # (a ball filed as holed away from any pin, an old round's pick-up: not the cup)
+    db.execute("UPDATE shot_tracks SET end_x = 90 WHERE shot_id = 4")
+    db.commit()
+    assert ann() == 0.0
+    # The pin GSPro logged for the hole, one the approach's finish fits; the ball holed there untracked too.
+    db.execute("UPDATE shots SET finish_yards = 5 WHERE id = 2")
+    db.commit()
+    assert ann() == missed
+    db.execute("DELETE FROM shot_tracks WHERE shot_id = 4")
+    db.commit()
+    assert ann() == missed
+    # (the same pin read again, its last digits apart)
+    db.execute("INSERT INTO logged_pins (session_id, ts, x, y, z) VALUES (1, 0, 100.051, 0, 50)")
+    db.commit()
+    assert ann() == missed
+    # (an approach read as finishing at its gimme's radius doesn't say where the pin is)
+    db.execute("UPDATE shots SET gimme_yards = 5 WHERE id = 4")
+    db.commit()
+    assert ann() == 0.0
+    db.execute("UPDATE shots SET gimme_yards = NULL")
+    # Two pins it fits, or none: not known, so not scored.
+    db.execute("INSERT INTO logged_pins (session_id, ts, x, y, z) VALUES (1, 0, 100 - 6 / ?, 0, 50)", (M_TO_YD,))
+    db.commit()
+    assert ann() == 0.0
+    db.execute("DELETE FROM logged_pins")
+    db.execute("UPDATE hole_layouts SET pin_x = 110")
+    db.commit()
+    assert ann() == 0.0
+
+
+def test_a_scramble_stroke_whose_ball_cant_be_told_stands_in_by_one_of_its_balls_as_no_partners():
+    def row(i, n, picked=None, **kw):
+        return {"id": i, "shot_number": n, "picked": picked, "outcome": None, "to_pin_yards": 100.0,
+                "finish_yards": None, "lie_before": "fairway", "lie_after": None, **kw}
+    hole = [row(1, 1, 1), row(2, 1, 0), row(3, 2), row(4, 2), row(5, 3, outcome="holed")]
+    # Neither second ball's finish is known: the team's stroke 2 is still from where both were hit.
+    ball, unsure = stats_web._scramble_ball(hole)
+    assert [r["id"] for r in ball] == [1, 3, 5] and unsure == {3}
+    hole[3]["finish_yards"] = 100.0
+    ball, unsure = stats_web._scramble_ball(hole)
+    assert [r["id"] for r in ball] == [1, 4, 5] and unsure == set()
+    # A finish nowhere near where the next stroke was played from doesn't pick its ball.
+    hole[3]["finish_yards"] = 250.0
+    assert stats_web._scramble_ball(hole)[1] == {3}
+    # Two balls that fit as well as each other: not told either.
+    hole[2]["finish_yards"] = hole[3]["finish_yards"] = 100.0
+    assert stats_web._scramble_ball(hole)[1] == {3}
+    # A tap-in given the number of the stroke that earned it comes after that stroke.
+    hole = [row(1, 1, 1), row(2, 2, 1, outcome="conceded"), row(3, 2, 0), row(4, 2, outcome="gimme")]
+    assert [r["id"] for r in stats_web._scramble_ball(hole)[0]] == [1, 2, 4]
+
+
+def test_a_lone_scramble_side_with_no_roster_takes_its_partners_from_its_shots(tmp_path):
+    path, db = _db(tmp_path)
+    _team_round(db, "scramble", {h: PARS[str(h)] for h in range(1, 10)})
+    db.execute("UPDATE rounds SET players = NULL")
+    s = {"course": "Pebble", "hole": "Hole 1, par 4", "fmt": "scramble", "shared_ball": 1}
+    for i, who in enumerate(("Ann", "Bob")):
+        _shot(db, who, ts=1 + i, club="DR", shot_number=1, lie_before="tee", to_pin_yards=400, finish_yards=150,
+              lie_after="fairway", total_yards=250, picked=int(who == "Ann"), **s)
+    _shot(db, "Ann", ts=3, club="9I", shot_number=2, lie_before="fairway", to_pin_yards=150, outcome="holed", **s)
+    db.commit()
+    with stats_web.connect(path) as ro:
+        m = stats_web.summary(ro)["rounds"][0]["summary"]
+    assert [p["name"] for p in m["players"]] == ["Ann", "Bob"] and m["sg"] is not None
+    # Neither drive told as the one played: the team's stroke counts, but no ball of theirs is its best.
+    db.execute("UPDATE shots SET picked = 0 WHERE shot_number = 1")
+    db.commit()
+    with stats_web.connect(path) as ro:
+        m2 = stats_web.summary(ro)["rounds"][0]["summary"]
+    assert m2["sg"]["off_tee"] == m["sg"]["off_tee"] and m2["best_shot"]["id"] == 3
+    # (still the ball its partner hit: ranked among theirs)
+    db.execute("UPDATE shots SET finish_yards = 330, lie_after = 'rough' WHERE id = 1")
+    db.commit()
+    with stats_web.connect(path) as ro:
+        assert stats_web.summary(ro)["rounds"][0]["summary"]["players"][0]["worst_shot"]["id"] == 1
+    # Nothing in a round's ranked: its totals, no best nor worst.
+    got = stats_web.round_sg_from({"cats": {"off_tee": [-0.5], "approach": [-0.2]}, "shots": 2,
+                                   "best": None, "worst": None})
+    assert got["best_shot"] is None and got["worst_shot"] is None
+    # No one named on its shots: the team's still, with no partners.
+    db.execute("UPDATE shots SET attributed = 0, player = 'unknown'")
+    db.commit()
+    with stats_web.connect(path) as ro:
+        m = stats_web.summary(ro)["rounds"][0]["summary"]
+    assert m["players"] == [] and m["sg"] is not None and "player" not in m["best_shot"]
+    # A season from before GSPro's tracks were kept.
+    db.execute("DROP TABLE shot_tracks")
+    db.commit()
+    with stats_web.connect(path) as ro:
+        assert stats_web.summary(ro)["rounds"][0]["summary"]["sg"] == m["sg"]
+
+
+def test_a_partners_greens_are_the_shots_they_hit_at_the_green_in_regulation():
+    def row(n, par=4, **kw):
+        return {"hole": f"Hole 1, par {par}", "shot_number": n, "is_putt": 0, "lie_before": "fairway",
+                "outcome": None, "lie_after": "rough", **kw}
+    tries = lambda rows: stats_web._green_tries(rows, lambda x: x["lie_after"])
+    # The par 4's second, on the green or not; the par 3's tee shot.
+    assert tries([row(2, lie_after="green"), row(2), row(1, par=3, lie_before="tee")]) == [True, False, False]
+    # A par 5 reached in two; not one short of it then (the third's the try), nor a putt or a chip on.
+    assert tries([row(2, par=5, lie_after="green"), row(2, par=5), row(3, par=5, outcome="holed")]) == [True, True]
+    assert tries([row(3, lie_after="green"), row(2, lie_before="green", lie_after="green"),
+                  row(2, is_putt=1, lie_after="green")]) == []
+    # Where it finished or started not known: not one; out of play, a miss.
+    assert tries([row(2, lie_after=None), row(2, lie_after="penalty"), row(2, lie_before=None, lie_after="green")]) \
+        == [False]
+
+
+def test_a_team_holes_tap_in_numbered_as_the_putt_before_it_still_finishes_the_hole(tmp_path):
+    path, db = _db(tmp_path)
+    _team_round(db, "alternate", {h: PARS[str(h)] for h in range(1, 10)})
+    s = {"course": "Pebble", "hole": "Hole 1, par 4", "fmt": "alternate", "shared_ball": 1}
+    _shot(db, "Ann", ts=1, club="DR", shot_number=1, lie_before="tee", to_pin_yards=400, lie_after="rough",
+          tags='["out_of_bounds"]', **s)
+    _shot(db, "Bob", ts=2, club="DR", shot_number=3, lie_before="tee", to_pin_yards=400, finish_yards=150,
+          lie_after="fairway", **s)
+    _shot(db, "Ann", ts=3, club="9I", shot_number=4, lie_before="fairway", to_pin_yards=150, finish_yards=1,
+          lie_after="green", **s)
+    _shot(db, "Bob", ts=4, club="PT", shot_number=4, outcome="gimme", is_putt=1, lie_before="green", to_pin_yards=1,
+          attributed=0, **s)
+    db.execute("UPDATE shots SET lie_after = NULL WHERE id = 1")
+    db.commit()
+    with stats_web.connect(path) as ro:
+        m = stats_web.summary(ro)["rounds"][0]["summary"]
+    assert m["sg"] is not None and m["best_shot"]["id"] == 3
+    # The drive out of bounds is a fairway missed, its lie unread or not.
+    ann = m["players"][0]
+    assert (ann["name"], ann["vs"][0]["label"], ann["vs"][0]["round"]) == ("Ann", "Fairways", 0.0)
+    # Nor does a drop on the fairway make it one.
+    db.execute("UPDATE shots SET lie_before = 'fairway' WHERE id = 2")
+    db.commit()
+    with stats_web.connect(path) as ro:
+        ann = stats_web.summary(ro)["rounds"][0]["summary"]["players"][0]
+    assert ann["vs"][0]["round"] == 0.0
+
+
+def test_an_alternate_shot_round_gives_each_partner_the_strokes_they_hit_and_a_short_one_no_summary(tmp_path):
+    path, db = _db(tmp_path)
+    _team_round(db, "alternate", {h: PARS[str(h)] for h in range(1, 10)})
+    s = {"course": "Pebble", "hole": "Hole 1, par 4", "fmt": "alternate", "shared_ball": 1}
+    _shot(db, "Ann", ts=1, club="DR", shot_number=1, lie_before="tee", to_pin_yards=400, finish_yards=150,
+          lie_after="fairway", total_yards=250, **s)
+    _shot(db, "Bob", ts=2, club="9I", shot_number=2, lie_before="fairway", to_pin_yards=150, finish_yards=10,
+          lie_after="green", **s)
+    _shot(db, "Ann", ts=3, club="PT", shot_number=3, is_putt=1, lie_before="green", to_pin_yards=10, finish_yards=1,
+          lie_after="green", **s)
+    _shot(db, "Bob", ts=4, club="PT", shot_number=4, is_putt=1, lie_before="green", to_pin_yards=1, outcome="holed", **s)
+    db.commit()
+    with stats_web.connect(path) as ro:
+        m = stats_web.summary(ro)["rounds"][0]["summary"]
+    ann, bob = m["players"]
+    assert ann["sg"]["total"] + bob["sg"]["total"] == pytest.approx(m["sg"]["total"], abs=0.02)
+    assert {ann["best_shot"]["id"], ann["worst_shot"]["id"]} <= {1, 3}
+    assert {bob["best_shot"]["id"], bob["worst_shot"]["id"]} <= {2, 4}
+    # Bob hit no tee shot nor drive; the approach in regulation was his
+    assert [(v["label"], v["round"]) for v in bob["vs"]] == [("Greens", 100.0)]
+    # (its finish not read: where the team putted from next, but not past a stroke missing in between)
+    db.execute("UPDATE shots SET lie_after = NULL WHERE id = 2")
+    db.commit()
+    with stats_web.connect(path) as ro:
+        assert stats_web.summary(ro)["rounds"][0]["summary"]["players"][1]["vs"][0]["round"] == 100.0
+    db.execute("UPDATE shots SET shot_number = 5 WHERE id = 3")
+    db.commit()
+    with stats_web.connect(path) as ro:
+        assert stats_web.summary(ro)["rounds"][0]["summary"]["players"][1]["vs"] == []
+    # (nor past one missing before a tap-in conceded, which may carry the number before it or its own)
+    db.execute("UPDATE shots SET shot_number = 4, outcome = 'gimme' WHERE id = 3")
+    db.commit()
+    with stats_web.connect(path) as ro:
+        assert stats_web.summary(ro)["rounds"][0]["summary"]["players"][1]["vs"] == []
+    for n in (2, 3):
+        db.execute("UPDATE shots SET shot_number = ? WHERE id = 3", (n,))
+        db.commit()
+        with stats_web.connect(path) as ro:
+            assert stats_web.summary(ro)["rounds"][0]["summary"]["players"][1]["vs"][0]["round"] == 100.0
+    db.execute("UPDATE shots SET lie_after = 'green' WHERE id = 2")
+    db.execute("UPDATE shots SET shot_number = 3, outcome = NULL WHERE id = 3")
+    # A tee ball's lie not read is where the team played on from.
+    db.execute("UPDATE shots SET lie_after = NULL WHERE id = 1")
+    db.commit()
+    with stats_web.connect(path) as ro:
+        ann1 = stats_web.summary(ro)["rounds"][0]["summary"]["players"][0]
+    assert ann1["vs"][0]["label"] == "Fairways" and ann1["vs"][0]["round"] == 100.0
+    # A swing a shared profile made (not known to be Bob's) is the team's alone.
+    db.execute("UPDATE shots SET attributed = 0 WHERE id = 4")
+    db.commit()
+    with stats_web.connect(path) as ro:
+        m2 = stats_web.summary(ro)["rounds"][0]["summary"]
+    bob2 = m2["players"][1]
+    assert m2["sg"] == m["sg"] and 4 not in {s["id"] for s in (bob2["best_shot"], bob2["worst_shot"]) if s}
+    assert all("player" not in m2[k] for k in ("best_shot", "worst_shot") if m2[k] and m2[k]["id"] == 4)
+    db.execute("UPDATE rounds SET holes_played = 5")
+    db.commit()
+    with stats_web.connect(path) as ro:
+        assert stats_web.summary(ro)["rounds"][0].get("summary") is None
+
+
+def test_a_team_round_with_no_partners_on_record_still_gets_its_best_and_worst_holes(tmp_path):
+    path, db = _db(tmp_path)
+    _team_round(db, "scramble", {h: PARS[str(h)] for h in range(1, 10)} | {2: 3, 5: 6})
+    db.execute("UPDATE rounds SET players = NULL")
+    db.commit()
+    with stats_web.connect(path) as ro:
+        m = stats_web.summary(ro)["rounds"][0]["summary"]
+    assert (m["best_hole"]["hole"], m["worst_hole"]["hole"], m["sg"], m["players"]) == (2, 5, None, [])
 
 
 def test_an_eighteen_stopped_at_the_turn_reads_as_a_nine_and_a_later_quit_stays_a_quit(tmp_path):
@@ -1511,6 +1888,30 @@ console.log(JSON.stringify(seen));
                        [[3], False, True, "‹Week 3 due Sun, Dec 13›"]]
     assert got[4] == [True, 3, True]       # the header row and a hole from each week
     assert got[5] == [4]                   # a league.json from before dates: its one week
+
+
+def test_the_home_tab_links_only_the_shown_dates_recaps():
+    import re
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("needs node")
+    page = (Path(__file__).parent.parent / "commentator" / "stats_web.html").read_text(encoding="utf-8")
+    fns = "".join(re.search(pat, page, re.S).group(0) for pat in (
+        r"\nconst recapList = .*?\n", r"\nconst recapBtn = .*?\n", r"\nconst weekRecaps = .*?\n};\n"))
+    recaps = {"2026-12-06-w1": {"week": 1, "end_date": "2026-12-06", "built": "a"},
+              "2026-12-06-w2": {"week": 2, "end_date": "2026-12-06", "built": "b"}}
+    script = "const esc = s => String(s);" + f"const state = {{recaps: {json.dumps(recaps)}}};" + fns + """
+const keys = h => [...h.matchAll(/data-recap="([^"]+)"/g)].map(m => m[1]);
+console.log(JSON.stringify([keys(weekRecaps({date: "2026-12-06", weeks: [{week: 1}, {week: 2}]})),
+                            weekRecaps({date: "2027-01-03", weeks: [{week: 3}, {week: 4}]}), weekRecaps(null)]));
+"""
+    got = json.loads(subprocess.run([node], input=script, capture_output=True, encoding="utf-8", check=True).stdout)
+    # Weeks 3 and 4, not recapped yet: no link, not the latest week's.
+    assert got == [["2026-12-06-w2", "2026-12-06-w1"], "", ""]
 
 
 def test_the_pages_tab_switch_leaves_a_back_entry():

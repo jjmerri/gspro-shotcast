@@ -226,12 +226,16 @@ def split_rounds(name: str, body: dict[str, Any], details: dict[int, dict[str, A
     """Take each round's ROUND_DETAILS out of a summary's rounds into `details` (id -> {"round", "date",
     "row"}), every context's in CONTEXTS' order. The "all" summary's, which lists every round, are each
     round's row; another context's that differ (strokes gained from its own shots) go under the row's
-    "ctx". A summary's `vs` figures are kept without the season's, which the page takes from its players."""
+    "ctx". A summary's `vs` figures (a team format's partners' too, under `players`) are kept without
+    the season's, which the page takes from its players."""
     for r in body["rounds"]:
         mine = {k: r.pop(k) for k in ROUND_DETAILS if k in r}
         if mine.get("summary"):
-            mine["summary"] = {**mine["summary"], "vs": [{k: v for k, v in x.items() if k != "season"}
-                                                         for x in mine["summary"]["vs"]]}
+            def bare(vs: list[dict]) -> list[dict]:
+                return [{k: v for k, v in x.items() if k != "season"} for x in vs]
+            mine["summary"] = {**mine["summary"], "vs": bare(mine["summary"]["vs"])}
+            if mine["summary"].get("players"):
+                mine["summary"]["players"] = [{**p, "vs": bare(p["vs"])} for p in mine["summary"]["players"]]
         got = details.get(r["id"])
         if got is None:
             details[r["id"]] = {"round": r["round"], "date": r["date"], "row": mine}
