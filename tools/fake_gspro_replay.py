@@ -158,13 +158,13 @@ def fire_lines(s):
     return [" * ------- Shot Fired! ------- *", f"LaunchExt - {'Putting' if s['is_putt'] else 'Regular'} Mode"]
 
 
-def result_lines(s, entry, last, next_number):
+def result_lines(s, entry, last, next_number, withhold=CARD_ONLY):
     h, n, seat = entry["Hole"], entry["HoleShot"], s["seat"]
 
     def credit(previous):
         return f"ActivePlayer: {seat}  currentHole: {h}  strokes: 1  Previous Score: {previous}"
 
-    if last and h + 1 == CARD_ONLY:
+    if last and h + 1 == withhold:
         return ["Real putt made and all players done - AllPlayersHoledOut"]
     lines = ["Hole out !!!"] if s["outcome"] == "holed" else []
     lines += [credit(n - 1), f"Selecting shot for player: {seat}"]

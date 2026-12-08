@@ -17,14 +17,15 @@ from PIL import Image, ImageDraw, ImageFont
 
 from commentator.config import DEFAULT_REGIONS, NEW_UI_REGIONS
 from commentator.fixtures import load_screen
-from tools.fake_gspro_replay import fire_lines, fixture_model, hole_no, replay_env, result_lines, round_entry
+from tools.fake_gspro_replay import completion, fire_lines, fixture_model, hole_no, replay_env, result_lines, round_entry
 from tools.fake_gspro_round import (
-    ROOT, TEE, append, interrupt_on_shutdown, local_config, new_work_dir, publish, rows, show,
+    ROOT, TEE, append, interrupt_on_shutdown, local_config, new_work_dir, open_staging, publish, rows, show,
     start_booth, stop_booth, wait_for,
 )
 
 VERSION = "GSPro Version: 3.59.11 PUBLIC BETA"
 PLAYERS = ("Alex", "Blake")
+NINE_BUDGET = (9, 2)  # scripted-nine's holes and players: staging's --hole-budget/--player-budget
 
 
 def expect(label, observed, expected):
@@ -32,9 +33,19 @@ def expect(label, observed, expected):
         raise AssertionError(f"{label}: expected {expected!r}, observed {observed!r}")
 
 
-def address(player, hole, stroke, pair, hidden=False):
+def club_name(code):
+    # GSPro's club box words (hud.CLUB_WORDS reads them back to the code).
+    kind = {"W": "Wood", "H": "Hybrid", "I": "Iron"}
+    return {"DR": "Driver", "PT": "Putter"}.get(code) or (
+        f"{code[0]} Wedge" if code.endswith("W") and code[0].isalpha() else f"{code[0]} {kind[code[1]]}")
+
+
+def address(player, hole, stroke, pair, hidden=False, club=None):
     image, _ = load_screen(TEE)
     draw = ImageDraw.Draw(image)
+    if club and club != "DR":  # the fixture's club box says Driver
+        draw.rectangle((30, 906, 146, 944), fill="#0b1a17")
+        draw.text((88, 925), club_name(club), anchor="mm", font=ImageFont.load_default(size=26), fill="white")  # 24: OCR misses "3 Wood"
     draw.rectangle((0, 90, 620, 395), fill="black")  # no opponent pixels from the fixture
     if player != "Alex":
         draw.rectangle((39, 27, 290, 63), fill="#001618")
@@ -67,24 +78,32 @@ def players_setup():
     return image
 
 
-def stroke_entries(shot, game, ordinal, player, hole, stroke, wet):
-    # A straight 358 m hole. The third stroke and its re-hit start at the same drop,
-    # five metres short of the splash.
-    start = {1: 0, 2: 200, 3: 195}[stroke]
-    end = {"holed": 358, "conceded": 357.4}.get(shot["outcome"], min(330, start + 200))
+def stroke_entries(shot, game, ordinal, player, hole, stroke, wet, *, start=None, end=None, club=None,
+                   lie_before=None, ob=False, splash=False, drop=195):
+    # A straight 358 m hole. By default the third stroke and its re-hit start at the
+    # same drop, five metres short of the splash.
+    start = {1: 0, 2: 200, 3: 195}[stroke] if start is None else start
+    end = end if end is not None else {"holed": 358, "conceded": 357.4}.get(shot["outcome"], min(330, start + 200))
     speed = 100.0 + ordinal
-    s = dict(shot, name=player, hole=f"Hole {hole}", shot_number=stroke, club="DR" if stroke == 1 else "7I",
+    putt = shot["is_putt"]
+    flight = [[0, 0, start, 0], [0, 0, end - 2, 2]] if putt else [
+        [0, 0, start, 0], [0, 12, (end + start) / 2, 1], [0, 0, end - 2, 2]]
+    s = dict(shot, name=player, hole=f"Hole {hole}", shot_number=stroke,
+             club=club or ("DR" if stroke == 1 else "7I"),
              start_x=0, start_y=0, start_z=start, end_x=0, end_y=0, end_z=end, land_x=0, land_y=0, land_z=end - 2,
-             flight=json.dumps([[0, 0, start, 0], [0, 12, (end + start) / 2, 1], [0, 0, end - 2, 2]]),
-             flight_s=2, roll=json.dumps([[0, 0, end - 2, 2], [0, 0, end, 3]]),
-             ball_speed=speed, launch_angle=18, start_direction=0, total_spin=3200, spin_axis=0,
-             carry_raw=(end - 2 - start) * 1.09361, lie_before={1: "tee", 2: "fairway", 3: "drop zone"}[stroke],
-             lie_after="water" if wet else "green" if shot["outcome"] else "fairway")
+             flight=json.dumps(flight), flight_s=2, roll=json.dumps([[0, 0, end - 2, 2], [0, 0, end, 3]]),
+             ball_speed=speed, launch_angle=1 if putt else 18, start_direction=0, total_spin=0 if putt else 3200,
+             spin_axis=0, carry_raw=0 if putt else (end - 2 - start) * 1.09361,
+             lie_before=lie_before or {1: "tee", 2: "fairway", 3: "drop zone"}[stroke],
+             lie_after="water" if wet or splash else "rough" if ob else
+             "green" if shot["outcome"] or putt or end >= 345 else "fairway")
     course = SimpleNamespace(folder="paynes_valley_gsp", pars={hole: 4}, pins={hole: (0, 0, 358)})
     entry = round_entry(s, course, game, str(uuid.uuid4()))
-    if wet:
-        drop = dict(x=0, y=0, z=195)
-        copy = dict(entry, ShotID=str(uuid.uuid4()), HoleShot=stroke + 1, ShotResult=2, StartingPOS=drop, EndingPOS=drop)
+    if wet or ob:
+        # The penalty's own entry: the ball placed at the drop, or back on the tee to re-hit.
+        at = dict(x=0, y=0, z=drop if wet else 0)
+        copy = dict(entry, ShotID=str(uuid.uuid4()), HoleShot=stroke + 1, ShotResult=2 if wet else 3,
+                    StartingPOS=at, EndingPOS=at)
     elif shot["outcome"] == "conceded":
         entry["HoleResult"] = 3  # only the copy is in the cup; both entries carry the struck ball's launch
         copy = dict(entry, ShotID=str(uuid.uuid4()), HoleShot=stroke + 1, HoleResult=7, EndingPOS=dict(x=0, y=0, z=358))
@@ -94,26 +113,35 @@ def stroke_entries(shot, game, ordinal, player, hole, stroke, wet):
 
 
 class Tape:
-    def __init__(self, work, port, opener):
+    def __init__(self, work, port, opener, cloud=None):
+        # cloud: (input folder, season DB, booth env) of an allowlisted paired staging profile.
         self.work = work
-        self.db = work / "logs/season.db"
+        self.cloud = cloud
+        inputs, self.db, self.env = cloud or (work, work / "logs/season.db", None)
         self.frame = work / "frame.png"
-        self.log = work / "Player.log"
-        self.dat = work / "currentRound.dat"
+        self.log = inputs / "Player.log"
+        self.dat = inputs / "currentRound.dat"
         self.blank = Image.new("RGB", (1920, 1080))
         show(self.frame, self.blank)
         append(self.log, VERSION)
         publish(self.dat, b"[]")
-        cfg = local_config(work, port, "fixture")
-        cfg["commentary"].update(opener=opener, preround=False)
-        league = work / "league.json"
-        league.write_text('{"teams":[]}')
-        cfg["league_file"] = str(league)
-        self.config = work / "config.yaml"
-        self.config.write_text(json.dumps(cfg))
+        self.config = None
+        if not cloud:
+            cfg = local_config(work, port, "fixture")
+            cfg["commentary"].update(opener=opener, preround=False)
+            league = work / "league.json"
+            league.write_text('{"teams":[]}')
+            cfg["league_file"] = str(league)
+            self.config = work / "config.yaml"
+            self.config.write_text(json.dumps(cfg))
         self.rounds = []
         self.matches = {}
         self.boots = 0
+        self.ordinal = 0
+        self.finished = set()
+        # A paired profile's DB already holds earlier runs; the oracle reads only rows after these.
+        self.floor = rows(self.db, "SELECT coalesce(max(id),0) FROM shots")[0][0] if self.db.exists() else 0
+        self.began = rows(self.db, "SELECT coalesce(max(started_at),0) FROM round_records")[0][0] if self.db.exists() else 0
 
     @contextlib.contextmanager
     def booth(self, *, verbose=False):
@@ -122,12 +150,16 @@ class Tape:
         ready.unlink(missing_ok=True)
         self.output = self.work / f"booth-{self.boots}.log"
         with self.output.open("w") as transcript:
-            cmd = ["-c", str(self.config)]
+            cmd = ["-c", str(self.config)] if self.config else []
             if verbose:
                 cmd.append("-v")
-            self.proc = start_booth(self.work, cmd, replay_env(self.work), transcript)
+            self.proc = start_booth(self.work, cmd, dict(self.env) if self.cloud else replay_env(self.work),
+                                    transcript)
             try:
                 self.wait("booth readiness", ready.exists)
+                if self.cloud:
+                    # The paired engine starts off air until its first allowance sync.
+                    self.logged(": Booth on air\n")
                 yield
             finally:
                 stop_booth(self.proc)
@@ -153,7 +185,8 @@ class Tape:
 
     def opened(self):
         [(self.rid,)] = self.wait("opening tee", lambda: rows(self.db, """
-            SELECT uuid FROM round_records WHERE kind='round' AND state='in_progress' AND course='Paynes Valley'"""))
+            SELECT uuid FROM round_records WHERE kind='round' AND state='in_progress' AND course='Paynes Valley'
+            AND started_at>?""", (self.began,)))
         self.rounds.append(self.rid)
         expect("opening roster", rows(self.db, "SELECT seat,name FROM round_slots WHERE round_uuid=? ORDER BY seat",
                                       (self.rid,)), list(enumerate(PLAYERS if self.pair else PLAYERS[:1])))
@@ -162,27 +195,33 @@ class Tape:
         self.tee(hole, pair)
         self.opened()
 
-    def swing(self, stroke, *, seat=0, hole=1, outcome=None, last=False, wet=False, hidden=False):
-        player = PLAYERS[seat]
-        show(self.frame, address(player, hole, stroke, self.pair))
+    def swing(self, stroke, *, seat=0, hole=1, outcome=None, last=False, wet=False, hidden=False, ob=False,
+              splash=False, **where):
+        # where: start, end, club, lie_before, drop (stroke_entries). splash: a ball in the
+        # water that's taken back before GSPro's penalty lands (the next call is mulligan()).
+        player, club = PLAYERS[seat], where.get("club")
+        show(self.frame, address(player, hole, stroke, self.pair, club=club))
         time.sleep(4)  # two HUD polls and the setup settle / pre-impact player buffer
         if hidden:
-            show(self.frame, address(player, hole, stroke, self.pair, hidden=True))
-        shot = dict(is_putt=False, outcome=outcome, seat=seat, gimme_yards=2 if outcome == "conceded" else None)
+            show(self.frame, address(player, hole, stroke, self.pair, hidden=True, club=club))
+        putt = where.get("club") == "PT"
+        shot = dict(is_putt=putt, outcome=outcome, seat=seat, gimme_yards=2 if outcome == "conceded" else None)
         [(floor,)] = rows(self.db, "SELECT coalesce(max(id),0) FROM shots")
         append(self.log, *fire_lines(shot))
         time.sleep(3)  # flight and roll; don't publish the stroke at impact
         if hidden:
-            self.dat.rename(self.work / "previousRound.dat")
+            self.dat.rename(self.dat.with_name("previousRound.dat"))
             publish(self.dat, b'[{"ShotID":')
             self.logged("Can't read currentRound.dat yet: Expecting value")
-        entries = stroke_entries(shot, self.game, len(self.entries), player, hole, stroke, wet)
+        entries = stroke_entries(shot, self.game, self.ordinal, player, hole, stroke, wet, ob=ob, splash=splash,
+                                 **where)
+        self.ordinal += 1
         entry = entries[0]
         self.entries.extend(entries)
-        if wet:
+        if wet or splash:
             append(self.log, "Hit_water")
         publish(self.dat, json.dumps(self.entries).encode())
-        append(self.log, *result_lines(shot, entry, last, stroke + (2 if wet else 1)))
+        append(self.log, *result_lines(shot, entry, last, stroke + (2 if wet or ob else 1), withhold=None))
         [(row,)] = self.wait(f"file match, seat {seat} hole {hole} stroke {stroke}", lambda: rows(self.db, """
             SELECT s.id FROM shot_tracks t JOIN shots s ON s.id=t.shot_id
             WHERE t.gspro_shot_id=? AND s.id>? AND s.ball_speed=?""",
@@ -192,6 +231,40 @@ class Tape:
             score = stroke + (outcome == "conceded")
             self.logged(f"{player} scored {score} on hole {hole} (GSPro's log)")
         return row
+
+    def mulligan(self, stroke, *, seat=0, hole=1):
+        # GSPro marks the taken-back entry and logs the stroke removed before the re-hit.
+        self.entries[-1]["ShotResult"] = 1
+        publish(self.dat, json.dumps(self.entries).encode())
+        append(self.log, f"ActivePlayer: {seat}  currentHole: {hole - 1}  strokes: -1  Previous Score: {stroke}")
+
+    def finish(self, holes):
+        show(self.frame, self.blank)
+        append(self.log, *completion(SimpleNamespace(pars=dict.fromkeys(holes, 4))))
+        self.wait("finished round", lambda: rows(self.db, """
+            SELECT 1 FROM round_records WHERE uuid=? AND state='finished'""", (self.rid,)))
+        self.finished.add(self.rid)
+
+    def uploaded(self, rid):
+        wait_for(self.proc, self.output, f"upload of {rid}", lambda: rows(self.db, """SELECT 1 FROM round_records r
+            JOIN cloud_uploads u ON u.uuid=r.uuid WHERE r.uuid=? AND r.state!='in_progress' AND u.revision>=1""",
+            (rid,)), 240)
+
+    def drained(self, quit=False):
+        # Every round this run started (its UUID known or not) closed and uploaded. quit: End Round again
+        # for one still in progress, as a round the booth opened after the last quit would be.
+        start = time.monotonic()
+        sent = [start]
+
+        def done():
+            live = rows(self.db, """SELECT r.state='in_progress' FROM round_records r
+                LEFT JOIN cloud_uploads u ON u.uuid=r.uuid WHERE r.kind='round' AND r.started_at>?
+                AND (r.state='in_progress' OR coalesce(u.revision,0)=0)""", (self.began,))
+            if quit and any(open_ for (open_,) in live) and time.monotonic() - sent[0] > 10:
+                append(self.log, "End Round Button Click")
+                sent[0] = time.monotonic()
+            return not live and (not quit or time.monotonic() - start > 10)  # a queued start commits
+        wait_for(self.proc, self.output, "this run's rounds closed and uploaded", done, 240)
 
     def quit(self):
         show(self.frame, self.blank)
@@ -207,7 +280,7 @@ class Tape:
         # an orphan in practice must fail too. A gimme has a row but no physical track.
         stored = rows(self.db, """SELECT s.id,s.record_uuid,s.player,p.name,s.hole,s.shot_number,s.mulligan,
             s.outcome,s.is_putt,s.ball_speed,t.gspro_shot_id FROM shots s LEFT JOIN round_slots p
-            ON p.round_uuid=s.record_uuid AND p.slot_id=s.slot_id LEFT JOIN shot_tracks t ON t.shot_id=s.id ORDER BY s.id""")
+            ON p.round_uuid=s.record_uuid AND p.slot_id=s.slot_id LEFT JOIN shot_tracks t ON t.shot_id=s.id WHERE s.id>? ORDER BY s.id""", (self.floor,))
         actual = []
         for row, rid, player, slot, hole, n, mul, out, putt, speed, track in stored:
             if out == "gimme":
@@ -328,25 +401,122 @@ def first_tee_restart(t):
     t.card([])
 
 
+# Two players, nine par-4 holes. Each stroke: "CLUB START-END [holed|conceded|water|ob|mulligan|splash]".
+# water/ob draw a penalty (the next stroke is +2: from the drop, or re-teed); mulligan takes the
+# stroke back and re-hits it; splash is a ball in the water taken back before GSPro's penalty lands.
+NINE_SCRIPT = {
+    1: (["DR 0-250", "9I 250-352", "PT 352-358 holed"], ["DR 0-240", "8I 240-356.5 conceded"]),
+    2: (["DR 0-200 water", "7I 195-356.5 conceded"], ["DR 0-180 ob", "DR 0-245", "PW 245-352", "PT 352-358 holed"]),
+    3: (["DR 0-150 mulligan", "DR 0-260", "PW 260-358 holed"], ["3W 0-230", "7I 230-340", "PT 340-356.5 conceded"]),
+    4: (["5H 0-210", "6I 210-345", "PT 345-358 holed"], ["DR 0-200 splash", "DR 0-255", "GW 255-356.5 conceded"]),
+    5: (["DR 0-270", "SW 270-358 holed"], ["DR 0-235", "4I 235-300", "SW 300-350 mulligan", "SW 300-356.5 conceded"]),
+    6: (["2H 0-220", "7I 220-350", "PT 350-356.5 conceded"], ["DR 0-200 water", "6I 195-345", "PT 345-358 holed"]),
+    7: (["DR 0-255", "8I 255-357 conceded"], ["DR 0-250", "9I 250-320 mulligan", "9I 250-352", "PT 352-358 holed"]),
+    8: (["DR 0-170 ob", "3W 0-240", "9I 240-356.5 conceded"], ["DR 0-260", "PW 260-358 holed"]),
+    9: (["DR 0-250", "GW 250-356.5 conceded"], ["DR 0-245", "8I 245-350", "PT 350-358 holed"]),
+}
+
+
+def scripted_nine(t, script=NINE_SCRIPT):
+    holes, seats = NINE_BUDGET
+    if list(script) != list(range(1, holes + 1)) or any(len(plays) != seats for plays in script.values()):
+        raise ValueError(f"the script must be holes 1-{holes} for {seats} players (the staging budget)")
+    t.opening(pair=True)
+    wanted, cards, clubs = [], {p: ({}, [0]) for p in PLAYERS}, {}
+    for hole, plays in script.items():
+        if hole != 1:
+            show(t.frame, address("Alex", hole, 1, True))
+            time.sleep(6)  # the next tee through several HUD polls
+        for seat, strokes in enumerate(plays):
+            player, n, lie = PLAYERS[seat], 1, "tee"
+            for i, step in enumerate(strokes):
+                club, span, *flag = step.split()
+                start, end = map(float, span.split("-"))
+                kind = flag[0] if flag else None
+                outcome = kind if kind in ("holed", "conceded") else None
+                row = t.swing(n, seat=seat, hole=hole, outcome=outcome, club=club, start=start, end=end,
+                              lie_before=lie, wet=kind == "water", ob=kind == "ob", splash=kind == "splash",
+                              last=seat == len(plays) - 1 and i == len(strokes) - 1)
+                wanted.append((row, 1, player, hole, n, int(kind in ("mulligan", "splash"))))
+                clubs[row] = club
+                if kind in ("mulligan", "splash"):
+                    t.mulligan(n, seat=seat, hole=hole)
+                    continue
+                if kind == "conceded":
+                    wanted.append((None, 1, player, hole, n + 1, 0))
+                cards[player][1][0] += kind in ("water", "ob")
+                lie = ("drop zone" if kind == "water" else "tee" if kind == "ob"
+                       else "green" if end >= 345 else "fairway")
+                n += 2 if kind in ("water", "ob") else 1
+            cards[player][0][str(hole)] = n - 1 + (kind == "conceded")
+    t.finish(script)
+    t.shots(wanted)
+    expect("clubs read off the HUD", dict(rows(t.db, f"""SELECT id,club FROM shots
+        WHERE id IN ({",".join("?" * len(clubs))})""", tuple(clubs))), clubs)
+    # The stored club can come from the file's when the screen read none; the HUD's own read is in the transcript.
+    expect("clubs the HUD read at impact, in order", re.findall(r"\] impact HUD .* club ([^,]+),", t.output.read_text(
+        errors="replace")), [step.split()[0] for plays in script.values() for strokes in plays for step in strokes])
+    t.card([(p, scores, sum(scores.values()), len(scores), 1, pen) for p, (scores, [pen]) in cards.items()])
+    expect("fairways hit (side, hit, tries)", rows(t.db, """SELECT side,fir_hit,fir_tries FROM rounds
+        WHERE round_uuid=? ORDER BY side""", (t.rid,)), [(p, 7, 9) for p in PLAYERS])
+    return None
+
+
 @interrupt_on_shutdown()
-def run_fault(name, path=None):
+def run_fault(name, path=None, staging=None):
+    # staging: the CLI's args; open_staging checks the allowlist and budget, holds the profile's
+    # locks for the run and makes the work dir. Only scripted-nine runs there.
+    path = staging.work_dir if staging else path
     if (path or Path(tempfile.gettempdir())).resolve().is_relative_to(ROOT):
         raise ValueError("fault work directory must be outside the checkout")
-    work = new_work_dir(path)
+    with contextlib.ExitStack() as held:
+        cloud = None
+        if staging:
+            if name != "scripted-nine":
+                raise ValueError("only scripted-nine runs on staging")
+            prof, inputs, path, env = open_staging(staging, held, NINE_BUDGET)
+            cloud = (inputs, prof.db, env)
+        return _run_fault(name, path, cloud)
+
+
+def _run_fault(name, path, cloud):
+    if cloud:
+        work = path
+    else:
+        work = new_work_dir(path)
     print(f"Private fault artifacts: {work}", flush=True)
     expected_failure = None
     try:
         with fixture_model() as port:
-            t = Tape(work, port, opener=name == "booth-restart")
+            t = Tape(work, port, opener=name == "booth-restart", cloud=cloud)
             if name == "booth-restart":
                 booth_restart(t)
             else:
                 with t.booth(verbose=name == "hidden-hud"):
-                    expected_failure = {"back-nine": back_nine, "water-drop": water_drop, "hidden-hud": hidden_hud,
-                                        "quit": quit_mid_round, "gspro-restart": gspro_restart,
-                                        "first-tee-restart": first_tee_restart}[name](t)
+                    try:
+                        expected_failure = {"back-nine": back_nine, "water-drop": water_drop,
+                                            "hidden-hud": hidden_hud, "quit": quit_mid_round,
+                                            "gspro-restart": gspro_restart, "first-tee-restart": first_tee_restart,
+                                            "scripted-nine": scripted_nine}[name](t)
+                        if cloud:
+                            t.drained()
+                            for rid in t.rounds:
+                                t.uploaded(rid)
+                                print(f"Round {rid}: uploaded; check its admission and charge server-side.",
+                                      flush=True)
+                    except (Exception, KeyboardInterrupt) as exc:
+                        if cloud:
+                            try:
+                                with contextlib.suppress(OSError):
+                                    show(t.frame, t.blank)  # no tee left up to open another round
+                                append(t.log, "End Round Button Click")
+                                t.drained(quit=True)
+                            except (Exception, KeyboardInterrupt) as cleanup:
+                                exc.add_note(f"Staging cleanup of this run's rounds failed: {cleanup}")
+                        raise
             expect("round records", rows(t.db, """SELECT uuid,state FROM round_records
-                WHERE kind='round' ORDER BY started_at"""), [(r, "abandoned") for r in t.rounds])
+                WHERE kind='round' AND started_at>? ORDER BY started_at""", (t.began,)),
+                   [(r, "finished" if r in t.finished else "abandoned") for r in t.rounds])
     except Exception:
         print(f"FAIL {name}; see {work}", flush=True)
         raise

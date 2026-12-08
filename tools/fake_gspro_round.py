@@ -23,7 +23,8 @@ source.gspro_log to the absolute <profile home>/fake-gspro-input/Player.log.
 That directory must NOT exist. On macOS also set overlay.enabled=false: the Tk
 ON AIR badge cannot create a window from the booth's background thread.
 Set SHOTCAST_CLOUD_PREVIEW=1 and supply --mode staging --allowlist FILE
---hole-budget 1 --player-budget 1. FILE is an independently provisioned JSON object
+--hole-budget 1 --player-budget 1 (or --fault scripted-nine with --hole-budget 9
+--player-budget 2: two players, mulligans, water and OB penalties, gimmes, uploaded). FILE is an independently provisioned JSON object
 with origin (exact HTTPS staging origin), tenant (ID) and bay ("id:..." or "name:...").
 On failure while driving the booth, the driver sends GSPro's quit and waits up to
 four minutes for the booth to close and upload that round (or all rounds started
@@ -65,9 +66,9 @@ def rows(db, sql, args=()):
         return conn.execute(sql, args).fetchall()
 
 
-def check_target(prof, allowed, holes, players):
-    if (holes, players) != (1, 1):
-        raise ValueError("stage 1 requires explicit budgets of one hole and one player")
+def check_target(prof, allowed, holes, players, budget=(1, 1)):
+    if (holes, players) != budget:
+        raise ValueError(f"this run requires explicit budgets of {budget[0]} hole(s) and {budget[1]} player(s)")
     if not prof or not prof.connected or not prof.bound:
         raise ValueError("a healthy, pre-paired test profile is required")
     target = {"origin": prof.origin, "tenant": prof.bound[1], "bay": cloud.bay_of(prof.rec)}
@@ -321,7 +322,7 @@ def main(argv=None):
     parser.add_argument("--hole-budget", type=int)
     parser.add_argument("--player-budget", type=int)
     parser.add_argument("--fault", choices=("back-nine", "water-drop", "hidden-hud", "quit",
-                                           "booth-restart", "gspro-restart", "first-tee-restart"))
+                                           "booth-restart", "gspro-restart", "first-tee-restart", "scripted-nine"))
     parser.add_argument("--replay-round", nargs=2, metavar=("DB", "UUID"))
     parser.add_argument("--recording", type=Path)
     parser.add_argument("--holes", choices=["1-9"])
@@ -332,13 +333,15 @@ def main(argv=None):
     parser.add_argument("--game-crop", help="game viewport W:H:X:Y inside the recorded frame")
     args = parser.parse_args(argv)
     if args.fault:
-        if args.mode != "local" or any(x is not None for x in (
-                args.allowlist, args.hole_budget, args.player_budget, args.replay_round, args.recording,
-                args.holes, args.setup_at, args.session_start, args.video_offset, args.game_crop)):
-            parser.error("fault tapes are local only; no staging or recording options")
+        staged = args.fault == "scripted-nine" and args.mode == "staging"
+        if (args.mode != "local" and not staged) or any(x is not None for x in (
+                args.replay_round, args.recording, args.holes, args.setup_at, args.session_start,
+                args.video_offset, args.game_crop)) or (not staged and any(x is not None for x in (
+                    args.allowlist, args.hole_budget, args.player_budget))):
+            parser.error("fault tapes are local only (scripted-nine may run on staging); no recording options")
         from tools.fake_gspro_faults import run_fault
 
-        return run_fault(args.fault, args.work_dir)
+        return run_fault(args.fault, args.work_dir, staging=args if staged else None)
     if args.replay_round:
         if args.mode != "local" or any(x is not None for x in (args.allowlist, args.hole_budget, args.player_budget)):
             parser.error("recorded replay is local only; no staging profile or budget")
@@ -362,25 +365,31 @@ def new_work_dir(path):
     return work
 
 
+def open_staging(args, held, budget=(1, 1)):
+    if os.environ.get(cloud.PREVIEW_ENV) != "1" or not args.allowlist:
+        raise ValueError("staging requires preview and an explicit --allowlist")
+    prof = cloud.locate()
+    allowed = json.loads(args.allowlist.read_text())
+    check_target(prof, allowed, args.hole_budget, args.player_budget, budget)
+    # Don't drive anyone else's running booth. The child takes and rechecks its own lock.
+    held.enter_context(cloud.running(prof, "tray", wait=0))
+    with cloud.running(prof, "run", wait=0) as locked:
+        check_target(locked, allowed, args.hole_budget, args.player_budget, budget)
+        inputs = staging_inputs(locked)
+        if args.work_dir and args.work_dir.resolve() == inputs.resolve():
+            raise ValueError("staging work dir must be separate from fake-gspro-input")
+        work = new_work_dir(args.work_dir)
+        inputs.mkdir(mode=0o700)
+    env = dict(os.environ)
+    env[cloud.EXPECT_ENV] = cloud.expectation(prof)
+    return prof, inputs, work, env
+
+
 def run(args, held):
     staging = args.mode == "staging"
     env = dict(os.environ)
     if staging:
-        if os.environ.get(cloud.PREVIEW_ENV) != "1" or not args.allowlist:
-            raise ValueError("staging requires preview and an explicit --allowlist")
-        prof = cloud.locate()
-        allowed = json.loads(args.allowlist.read_text())
-        check_target(prof, allowed, args.hole_budget, args.player_budget)
-        # Don't drive anyone else's running booth. The child takes and rechecks its own lock.
-        held.enter_context(cloud.running(prof, "tray", wait=0))
-        with cloud.running(prof, "run", wait=0) as locked:
-            check_target(locked, allowed, args.hole_budget, args.player_budget)
-            inputs = staging_inputs(locked)
-            if args.work_dir and args.work_dir.resolve() == inputs.resolve():
-                raise ValueError("staging work dir must be separate from fake-gspro-input")
-            work = new_work_dir(args.work_dir)
-            inputs.mkdir(mode=0o700)
-        env[cloud.EXPECT_ENV] = cloud.expectation(prof)
+        prof, inputs, work, env = open_staging(args, held)
         db, cmd = prof.db, []
     else:
         if any(x is not None for x in (args.allowlist, args.hole_budget, args.player_budget)):
