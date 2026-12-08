@@ -97,8 +97,10 @@ def league_round(e, names=("MikeD", "Sarah")):
 
 
 def local_round(e, uuid, *, week="wk_1", days_ago=0, sent=None, error=None, shots=(), scores=None, net=None,
-                team="Aces", course="Pebble Beach", listed=False):
-    """One of this bay's league rounds, decided for the league's week, with its shots, card and week net."""
+                team="Aces", course="Pebble Beach", listed=False, played_in=""):
+    """One of this bay's league rounds, decided for the league's week, with its shots, card and week net
+    (kept with its team ID and the flight it played in: `played_in`, else its flight; None: a row kept
+    before they were)."""
     db = e.store.db
     db.execute("INSERT INTO round_records (uuid, kind, started_at, state, assigned) VALUES (?, 'round', ?,"
                " 'finished', 'live')", (uuid, NOW - days_ago * 86400))
@@ -119,8 +121,10 @@ def local_round(e, uuid, *, week="wk_1", days_ago=0, sent=None, error=None, shot
                          (e.store.session_id, NOW, day(-days_ago), course, team, team,
                           json.dumps(scores or {}), uuid)).lastrowid
         if net is not None:
-            db.execute("INSERT INTO week_results (ended_at, week, end_date, team, net, round_id) VALUES (?, 2, ?, ?, ?, ?)",
-                       (NOW, day(3), team, net, rid))
+            flight = "fl_b" if team == "Birdies" else "fl_a" if played_in == "" else played_in
+            db.execute("INSERT INTO week_results (ended_at, week, end_date, team, net, round_id, team_id, flight)"
+                       " VALUES (?, 2, ?, ?, ?, ?, ?, ?)",
+                       (NOW, day(3), team, net, rid, None if played_in is None else tid, flight))
     db.commit()
 
 
@@ -171,7 +175,7 @@ def test_this_bays_finished_rounds_place_tonights_net_but_are_never_posted_final
     assert "By the booth's count Aces finish week 2 at net 3 under par. Against the 2 other teams in the A " \
            "flight with a week 2 score so far, that would be 3rd for the week (the league's results page posts " \
            "the official result)." in e._week_board_facts(r, True)
-    assert talk(e).sim_nets("wk_1", but=r.uuid) == {"Hackers": (-5, False)}
+    assert talk(e).sim_nets("wk_1", but=r.uuid) == {"tm_h": (-5, False, "fl_a")}
     # A refused round never stands in; listed by the pack, its word stands (no figure of this bay's).
     e.store.db.execute("INSERT INTO cloud_uploads (uuid, revision, error) VALUES ('r-hackers', 0, 'refused')")
     assert talk(e).sim_nets("wk_1") == {}
@@ -356,7 +360,7 @@ def test_this_bays_week_results_kept_the_other_way_are_not_compared(tmp_path):
     e = paired(tmp_path, net=[[-3, -1, -1, 2], [None, None, None, -6]])
     r = league_round(e)
     local_round(e, "r-hackers", net=-5, team="Hackers")                 # (kept net)
-    assert talk(e).sim_nets("wk_1", but=r.uuid) == {"Hackers": (-5, False)}
+    assert talk(e).sim_nets("wk_1", but=r.uuid) == {"tm_h": (-5, False, "fl_a")}
     # The A flight scored gross since: Aces' gross round isn't placed against the Hackers' net one, nor
     # said to be the score to beat (there is one, just not of its kind).
     s = setup()
@@ -371,6 +375,31 @@ def test_this_bays_week_results_kept_the_other_way_are_not_compared(tmp_path):
     e.store.db.execute("UPDATE week_results SET gross = 1")
     assert "Against the 1 other team in the A flight with a week 2 score so far, that would be 2nd" \
         in " ".join(e._cloud_week_facts(r, closing=True))
+
+
+def test_this_bays_week_results_are_placed_by_team_id_and_the_flight_they_played_in(tmp_path):
+    e = paired(tmp_path, net=[[-3, -1, -1, 2], [None, None, None, -6]])
+    local_round(e, "r-hackers", net=-5, team="Hackers")                 # (played in A)
+    r = league_round(e)
+    r.team_net = lambda team: (-3, r.holes) if team == "Aces" else None
+    # Since: the Hackers renamed and moved to B. Their week was played in A: Aces are placed against it.
+    s = setup()
+    s["teams"][2] |= {"name": "Hack Attack", "flight": "fl_b"}
+    keep(tmp_path, {L1: s}, {L1: pack(s, net=[[-3, -1, -1, 2], [None, None, None, -6]],
+                                      flight=[["fl_a"] * 3 + ["fl_b"], ["fl_a", "fl_a", "fl_b", "fl_b"]])
+                             | {"generation": 2}})
+    closer = " ".join(e._cloud_week_facts(r, closing=True))
+    assert "Against the 1 other team in the A flight with a week 2 score so far, that would be 2nd" in closer
+    # A row kept before its team was: no place, and no score to beat either.
+    e.store.db.execute("UPDATE week_results SET team_id = NULL, flight = NULL")
+    closer = " ".join(e._cloud_week_facts(r, closing=True))
+    assert "finish week 2 at net 3 under par (the league's results page" in closer
+    assert "score to beat" not in closer and "for the week" not in closer
+    # Kept by this booth: its team's ID and the flight it played in.
+    e.store.db.execute("DELETE FROM week_results")
+    e._record_week_results(r, {"Aces": 1})
+    assert [tuple(x) for x in e.store.db.execute("SELECT team, team_id, flight FROM week_results")] == \
+        [("Aces", "tm_a", "fl_a")]
 
 
 def test_a_fact_reads_one_pack_though_another_lands_while_its_made(tmp_path):

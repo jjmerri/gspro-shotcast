@@ -151,21 +151,23 @@ class Talk:
         at = ids.index(week_id) if isinstance(ids, list) and week_id in ids else None
         return _int(numbers[at]) if at is not None and isinstance(numbers, list) and at < len(numbers) else None
 
-    def sim_nets(self, week_id: str, but: str | None = None) -> dict[str, tuple[int, bool]]:
+    def sim_nets(self, week_id: str, but: str | None = None) -> dict[str, tuple[int, bool, str | None]]:
         """This bay's finished rounds of the week the pack doesn't have yet (unsent or sent today; never
-        a refused one): team -> (net, scored gross), the booth's count (week_results), the latest of a
-        team's week. Never on the board: only for where tonight's net would place for the week."""
+        a refused one): team ID -> (net, scored gross, the flight it played in), the booth's count
+        (week_results), the latest of a team's week; a result kept without its team ID (before they
+        were) under "?" + its team's name, with flight None, as it can't be placed. Never on the board:
+        only for where tonight's net would place for the week."""
         local = {u: w for u, w, _ in self._rounds(week_id, but, refused=False)}
         if not local:
             return {}
-        out: dict[str, tuple[int, bool]] = {}
+        out: dict[str, tuple[int, bool, str | None]] = {}
         marks = ", ".join("?" * len(local))
-        for team, net, kept_gross, uuid in self.store.db.execute(
-                "SELECT w.team, w.net, w.gross, r.round_uuid FROM week_results w JOIN rounds r ON r.id = w.round_id"
+        for team, net, kept_gross, tid, flight in self.store.db.execute(
+                "SELECT w.team, w.net, w.gross, w.team_id, w.flight FROM week_results w JOIN rounds r ON r.id = w.round_id"
                 f" WHERE r.excluded = 0 AND r.is_league = 1 AND r.round_uuid IN ({marks}) ORDER BY w.ended_at, w.id",
                 tuple(local)):
             if _int(net) is not None:
-                out[team] = (net, bool(kept_gross))
+                out[tid or f"?{team}"] = (net, bool(kept_gross), flight)
         return out
 
     # ---- closest to the pin, the longest drive, the holes -------------------------------------------

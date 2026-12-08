@@ -198,7 +198,9 @@ CREATE TABLE IF NOT EXISTS week_results (       -- a league team's finished week
     net INTEGER NOT NULL,                        -- team net to par, scored the way Squabbit does
     round_id INTEGER,                            -- one of the team's rounds rows: it counts while that does
     holes TEXT,                                  -- JSON {hole number: team net to par on it}, for the recap's story
-    gross INTEGER                                -- 1: scored gross (its flight is), `net` its gross to par; null: net
+    gross INTEGER,                               -- 1: scored gross (its flight is), `net` its gross to par; null: net
+    team_id TEXT,                                -- paired: the team's ID (null: kept before it was)
+    flight TEXT                                  -- paired: the flight it played in (with team_id: null is none)
 );
 CREATE TABLE IF NOT EXISTS predictions (
     id INTEGER PRIMARY KEY,

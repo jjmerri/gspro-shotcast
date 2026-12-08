@@ -45,11 +45,14 @@ class WeekMixin:
         if not week:
             return
         done = False
+        lg = self._round_league(r)
         for t in dict.fromkeys(t for t in r.teams if t in self.league.team_players):
             if (tn := r.team_net(t)) and tn[1] == r.holes and t in row_of:
                 holes = {r.start_hole + q - 1: v for q, v in (r.team_holes(t) or {}).items()}
                 self.store.record_week_result(week, r.schedule.get("end_date"), t, tn[0], row_of[t], holes,
-                                              gross=r.score_word(t) == "gross")
+                                              gross=r.score_word(t) == "gross",
+                                              team_id=(getattr(lg, "team_ids", None) or {}).get(t),
+                                              flight=(lg.flight(t) or (None,))[0])
                 done = True
         if done:
             self._publish_league_page()
@@ -405,11 +408,13 @@ class WeekMixin:
         # Where tonight's net would place: the posted nets, and this bay's own finished rounds of the week
         # the pack doesn't have yet (never posted: only for this comparison).
         try:
-            sims = {self._on_board(r, talk, t) or t: v for t, v in talk.sim_nets(self._week_id(r), but=r.uuid).items()}
+            sims = talk.sim_nets(self._week_id(r), but=r.uuid)
         except Exception:
             log.exception("Shotcast Cloud: this bay's week results can't be read")
             sims = {}
-        posted = {e.team for e in board.posted(week)}
+        # By team ID, each in the flight it played in (a team renamed or moved since stays itself).
+        ids = talk.league.team_ids
+        skip = {ids.get(b) for b in mine} | {ids.get(e.team) for e in board.posted(week)}
         for team in here:
             tn = r.team_net(team)
             if not tn or tn[1] < r.holes:
@@ -421,10 +426,10 @@ class WeekMixin:
                              "(the league's results page posts the official result).")
                 continue
             f = self._week_flight(board, week, b)
-            local = [(n, g) for t, (n, g) in sims.items() if t not in mine and t not in posted
-                     and self._week_flight(board, week, t) == f]
-            # (one kept the other way, its flight's scoring changed since: no place, nor a score to beat)
-            if any(g != (kind(team) == "gross") for _, g in local):
+            local = [(n, g) for t, (n, g, fl) in sims.items() if t not in skip and (f is ALL or fl == f)]
+            # (one kept the other way, its flight's scoring changed since, or one kept without its team:
+            # no place, nor a score to beat)
+            if any(g != (kind(team) == "gross") for _, g in local) or any(t.startswith("?") for t in sims):
                 facts.append(f"By the booth's count {label} finish week {week} at {kind(team)} {to_par(tn[0])} "
                              "(the league's results page posts the official result).")
                 continue

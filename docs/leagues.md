@@ -132,7 +132,9 @@ file by hand.
   round is kept with no net score, so it isn't one of the player's or team's net rounds. Posted
   scores are said as the pack they came from scores them; a team whose flight changed scoring
   mid-round isn't measured against them, nor against this bay's week results kept the other way
-  (`week_results.gross`): with one of those in its flight it gets no place and no score to beat. Each
+  (`week_results.gross`): with one of those in its flight it gets no place and no score to beat.
+  Those results are matched by team ID in the flight they were played in (`week_results.team_id`,
+  `flight`); one kept before those were never says "the score to beat". Each
   fact reads one pack, so a pack landing mid-fact can't pair one pack's score with the next's word,
   and finds the round's week and teams in it by their IDs (renumbered or renamed mid-round); one it
   hasn't gets no comparison. The pack's `weeks.flight` cell is the flight a team plays the week in,

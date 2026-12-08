@@ -62,11 +62,13 @@ class RoundsMixin:
         return cur.lastrowid
 
     def record_week_result(self, week: int, end_date: str | None, team: str, net: int, round_id: int,
-                           holes: dict[int, int] | None = None, gross: bool = False) -> None:
-        self.db.execute("INSERT INTO week_results (ended_at, week, end_date, team, net, round_id, holes, gross)"
-                        " VALUES (?,?,?,?,?,?,?,?)",
+                           holes: dict[int, int] | None = None, gross: bool = False, team_id: str | None = None,
+                           flight: str | None = None) -> None:
+        self.db.execute("INSERT INTO week_results (ended_at, week, end_date, team, net, round_id, holes, gross,"
+                        " team_id, flight) VALUES (?,?,?,?,?,?,?,?,?,?)",
                         (time.time(), week, end_date, team, net, round_id,
-                         json.dumps({str(h): v for h, v in holes.items()}) if holes else None, 1 if gross else None))
+                         json.dumps({str(h): v for h, v in holes.items()}) if holes else None, 1 if gross else None,
+                         team_id, flight if team_id else None))
         self.db.commit()
 
     def week_results(self, schedule: list[dict]) -> dict[int, dict[str, int]]:
