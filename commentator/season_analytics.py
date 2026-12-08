@@ -424,15 +424,15 @@ def highlight_rows(db: sqlite3.Connection, holes: list[dict], context: str | Non
             moments.append(holed_out(r, _hole_no(r["hole"])))
     tops = {}
     for name, (sql, k) in {
-        "drives": (f"SELECT shots.id, ts, player, ROUND({drive}) AS v, course, hole, date{j} WHERE {DRIVE_SQL}"
+        "drives": (f"SELECT shots.id, ts, player, {drive} AS v, course, hole, date{j} WHERE {DRIVE_SQL}"
                    f" AND {drive} IS NOT NULL{base} ORDER BY v DESC, ts, shots.id", lambda r: (-r["v"], r["ts"], r["id"])),
-        "approaches": (f"SELECT shots.id, ts, player, ROUND(finish_yards * 3) AS v, outcome, club, ROUND(to_pin_yards) AS from_yd,"
+        "approaches": (f"SELECT shots.id, ts, player, finish_yards * 3 AS v, outcome, club, ROUND(to_pin_yards) AS from_yd,"
                        f" course, hole, date, finish_yards AS _f{j} WHERE {APPROACH_SQL} AND finish_yards IS NOT NULL{base}"
                        f" ORDER BY finish_yards, ts, shots.id", lambda r: (r["_f"], r["ts"], r["id"])),
-        "chips": (f"SELECT shots.id, ts, player, ROUND(finish_yards * 3) AS v, outcome, club, ROUND(to_pin_yards) AS from_yd,"
+        "chips": (f"SELECT shots.id, ts, player, finish_yards * 3 AS v, outcome, club, ROUND(to_pin_yards) AS from_yd,"
                   f" lie_before AS lie, course, hole, date, finish_yards AS _f{j} WHERE {CHIP_SQL} AND finish_yards IS NOT NULL{base}"
                   f" ORDER BY finish_yards, ts, shots.id", lambda r: (r["_f"], r["ts"], r["id"])),
-        "putts": (f"SELECT shots.id, ts, player, ROUND(to_pin_yards * 3) AS v, course, hole, date, to_pin_yards AS _f{j}"
+        "putts": (f"SELECT shots.id, ts, player, to_pin_yards * 3 AS v, course, hole, date, to_pin_yards AS _f{j}"
                   f" WHERE is_putt = 1 AND outcome = 'holed' AND to_pin_yards IS NOT NULL{base}"
                   f" ORDER BY to_pin_yards DESC, ts, shots.id", lambda r: (-r["_f"], r["ts"], r["id"])),
     }.items():

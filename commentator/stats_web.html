@@ -347,6 +347,10 @@ const feet = f => {
 const gimme = f => units.m ? +(f * FT_M).toFixed(2) + " m" : +(+f).toFixed(1) + " ft";
 // A putting range the stats give in feet ("3-6 ft", "20+ ft") in the picked unit.
 const feetRange = s => units.m && / ft$/.test(s || "") ? s.replace(/[\d.]+/g, n => +(n * FT_M).toFixed(1)).replace(/ ft$/, " m") : s;
+// Text the app wrote in yards and feet ("holes out from 64 yd", "a 12 ft putt") in the picked unit: only
+// a distance after one of its words ("from", "a", "to", "the", "one", "yet:", "fairway,", "green,"), never a name's.
+const unitText = s => units.m && s ? s.replace(/(\b(?:from|an?|to|the|one|fairway,|green,)|yet:) (\d+(?:\.\d+)?|\?) (yd|ft)\b/g, (_, w, n, u) =>
+  `${w} ${n === "?" ? "? m" : u === "yd" ? dist(+n, 0) : feet(+n)}`) : s;
 // A speed in mph as shown: "2 mph" or "3 km/h".
 const speed = v => v === null || v === undefined ? "–" : units.kmh ? Math.round(v * MPH_KMH) + " km/h" : Math.round(v) + " mph";
 // The header's menu: both choices in one.
@@ -377,7 +381,7 @@ async function getJSON(url, opts) {
 // swing times, round details, transcripts and hole replays, read a few pages at a time. A site from before data files has
 // one, v/<version>/stats.db.
 const LIB = "vendor/sql.js-httpvfs-0.8.12/";
-const PAGE_FORMAT = 4;   // the summaries' shape this page reads (stats_site.PAGE_FORMAT; latest.json's "page")
+const PAGE_FORMAT = 5;   // the summaries' shape this page reads (stats_site.PAGE_FORMAT; latest.json's "page")
 // Reload the page for `why`, once a tab: true when it's reloading.
 function reloadOnce(why) {
   try {
@@ -1254,7 +1258,7 @@ function renderHome() {
     <td class="l">${esc(g.first.course)}<div class="sub">${g.sides.map(r => `${esc(sideName(r))} ${dash(r.gross)} (${toPar(r.to_par)})`).join(" · ")}</div></td></tr>`).join("")}</tbody></table>
     <p class="sub"><button class="link" data-tab="rounds">All rounds →</button></p>` : '<p class="empty">No rounds in this view yet.</p>';
   const ms = ((d.highlights["3m"] || {}).moments || []).filter(m => !me || m.player === me).slice(0, 5);
-  const moments = ms.length ? ms.map(m => `<div class="moment"><div class="kind">${esc(m.kind)}</div><div><b>${esc(m.player)}</b> · ${esc(m.text)}
+  const moments = ms.length ? ms.map(m => `<div class="moment"><div class="kind">${esc(m.kind)}</div><div><b>${esc(m.player)}</b> · ${esc(unitText(m.text))}
     <div class="sub">${esc(m.date)} · ${esc(m.course)}${m.hole ? ` · hole ${m.hole}` : ""}${shotActions(m)}</div></div></div>`).join("")
     + `<p class="sub"><button class="link" data-tab="highlights">All records and moments →</button></p>` : "";
   const pickHint = me ? "" : `<p class="sub">Pick yourself in the “Everyone” menu at the top to see your own numbers here and on every tab.</p>`;
@@ -1982,11 +1986,11 @@ function highlightsView(r, h) {
     ${card("Longest putt holed", r.longest_putt, x => feet(x.v * 3))}
   </div>
   <h2>Moments</h2>
-  ${h.moments.length ? h.moments.map(m => `<div class="moment"><div class="kind">${esc(m.kind)}</div><div><b>${esc(m.player)}</b> · ${esc(m.text)}
+  ${h.moments.length ? h.moments.map(m => `<div class="moment"><div class="kind">${esc(m.kind)}</div><div><b>${esc(m.player)}</b> · ${esc(unitText(m.text))}
     <div class="sub">${esc(m.date)} · ${esc(m.course)}${m.hole ? ` · hole ${m.hole}` : ""}${shotActions(m)}</div></div></div>`).join("")
     : '<p class="empty">No aces, eagles or hole-outs yet.</p>'}
   <div class="grid2">
-    ${top("Longest drives", h.drives, x => dist(x.v))}
+    ${top("Longest drives", h.drives, x => dist(x.v, 0))}
     ${top("Closest approaches", h.approaches, x => `${x.outcome === "holed" ? "holed" : feet(x.v)} <span class="sub">${esc(x.club || "")} from ${dist(x.from_yd, 0)}</span>`)}
     ${top("Closest chips", h.chips, x => `${x.outcome === "holed" ? "holed" : feet(x.v)} <span class="sub">${esc(x.club || "")} from ${dist(x.from_yd, 0)}, ${esc(x.lie || "off the green")}</span>`)}
     ${top("Longest putts holed", h.putts, x => feet(x.v))}
@@ -2529,7 +2533,7 @@ function reelPart() {
   const id = state.vod && state.vod.reel, x = id && state.reels && state.reels[id];
   const list = Object.entries(state.reels || {}).sort((a, b) => (b[1].ended || 0) - (a[1].ended || 0));
   const head = x ? `<h2>Highlights <span class="sub">${esc(x.label || "")} · ${esc(x.date || "")}</span></h2><div id="liveslot"></div>
-    <ol class="reelmoments">${x.moments.map(m => `<li><button class="link" data-reel="${esc(id)}" data-vodat="${+m.at || 0}">${esc(m.what || "")}</button>${m.bad ? ' <span class="sub">(oops)</span>' : ""}</li>`).join("")}</ol>
+    <ol class="reelmoments">${x.moments.map(m => `<li><button class="link" data-reel="${esc(id)}" data-vodat="${+m.at || 0}">${esc(unitText(m.what || ""))}</button>${m.bad ? ' <span class="sub">(oops)</span>' : ""}</li>`).join("")}</ol>
     <p class="sub">${shareBtn(hashFor("vods", { reel: id, player: "" }), "these highlights")} <a class="link" href="${esc(hashFor("round", { r: id }))}">View round</a></p>` : "";
   const rows = list.length ? `<h2>Highlights <span class="sub">each round's best moments${list.some(([, r]) => r.league) ? "; league rounds' kept all season" : ""}</span></h2>
     <table>${list.map(([k, r]) => `<tr class="${k === id ? "sel" : ""}"><td>${esc(r.date || "")}</td><td class="l wrap">${reelBtn(k, esc(r.label || "Round"))}${r.league ? ' <span class="tag">league</span>' : ""}</td>

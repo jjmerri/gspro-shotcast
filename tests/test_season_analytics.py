@@ -285,6 +285,16 @@ def test_a_scramble_chip_in_is_a_moment_for_who_hit_it(db):
     assert [(x["player"], x["outcome"]) for x in h["chips"]][:1] == [("Corey", "holed")]
 
 
+def test_top_lists_keep_exact_distances_so_the_page_rounds_once(db):
+    # A 7.71 ft putt is 2.35 m; rounded to 8 ft first it would show as 2.4 m beside the records' 2.3 m.
+    shot(db, hole="Hole 1, par 3, 150 yards", shot_number=1, club="7I", lie_before="tee", to_pin_yards=150)
+    shot(db, hole="Hole 1, par 3, 150 yards", shot_number=2, club="PT", is_putt=1, lie_before="green",
+         to_pin_yards=2.57, outcome="holed")
+    db.commit()
+    h = A.highlights(db, A.holes_played(db))
+    assert [x["v"] for x in h["putts"]] == [pytest.approx(7.71)]
+
+
 def test_league_courses_count_a_team_formats_card_once_per_team_and_practice_never(db):
     nine = {h: PARS[str(h)] for h in range(1, 10)}
 

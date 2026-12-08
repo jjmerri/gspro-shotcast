@@ -7,7 +7,7 @@ stats page and in the app; "Booth" items only in the app. Plain words, one line 
 ## 0.1.194
 
 ### Stats page
-- Pick yards or meters and mph or km/h in the menu at the top of the stats page; your browser remembers it. Drives, carries, putts, the hole replays and course lengths all follow it.
+- Pick yards or meters and mph or km/h in the menu at the top of the stats page; your browser remembers it. Drives, carries, putts, the hole replays and course lengths, moments and highlight reels all follow it.
 
 ## 0.1.192
 

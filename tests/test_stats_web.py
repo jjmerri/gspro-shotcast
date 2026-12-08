@@ -703,20 +703,29 @@ def test_the_pages_units_show_yards_or_metres_and_mph_or_kmh_as_the_viewer_picke
     page = (Path(__file__).parent.parent / "commentator" / "stats_web.html").read_text(encoding="utf-8")
     show = """console.log(JSON.stringify([dist(152), dist(12.4), dist(null), dist(245.6, 0), feet(12), feet(40),
       feet(null), feetRange("3-6 ft"), feetRange("20+ ft"), speed(2), speed(101.2), gimme(2.5), gimme(3),
-      unitsKey(), saved]));"""
+      unitsKey(), saved, unitText("Bo holes out from 64 yd for par"), unitText("Ann stuffs it to 3 ft from 152 yd"),
+      unitText("Holed out from ? yd (rough, 8i)"), unitText("Eagle 3 on the par-5 4th"),
+      unitText("6 ft Under splits the fairway, 250 yd, and 6 ft Under holes a 12 ft putt"),
+      unitText("Hole in one! 6 ft Under on 5, 6 ft Under's longest drive yet")]));"""
     run = lambda stored, then="": json.loads(subprocess.run(
         [node], input=_units_js(page, stored) + then + show, capture_output=True, encoding="utf-8", check=True).stdout)
     # Nothing picked: yards, feet and mph, as the stats have them.
     assert run({}) == ["152 yd", "12.4 yd", "–", "246 yd", "12 ft", "40 ft", "–", "3-6 ft", "20+ ft", "2 mph", "101 mph",
-                       "2.5 ft", "3 ft", "yd,mph", {}]
+                       "2.5 ft", "3 ft", "yd,mph", {}, "Bo holes out from 64 yd for par",
+                       "Ann stuffs it to 3 ft from 152 yd", "Holed out from ? yd (rough, 8i)", "Eagle 3 on the par-5 4th",
+                       "6 ft Under splits the fairway, 250 yd, and 6 ft Under holes a 12 ft putt",
+                       "Hole in one! 6 ft Under on 5, 6 ft Under's longest drive yet"]
     # Remembered on the device: metres and km/h.
     assert run({"shotcast.dist": "m", "shotcast.speed": "kmh"}) == [
         "139 m", "11.3 m", "–", "225 m", "3.7 m", "12 m", "–", "0.9-1.8 m", "6.1+ m", "3 km/h", "163 km/h",
         "0.76 m", "0.91 m", "m,kmh",
-        {"shotcast.dist": "m", "shotcast.speed": "kmh"}]
+        {"shotcast.dist": "m", "shotcast.speed": "kmh"}, "Bo holes out from 59 m for par",
+        "Ann stuffs it to 0.9 m from 139 m", "Holed out from ? m (rough, 8i)", "Eagle 3 on the par-5 4th",
+        "6 ft Under splits the fairway, 229 m, and 6 ft Under holes a 3.7 m putt",
+        "Hole in one! 6 ft Under on 5, 6 ft Under's longest drive yet"]
     # Picked in the menu: saved for next time, and back to yards forgets it.
-    assert run({}, "setUnits('m,mph');")[-2:] == ["m,mph", {"shotcast.dist": "m"}]
-    assert run({"shotcast.dist": "m"}, "setUnits('yd,kmh');")[-2:] == ["yd,kmh", {"shotcast.speed": "kmh"}]
+    assert run({}, "setUnits('m,mph');")[13:15] == ["m,mph", {"shotcast.dist": "m"}]
+    assert run({"shotcast.dist": "m"}, "setUnits('yd,kmh');")[13:15] == ["yd,kmh", {"shotcast.speed": "kmh"}]
 
 
 def test_the_pages_handicap_toggle_swaps_in_the_index_without_mulligans():
@@ -844,7 +853,7 @@ def test_a_rounds_highlights_list_its_moments_to_jump_to():
     page = (Path(__file__).parent.parent / "commentator" / "stats_web.html").read_text(encoding="utf-8")
     fns = "\n".join(re.search(rf"\nconst {n} = .*?\n", page).group(0) for n in ("esc", "hm")) \
         + "".join(re.search(rf"\nfunction {n}\(.*?\n}}\n", page, re.S).group(0) for n in ("reelBtn", "reelPart"))
-    script = "const state = {}, hashFor = (t, o) => t + JSON.stringify(o), shareBtn = (h, t) => `[share ${h}]`;" + fns + """
+    script = "const state = {}, hashFor = (t, o) => t + JSON.stringify(o), shareBtn = (h, t) => `[share ${h}]`;" + _units_js(page) + fns + """
 const out = [reelPart(), reelBtn(7)];
 state.reels = {"7": {label: "Pebble · Ann & <Bob>", date: "2026-11-01", ended: 2, league: true, duration: 95,
                      moments: [{at: 3, what: "Ann holes a 30 ft putt"}, {at: 41.5, what: "Bob finds the water", bad: true}]},
@@ -907,7 +916,7 @@ def test_a_tee_shot_with_no_club_read_counts_as_a_drive_off_a_long_hole(tmp_path
     with stats_web.connect(path) as ro:
         p = stats_web.player(ro, "Win")
         assert (p["longest_drive"], p["drives"]) == (320, 1)
-        assert [d["v"] for d in A.highlights(ro, A.holes_played(ro))["drives"]] == [320]
+        assert [d["v"] for d in A.highlights(ro, A.holes_played(ro))["drives"]] == [319.5]
     store = Store(None)
     _shot(store.db, "Win", club=None, shot_number=1, lie_before="tee", to_pin_yards=365, total_yards=319.5)
     assert store.leaderboard()[0]["longest_drive"] == 320
