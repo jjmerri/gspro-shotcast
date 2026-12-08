@@ -230,8 +230,11 @@ class Store(ShotsMixin,
         for col, decl in {"excluded": "INTEGER NOT NULL DEFAULT 0", "aired_at": "REAL", "aired_seconds": "REAL"}.items():
             if col not in have_lines:
                 self.db.execute(f"ALTER TABLE lines ADD COLUMN {col} {decl}")
-        if "holes" not in {r["name"] for r in self.db.execute("PRAGMA table_info(week_results)")}:
+        have_weeks = {r["name"] for r in self.db.execute("PRAGMA table_info(week_results)")}
+        if "holes" not in have_weeks:
             self.db.execute("ALTER TABLE week_results ADD COLUMN holes TEXT")
+        if "gross" not in have_weeks:
+            self.db.execute("ALTER TABLE week_results ADD COLUMN gross INTEGER")
         if "tee_box" not in {r["name"] for r in self.db.execute("PRAGMA table_info(hole_layouts)")}:
             self.db.execute("ALTER TABLE hole_layouts ADD COLUMN tee_box TEXT")
         # Per-session and per-shot lookups (the booth's, during play, and the stats build's) would

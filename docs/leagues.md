@@ -131,7 +131,9 @@ file by hand.
   without the "handicap league" line; a round with teams of both kinds says which is which. Its
   round is kept with no net score, so it isn't one of the player's or team's net rounds. Posted
   scores are said as the pack they came from scores them; a team whose flight changed scoring
-  mid-round isn't measured against them. The pack's `weeks.gross` cells are 0 or 1 (a blank one is
+  mid-round isn't measured against them, nor against this bay's week results kept the other way
+  (`week_results.gross`). The pack's `weeks.flight` cell is the flight a team plays the week in,
+  posted or not (null: none); without the cell, its flight now. The pack's `weeks.gross` cells are 0 or 1 (a blank one is
   the setup's word; a column with anything else isn't read). A league file has no gross flights.
 - **Squabbit week cards.** `python -m commentator squabbit --cards` saves each league week's
   Squabbit card to `data/squabbit_cards.json` (beside the league file, gitignored): the tee's

@@ -521,7 +521,7 @@ def body(db: sqlite3.Connection, uuid: str, unanswered: bool = False) -> tuple[d
                        for c in cards if c["side"] in side_of],
         "player_rounds": [_wire(p, "id", "session_id", "round_uuid", "player", "excluded", flags=_CARD_FLAGS,
                                 holes=("scores", "hole_pars")) | {"penalties": _penalties(p, shots)} for p in players],
-        "week_results": [_wire(w, "id", "round_id", holes=("holes",))
+        "week_results": [_wire(w, "id", "round_id", "gross", holes=("holes",))
                          | ({"side_id": side_of[card_side[w["round_id"]]]} if card_side.get(w["round_id"]) in side_of
                             else {}) for w in weeks],
         "edit": {"excluded": any(c["excluded"] for c in cards), "mark": mark,

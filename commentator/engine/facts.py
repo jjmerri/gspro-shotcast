@@ -914,7 +914,7 @@ class FactsMixin:
             if (others := self._week_others(r, side.team or side.key)):
                 facts.append(f"The best week {r.schedule.get('week')} score posted"
                              f"{self._posted_on(r, side.team or side.key)} is "
-                             f"{self.league.team_name(others[0].team)} at {r.score_word(others[0].team)} "
+                             f"{self.league.team_name(others[0].team)} at {self._posted_word(r)(others[0].team)} "
                              f"{to_par(others[0].net)}.")
         return facts
 

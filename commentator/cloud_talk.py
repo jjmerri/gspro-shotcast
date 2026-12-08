@@ -107,8 +107,8 @@ class Talk:
     # ---- the board --------------------------------------------------------------------------------
 
     def board(self) -> PackBoard | None:
-        """The pack's week board: the official nets, each team in the flight the server says it played
-        the week in (none: no flight that week; the pack's row missing, the team's flight now). None
+        """The pack's week board: the official nets, each team in the flight the server says it plays
+        the week in (null: no flight that week; the pack's cell missing, the team's flight now). None
         without its nets."""
         lg, weeks = self.league, self.pack.get("weeks") or {}
         ids, numbers = weeks.get("id") or [], weeks.get("week") or []
@@ -128,10 +128,10 @@ class Talk:
                 if team is None:
                     continue
                 net = _int(nets[j]) if j < len(nets) else None
-                # The flight the server says it played the week in, null for none; a team yet to post
-                # (and a pack without the row) is in its flight now.
-                if j < len(flights) and (net is not None or isinstance(flights[j], str)):
-                    flight = flights[j] if isinstance(flights[j], str) else None
+                # The flight the server says it plays the week in, null for none (posted or not); a pack
+                # without the cell (or with something else in it) has the team in its flight now.
+                if j < len(flights) and (flights[j] is None or isinstance(flights[j], str)):
+                    flight = flights[j]
                 else:
                     flight = (lg.flight(team) or (None,))[0]
                 entries.append(Entry(team, net, False, flight))
@@ -144,20 +144,24 @@ class Talk:
         table = [float(p) for p in table if _num(p) is not None] if isinstance(table, list) else None
         return PackBoard(out, lg, table or None, names_of, closed, self.today)
 
-    def sim_nets(self, week_id: str, but: str | None = None) -> dict[str, int]:
+    def sim_nets(self, week_id: str, but: str | None = None,
+                 gross: Callable[[str], bool] | None = None) -> dict[str, int]:
         """This bay's finished rounds of the week the pack doesn't have yet (unsent or sent today; never
         a refused one): team -> net, the booth's count (week_results), the latest of a team's week.
-        Never on the board: only for where tonight's net would place for the week."""
+        Never on the board: only for where tonight's net would place for the week. `gross`: whether a
+        team is scored gross now; a result kept the other way (its flight's scoring changed) is left out."""
         local = {u: w for u, w, _ in self._rounds(week_id, but, refused=False)}
         if not local:
             return {}
         out: dict[str, int] = {}
         marks = ", ".join("?" * len(local))
-        for team, net, uuid in self.store.db.execute(
-                "SELECT w.team, w.net, r.round_uuid FROM week_results w JOIN rounds r ON r.id = w.round_id"
+        for team, net, kept_gross, uuid in self.store.db.execute(
+                "SELECT w.team, w.net, w.gross, r.round_uuid FROM week_results w JOIN rounds r ON r.id = w.round_id"
                 f" WHERE r.excluded = 0 AND r.is_league = 1 AND r.round_uuid IN ({marks}) ORDER BY w.ended_at, w.id",
                 tuple(local)):
-            if _int(net) is not None:
+            if gross is not None and bool(kept_gross) != gross(team):
+                out.pop(team, None)
+            elif _int(net) is not None:
                 out[team] = net
         return out
 

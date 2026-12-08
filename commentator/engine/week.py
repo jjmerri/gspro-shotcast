@@ -40,7 +40,8 @@ class WeekMixin:
         for t in dict.fromkeys(t for t in r.teams if t in self.league.team_players):
             if (tn := r.team_net(t)) and tn[1] == r.holes and t in row_of:
                 holes = {r.start_hole + q - 1: v for q, v in (r.team_holes(t) or {}).items()}
-                self.store.record_week_result(week, r.schedule.get("end_date"), t, tn[0], row_of[t], holes)
+                self.store.record_week_result(week, r.schedule.get("end_date"), t, tn[0], row_of[t], holes,
+                                              gross=r.score_word(t) == "gross")
                 done = True
         if done:
             self._publish_league_page()
@@ -373,7 +374,8 @@ class WeekMixin:
         # the pack doesn't have yet (never posted: only for this comparison).
         talk, week_id = self._league_talk(r), getattr(self._round_league(r), "week_of", lambda e: None)(r.schedule)
         try:
-            sims = talk.sim_nets(week_id, but=r.uuid) if talk is not None and week_id else {}
+            sims = talk.sim_nets(week_id, but=r.uuid, gross=lambda t: posted_kind(t) == "gross") \
+                if talk is not None and week_id else {}
         except Exception:
             log.exception("Shotcast Cloud: this bay's week results can't be read")
             sims = {}
@@ -384,15 +386,15 @@ class WeekMixin:
                 continue
             f = self._week_flight(board, week, team)
             label = name(team)
+            if posted_kind(team) != kind(team):   # (its flight's scoring changed since the round began)
+                facts.append(f"By the booth's count {label} finish week {week} at {kind(team)} {to_par(tn[0])} "
+                             "(the league's results page posts the official result).")
+                continue
             nets = [e.net for e in others(f)] + [n for t, n in sims.items() if t not in here and t not in posted
                                                   and self._week_flight(board, week, t) == f]
             if not nets:
                 facts.append(f"By the booth's count {label} finish week {week} at {kind(team)} {to_par(tn[0])}. No other team"
                              f"{of(f)} has a week {week} score yet, so that's the score to beat.")
-                continue
-            if posted_kind(team) != kind(team):   # (its flight's scoring changed since the round began)
-                facts.append(f"By the booth's count {label} finish week {week} at {kind(team)} {to_par(tn[0])} "
-                             "(the league's results page posts the official result).")
                 continue
             pos, tied = place(tn[0], nets + [tn[0]])
             facts.append(f"By the booth's count {label} finish week {week} at {kind(team)} {to_par(tn[0])}. Against the "

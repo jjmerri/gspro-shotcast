@@ -1267,6 +1267,10 @@ class Round:
         if not self.format:
             return []
         about = FORMATS[self.format].replace(" net ", " gross ") if self.all_gross else FORMATS[self.format]
+        if not self.all_gross and (gross := [s.label for s in self.sides if self.gross_side(s)]):
+            net = [s.label for s in self.sides if not self.gross_side(s)]
+            about = (FORMATS[self.format].replace(" net ", " ") + f" {_join(gross)} count{'s' if len(gross) == 1 else ''} "
+                     f"gross scores (no handicap strokes); {_join(net)} count{'s' if len(net) == 1 else ''} net scores.")
         facts = [f"This round's format: {FORMAT_NAMES[self.format]}. {about}"]
         if self.anonymous_players():
             if self.format == "alternate":
