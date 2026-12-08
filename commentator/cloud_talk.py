@@ -144,25 +144,21 @@ class Talk:
         table = [float(p) for p in table if _num(p) is not None] if isinstance(table, list) else None
         return PackBoard(out, lg, table or None, names_of, closed, self.today)
 
-    def sim_nets(self, week_id: str, but: str | None = None,
-                 gross: Callable[[str], bool] | None = None) -> dict[str, int]:
+    def sim_nets(self, week_id: str, but: str | None = None) -> dict[str, tuple[int, bool]]:
         """This bay's finished rounds of the week the pack doesn't have yet (unsent or sent today; never
-        a refused one): team -> net, the booth's count (week_results), the latest of a team's week.
-        Never on the board: only for where tonight's net would place for the week. `gross`: whether a
-        team is scored gross now; a result kept the other way (its flight's scoring changed) is left out."""
+        a refused one): team -> (net, scored gross), the booth's count (week_results), the latest of a
+        team's week. Never on the board: only for where tonight's net would place for the week."""
         local = {u: w for u, w, _ in self._rounds(week_id, but, refused=False)}
         if not local:
             return {}
-        out: dict[str, int] = {}
+        out: dict[str, tuple[int, bool]] = {}
         marks = ", ".join("?" * len(local))
         for team, net, kept_gross, uuid in self.store.db.execute(
                 "SELECT w.team, w.net, w.gross, r.round_uuid FROM week_results w JOIN rounds r ON r.id = w.round_id"
                 f" WHERE r.excluded = 0 AND r.is_league = 1 AND r.round_uuid IN ({marks}) ORDER BY w.ended_at, w.id",
                 tuple(local)):
-            if gross is not None and bool(kept_gross) != gross(team):
-                out.pop(team, None)
-            elif _int(net) is not None:
-                out[team] = net
+            if _int(net) is not None:
+                out[team] = (net, bool(kept_gross))
         return out
 
     # ---- closest to the pin, the longest drive, the holes -------------------------------------------

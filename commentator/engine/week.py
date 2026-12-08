@@ -10,16 +10,20 @@ from ..board import ALL, flight_label, place
 from ..facts import ctp_text as _ctp_text, ordinal
 from ..round import Round, to_par
 
+# A helper's `talk` default: read the pack now. A fact made of several reads passes one Talk to each,
+# since a pack can land between two reads (a board of one and a word of the next).
+FRESH = object()
+
 
 class WeekMixin:
     """The league week: Squabbit's leaderboard and the sim's closest to the pin."""
 
-    def _week_others(self, r: Round, team: str | None = None) -> list:
+    def _week_others(self, r: Round, team: str | None = None, talk=FRESH) -> list:
         """This week's results posted on Squabbit by teams not in this round, best first ([] when unknown).
         Paired: the league's posted results, of `team`'s flight when it's given."""
         week = r.schedule.get("week")
         if self._cloud_from is not None:
-            board = self._cloud_board(r) if r.is_league and week else None
+            board = self._cloud_board(r, talk) if r.is_league and week else None
             if board is None or week not in board.weeks:
                 return []
             here = {t for t in r.teams if t}
@@ -225,18 +229,20 @@ class WeekMixin:
             log.exception("Shotcast Cloud: the league's talk facts can't be read")
             return None
 
-    def _posted_word(self, r: Round):
+    def _posted_word(self, r: Round, talk=FRESH):
         """How each team's posted week score is said ("net" or "gross"): as the pack it came from
         scores it, which can be newer than the round's (a flight's scoring can change mid-round);
         the round's own word without one."""
-        talk = self._league_talk(r) if r.is_league else None
+        if talk is FRESH:
+            talk = self._league_talk(r) if r.is_league else None
         week_id = getattr(self._round_league(r), "week_of", lambda e: None)(r.schedule)
         if talk is None or not week_id:
             return r.score_word
         return lambda team: "gross" if team and talk.league.gross(team, week_id) else "net"
 
-    def _cloud_board(self, r: Round | None = None):
-        talk = self._league_talk(r)
+    def _cloud_board(self, r: Round | None = None, talk=FRESH):
+        if talk is FRESH:
+            talk = self._league_talk(r)
         try:
             return talk.board() if talk is not None else None
         except Exception:
@@ -332,7 +338,8 @@ class WeekMixin:
         """_week_board_facts from the league's board: the week so far within each of the round's teams'
         flights (opener), and where each team's finished net places in its flight (closer)."""
         week = r.schedule.get("week")
-        board = self._cloud_board(r) if r.is_league and week else None
+        talk = self._league_talk(r) if r.is_league and week else None
+        board = self._cloud_board(r, talk) if talk is not None else None
         if board is None or week not in board.weeks:
             if closing and r.schedule and r.is_league:
                 return ["Where this round places for the week isn't known yet: every team plays the same week "
@@ -340,7 +347,7 @@ class WeekMixin:
             return []
         here = [t for t in r.teams if t]
         name = self.league.team_name
-        kind, posted_kind = r.score_word, self._posted_word(r)
+        kind, posted_kind = r.score_word, self._posted_word(r, talk)
 
         flighted = any(e.flight is not None for e in board.entries(week))
 
@@ -372,10 +379,9 @@ class WeekMixin:
             return facts
         # Where tonight's net would place: the posted nets, and this bay's own finished rounds of the week
         # the pack doesn't have yet (never posted: only for this comparison).
-        talk, week_id = self._league_talk(r), getattr(self._round_league(r), "week_of", lambda e: None)(r.schedule)
+        week_id = getattr(self._round_league(r), "week_of", lambda e: None)(r.schedule)
         try:
-            sims = talk.sim_nets(week_id, but=r.uuid, gross=lambda t: posted_kind(t) == "gross") \
-                if talk is not None and week_id else {}
+            sims = talk.sim_nets(week_id, but=r.uuid) if talk is not None and week_id else {}
         except Exception:
             log.exception("Shotcast Cloud: this bay's week results can't be read")
             sims = {}
@@ -390,8 +396,14 @@ class WeekMixin:
                 facts.append(f"By the booth's count {label} finish week {week} at {kind(team)} {to_par(tn[0])} "
                              "(the league's results page posts the official result).")
                 continue
-            nets = [e.net for e in others(f)] + [n for t, n in sims.items() if t not in here and t not in posted
-                                                  and self._week_flight(board, week, t) == f]
+            local = [(n, g) for t, (n, g) in sims.items() if t not in here and t not in posted
+                     and self._week_flight(board, week, t) == f]
+            # (one kept the other way, its flight's scoring changed since: no place, nor a score to beat)
+            if any(g != (kind(team) == "gross") for _, g in local):
+                facts.append(f"By the booth's count {label} finish week {week} at {kind(team)} {to_par(tn[0])} "
+                             "(the league's results page posts the official result).")
+                continue
+            nets = [e.net for e in others(f)] + [n for n, _ in local]
             if not nets:
                 facts.append(f"By the booth's count {label} finish week {week} at {kind(team)} {to_par(tn[0])}. No other team"
                              f"{of(f)} has a week {week} score yet, so that's the score to beat.")

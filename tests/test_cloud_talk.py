@@ -171,7 +171,7 @@ def test_this_bays_finished_rounds_place_tonights_net_but_are_never_posted_final
     assert "By the booth's count Aces finish week 2 at net 3 under par. Against the 2 other teams in the A " \
            "flight with a week 2 score so far, that would be 3rd for the week (the league's results page posts " \
            "the official result)." in e._week_board_facts(r, True)
-    assert talk(e).sim_nets("wk_1", but=r.uuid) == {"Hackers": -5}
+    assert talk(e).sim_nets("wk_1", but=r.uuid) == {"Hackers": (-5, False)}
     # A refused round never stands in; listed by the pack, its word stands (no figure of this bay's).
     e.store.db.execute("INSERT INTO cloud_uploads (uuid, revision, error) VALUES ('r-hackers', 0, 'refused')")
     assert talk(e).sim_nets("wk_1") == {}
@@ -352,24 +352,45 @@ def test_posted_scores_are_said_as_the_pack_they_came_from_scores_them(tmp_path)
     assert "finish week 2 at net 1 under par (the league's results page" in closer and "score to beat" not in closer
 
 
-def test_this_bays_week_results_kept_the_other_way_are_left_out(tmp_path):
+def test_this_bays_week_results_kept_the_other_way_are_not_compared(tmp_path):
     e = paired(tmp_path, net=[[-3, -1, -1, 2], [None, None, None, -6]])
     r = league_round(e)
     local_round(e, "r-hackers", net=-5, team="Hackers")                 # (kept net)
-    gross = lambda team: True                                          # noqa: E731
-    assert talk(e).sim_nets("wk_1", but=r.uuid) == {"Hackers": -5}
-    assert talk(e).sim_nets("wk_1", but=r.uuid, gross=gross) == {}
-    e.store.db.execute("UPDATE week_results SET gross = 1")
-    assert talk(e).sim_nets("wk_1", but=r.uuid, gross=gross) == {"Hackers": -5}
-    # The A flight scored gross since: Aces' gross round isn't placed against the Hackers' net one.
-    e.store.db.execute("UPDATE week_results SET gross = NULL")
+    assert talk(e).sim_nets("wk_1", but=r.uuid) == {"Hackers": (-5, False)}
+    # The A flight scored gross since: Aces' gross round isn't placed against the Hackers' net one, nor
+    # said to be the score to beat (there is one, just not of its kind).
     s = setup()
     keep(tmp_path, {L1: s}, {L1: pack(s, net=[[-3, -1, -1, 2], [None, None, None, -6]],
                                       gross=[[0] * 4, [1, 1, 1, 0]]) | {"generation": 2}})
     r = league_round(e)
     r.team_net = lambda team: (-3, r.holes) if team == "Aces" else None
     closer = " ".join(e._cloud_week_facts(r, closing=True))
-    assert "finish week 2 at gross 3 under par. No other team in the A flight has a week 2 score yet" in closer
+    assert "finish week 2 at gross 3 under par (the league's results page" in closer
+    assert "score to beat" not in closer and "for the week" not in closer
+    # Kept gross: it counts.
+    e.store.db.execute("UPDATE week_results SET gross = 1")
+    assert "Against the 1 other team in the A flight with a week 2 score so far, that would be 2nd" \
+        in " ".join(e._cloud_week_facts(r, closing=True))
+
+
+def test_a_fact_reads_one_pack_though_another_lands_while_its_made(tmp_path):
+    from commentator.cloud_league import CloudLeague
+
+    e = paired(tmp_path)
+    r = league_round(e)
+    r.team_net = lambda team: (-1, r.holes - 3) if team == "Aces" else None
+    e.round, r.seq, r.par[4] = r, 4, 4
+    s = setup()
+    lg = e._leagues()[0]
+    newer = Talk(CloudLeague(L1, s, pack(s, net=[[-3, -1, -1, 2], [None, 2, 2, -6]], gross=[[0] * 4, [1, 1, 1, 0]])),
+                 e.store)
+    for fact in (lambda: e._cloud_week_facts(r, closing=False), lambda: e._net_stakes(r, "Mike", 3),
+                 lambda: e._hole_field_facts("Mike")):
+        reads = iter([Talk(lg, e.store)])
+        e._league_talk = lambda r=None: next(reads, newer)   # (the newer pack lands after a first read)
+        said = " ".join(fact())
+        assert "net 4 under par" in said or "gross 2 over par" in said, said   # (either pack's, all of it)
+        assert "gross 4 under par" not in said and "net 2 over par" not in said, said
 
 
 def test_the_stakes_late_on_name_the_best_posted_in_the_teams_flight(tmp_path):
