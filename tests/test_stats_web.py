@@ -618,7 +618,8 @@ def test_a_team_rounds_summary_toggles_between_the_team_and_each_partner():
     if not node:
         pytest.skip("needs node")
     page = (Path(__file__).parent.parent / "commentator" / "stats_web.html").read_text(encoding="utf-8")
-    fns = "".join(re.search(rf"\nfunction {f}\(.*?\n}}\n", page, re.S).group(0) for f in ("roundSummary", "shotText"))
+    fns = _units_js(page) + "".join(re.search(rf"\nfunction {f}\(.*?\n}}\n", page, re.S).group(0)
+                                       for f in ("roundSummary", "shotText"))
     shot = {"id": 5, "hole": 1, "putt": True, "to_pin": 4, "outcome": "holed", "sg": 0.7}
     summary = {"vs": [], "sg": None, "best_shot": {**shot, "player": "Ann"}, "worst_shot": None,
                "best_hole": None, "worst_hole": None,
@@ -1867,7 +1868,7 @@ def test_the_home_tabs_league_arrows_step_through_due_dates():
     lg = {"current": 1, "dates": [
         {"date": "2026-12-06", "weeks": [{"week": 1, "rows": [], "ctp": ctp(3)}, {"week": 2, "rows": [], "ctp": ctp(14)}]},
         {"date": "2026-12-13", "weeks": [{"week": 3, "rows": [], "ctp": ctp(8)}]}]}
-    script = "const esc = s => String(s), state = {};" + fns + f"const lg = {json.dumps(lg)};" + """
+    script = "const esc = s => String(s), state = {};" + _units_js(page) + fns + f"const lg = {json.dumps(lg)};" + """
 const seen = [];
 for (const at of [null, 0, -3, 9]) {
   state.leagueAt = at;
