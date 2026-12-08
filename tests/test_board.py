@@ -245,7 +245,13 @@ def test_live_ctp_compares_with_the_week(tmp_path):
     assert "Mike's 9 feet 2 inches is still the closest this week." in far
 
 
-def test_week_board_facts_for_opener_closer_and_standings(tmp_path):
+def test_week_board_facts_for_opener_closer_and_standings(tmp_path, monkeypatch):
+    import types
+
+    from commentator.engine import week as week_mod
+
+    # Before week 6's deadline (2026-12-06), so it isn't final for its deadline passing.
+    monkeypatch.setattr(week_mod, "time", types.SimpleNamespace(strftime=lambda f: "2026-12-01"))
     league = League(LEAGUE_DATA)
     e = _engine(tmp_path, league)
     e.history.seasons, e.history.current_year = [{"year": 2026, "points_table": POINTS}], 2026
@@ -460,6 +466,94 @@ def test_a_finished_league_round_is_kept_by_week_and_puts_the_league_cards_up(tm
     body = json.loads(puts[-1]["Body"])
     assert {r["team"]: (r["net"], r.get("sim")) for r in body["week"]["rows"]} == {"Aces": (net[0], True),
                                                                                     "Duffers": (-1, True)}
+
+
+def _day_checks(e, monkeypatch, days, did, stop):
+    """Run e._league_page_midnight with each minute's check a fake minute on, the date days(minute)
+    then, until stop(minute)."""
+    import asyncio
+    import datetime
+    import types
+
+    import pytest
+
+    from commentator.engine import asides
+
+    clock = [0.0]
+
+    class Day(datetime.date):
+        @classmethod
+        def today(cls):
+            return days(int(clock[0] // 60))
+
+    async def sleep(seconds):
+        clock[0] += seconds
+        if stop(int(clock[0] // 60)):
+            raise asyncio.CancelledError
+    monkeypatch.setattr(asides.datetime, "date", Day)
+    monkeypatch.setattr(asides.asyncio, "sleep", sleep)
+    monkeypatch.setattr(asides, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
+    e._publish_league_page = lambda: did.append(("publish", int(clock[0] // 60)))
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(e._league_page_midnight())
+
+
+def test_the_league_cards_are_redone_once_the_date_changes_even_after_a_sleep_through_midnight(tmp_path, monkeypatch):
+    import datetime
+
+    e = _engine(tmp_path, League(LEAGUE_DATA))
+    did = []
+
+    def read():
+        did.append("read")
+        e.board = object()
+    e._reread_board = read
+    # Minute 2 two days on (a sleep through midnight) with no board yet: Squabbit's read.
+    # Minute 4 the next day, with the board: the cards redone from it. Nothing between.
+    _day_checks(e, monkeypatch, lambda m: datetime.date(2026, 12, 6 if m < 2 else 8 if m < 4 else 9), did,
+                lambda m: m > 6)
+    assert did == ["read", ("publish", 4)]
+
+
+def test_a_failed_read_or_upload_is_tried_again_backing_off_then_left_to_the_next_day(tmp_path, monkeypatch):
+    import datetime
+
+    e = _engine(tmp_path, League(LEAGUE_DATA))
+    did, reads, minute = [], [], [0]
+    e._reread_board = lambda: reads.append(minute[0])
+
+    round_at = [200]
+
+    def days(m):
+        minute[0] = m
+        if m == round_at[0]:
+            e._board_asks += 1   # a round's start reads Squabbit too
+        return datetime.date(2026, 12, 9 if m < 300 else 10)
+    # No board (Squabbit unreachable): read again at 10, 30, 70 and 150 minutes, then not till a round's
+    # read (200) fails and starts it over, or the next day's (300).
+    _day_checks(e, monkeypatch, days, did, lambda m: m > 320)
+    assert reads == [10, 30, 70, 150, 210, 230, 270, 300, 310]
+    round_at[0] = None
+    # Squabbit saying it has no such league: no retries, just the next day's read.
+    reads.clear()
+    e._board_missing = True
+    _day_checks(e, monkeypatch, days, did, lambda m: m > 320)
+    assert reads == [300]
+    # With the board, a failed upload of the cards is put up again the same way.
+    e.board, e._league_upload_failed = object(), True
+    _day_checks(e, monkeypatch, days, did, lambda m: m > 200)
+    assert [m for _, m in did] == [10, 30, 70, 150]
+    # A board that arrives on the last read retry, its upload failing: the upload gets retries of its own.
+    did.clear()
+    e.board, e._board_missing = None, False
+
+    def read_then_board():
+        reads.append(minute[0])
+        if minute[0] == 150:
+            e.board = object()
+    e._reread_board = read_then_board
+    _day_checks(e, monkeypatch, days, did, lambda m: m > 200)
+    assert [m for _, m in did] == [161, 181]
 
 
 def test_distance_text():

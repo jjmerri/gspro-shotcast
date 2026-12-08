@@ -17,6 +17,7 @@ to know (a file with just `league_name` and `storylines` is fine too). Fields th
 | `teams[].players[].name` | The roster (required) |
 | `players[].gspro_name`, `players[].aliases` | Matching the name GSPro shows to a roster player. Shots are saved under the roster name from then on. The stats page shows rounds recorded under an alias by the roster name too |
 | `players[].nickname` | What the booth calls the player on air (`"Ozzy"` for Mike Osborne: introduced as Mike "Ozzy" Osborne, then Ozzy). Stats, Squabbit and popups keep the roster name |
+| `players[].nickname_in_full` | `false` for a short form of the first name (`"Dave"` for David Hayes): the booth says David Hayes or Dave, never David "Dave" Hayes, and never David alone |
 | `nicknames` | The same for guests, keyed by their GSPro name (`{"David": "Dave"}`) |
 | `players[].handicap` | 18-hole index, for net scores |
 | `pronunciations` | Respellings for the voice only (`{"Szabo": "Sah-bo"}`); plurals and possessives follow, and the transcript keeps the real spelling. Spell them for the booth's language |

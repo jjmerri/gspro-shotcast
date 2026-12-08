@@ -56,6 +56,8 @@ REST_MAX = 60.0           # (a rest_ts further after its shot than this is none)
 REACTION_SECONDS = 30.0   # a reaction (logged with no shot) is to the last shot this recently before it
 FLIGHT_SECONDS = 15.0     # ...and a flight line to the one this recently
 CLOSE_FROM_YARDS, CLOSE_FEET = 100.0, 15.0          # the booth's close_approach_* defaults
+LONG_APPROACH_YARDS = 175.0   # an approach stopped that close from this far out is a notch bigger
+PAIR_BONUS = 0.5          # an approach that set up a birdie or better, with the putt that holed it, as one
 BIG_DRIVE_YARDS = 300.0   # a round's longest drive from here is a moment
 SHORT_MISS_FEET = 4.0     # a putt missed from inside this is a bad moment
 OFFLINE_MISS_YARDS = 45.0  # ...and a full shot this far off line
@@ -129,6 +131,53 @@ def _holes(shots: list[dict]) -> list[list[dict]]:
     return out
 
 
+def _balls(shots: list[dict]) -> list[list[dict]]:
+    """_holes, with a conceded tap-in numbered as the putt before it kept on that ball (the stroke after)."""
+    out: list[list[dict]] = []
+    last: dict[str, list[dict]] = {}
+    for h in _holes(shots):
+        p, g = last.get(h[0]["player"]), h[0]
+        if p is not None and g["outcome"] == "gimme" and _hole(p[-1]["hole"]) == _hole(g["hole"]) \
+                and p[-1]["outcome"] not in ("holed", "gimme") and g["shot_number"] and p[-1]["shot_number"] \
+                and g["shot_number"] <= p[-1]["shot_number"]:
+            p.extend(h)
+            continue
+        out.append(h)
+        last[g["player"]] = h
+    return out
+
+
+def _gross(run: list[dict]) -> int | None:
+    """A ball's strokes on its hole, its last's number (a tap-in numbered as the putt before it: one
+    more); None when that isn't known."""
+    n = run[-1]["shot_number"]
+    if not n:
+        return None
+    if len(run) > 1 and run[-1]["outcome"] == "gimme" and run[-2]["shot_number"] and n <= run[-2]["shot_number"]:
+        return run[-2]["shot_number"] + 1
+    return n
+
+
+def _team_ball(run: list[dict]) -> list[dict]:
+    """A team ball's strokes on its hole in stroke order (picks not logged: each stroke's attempts, the one
+    that finished it, conceded or holed, last; a partner's miss is often logged after it); as struck when
+    a stroke's number isn't known."""
+    if any(not s["shot_number"] for s in run):
+        return run
+    rank = {"conceded": 1, "holed": 2, "gimme": 2}
+    return sorted(run, key=lambda s: (s["shot_number"], rank.get(s["outcome"], 0), s["ts"], s["id"]))
+
+
+def _team_gross(run: list[dict]) -> int | None:
+    """A team ball's strokes on its hole (`run`: all of them, in order): its last struck's number, or the
+    stroke after for a gimme (numbered as the putt before it, or as whoever's slot it was given in);
+    None when a stroke's number isn't known."""
+    struck = [s["shot_number"] for s in run if s["outcome"] != "gimme"]
+    if not struck or None in struck or 0 in struck:
+        return None
+    return max(max(struck) + 1, run[-1]["shot_number"] or 0) if run[-1]["outcome"] == "gimme" else max(struck)
+
+
 def _good(s: dict, par: int | None, hole: int | None, longest: dict | None) -> tuple[int, str, float] | None:
     """(excitement level, what happened, seconds of stream after it) for a shot worth a highlight."""
     who, on = s["player"], f" on {hole}" if hole else ""
@@ -161,6 +210,7 @@ def _good(s: dict, par: int | None, hole: int | None, longest: dict | None) -> t
         level = I.stuffed_level(feet)
         if s["outcome"] == "conceded" or (s["gimme_yards"] and finish <= s["gimme_yards"]):
             level = max(level, I.approach_gimme_level(start, feet))
+        level += start >= LONG_APPROACH_YARDS
         return level, f"{who} stuffs it to {max(1, round(feet))} ft from {round(start)} yd{on}", POST_SHOT
     if start and (s["outcome"] == "conceded" or (s["gimme_yards"] and finish <= s["gimme_yards"])):
         level = I.short_game_gimme_level(start, lie, feet)
@@ -304,7 +354,8 @@ def _post(post: float, at: dict, last: dict, talk: tuple | None) -> dict:
     """The stretch of stream after `at` (seconds): `post`, or on till the booth's done talking about
     the shots from `at` to `last`; and where the booth logged its lines, `stop` before whatever it says
     next or the next swing, though never before `must` (its own lines' end, or the ball at rest; None:
-    no stop). Where the ball's known to have stopped (its rest_ts, or a gimme), it's over at `must`."""
+    no stop). Where the ball's known to have stopped (its rest_ts, or a gimme), it's over at `must`, and
+    `rest` is when that shows (for a recap's clip, played muted, to run till it has)."""
     if not talk:
         return {"post": post, "stop": None, "must": 0.0}
     spoken, swings, *more = talk
@@ -337,22 +388,105 @@ def _post(post: float, at: dict, last: dict, talk: tuple | None) -> dict:
     if settled is not None:
         cap = max(cap, rest)   # (never before a long roll's known stop)
     rel = lambda t: round(min(cap, t) + TALK_LAG - at["ts"], 1)
-    return {"post": rel(end), "stop": None if stop is None else rel(max(stop, must)), "must": rel(must)}
+    return {"post": rel(end), "stop": None if stop is None else rel(max(stop, must)), "must": rel(must),
+            **({"rest": rel(rest)} if settled is not None else {})}
+
+
+def _struck(m: dict) -> set[int]:
+    """The shots a moment shows (by identity): its own, and with `then`, the putt after it."""
+    return {id(m["shot"])} | ({id(m["then"]["shot"])} if "then" in m else set())
+
+
+def _pairs(pool: list[dict], holes: list[list[dict]], longest: dict | None, side: Any, played: list[dict]) -> list[dict]:
+    """An approach the booth rated a big one (MIN_LEVEL and up) that set up a birdie or better, and the
+    putt from beyond OK_PUTT_FEET that holed it (the next stroke: with one ball between partners, the
+    side's, whoever hit it), as one moment: the approach's clip, then the putt's (`then`), a notch more
+    than either. Picking it rules out the two on their own, and the other way round. Its `alone`: the
+    approach's own words, for a clip of it on its own (a league recap's). Never a guess: with one ball
+    between partners (as any stroke on the hole, `played`'s, anyone's, has it), two strokes of the same
+    number that could have been the one played, or a shamble's tee shot not known to be picked, and
+    there's none. `played`: the round's strokes bar mulligans and those left out, whoever's."""
+    good = {id(m["shot"]): m for m in pool if not m["bad"]}
+    runs: dict[tuple, list[dict]] = {}
+    hit: dict[tuple, int] = {}   # (side, hole, stroke): how many struck, whatever the format
+    marks: dict[int | None, tuple[set, bool]] = {}   # hole: its strokes' formats, and whether a ball was shared
+    unseen = set()   # (hole, stroke) struck by someone whose side's unknown: any of theirs could be the ball played
+    adrift = False   # a stroke struck on a hole not known: it could be any side's, on any hole
+    for s in played:
+        number = _hole(s["hole"])
+        fmts, shared = marks.get(number, (set(), False))
+        marks[number] = (fmts | {s["fmt"] or ""}, shared or bool(s["shared_ball"]))
+        adrift = adrift or number is None and s["picked"] != 0 and s["outcome"] != "gimme"
+        if s["picked"] != 0 and s["outcome"] != "gimme" and (
+                not s["player"] or s["player"] == "unknown" or side(s["player"]) is None):
+            unseen.add((number, s["shot_number"]))
+    if None in marks:   # (a stroke on a hole not known: its format could be any hole's)
+        marks = {k: (fmts | marks[None][0], shared or marks[None][1]) for k, (fmts, shared) in marks.items()}
+    for i, hole in enumerate(holes):
+        team, number = side(hole[0]["player"]), _hole(hole[-1]["hole"])
+        struck = [s for s in hole if s["outcome"] != "gimme" and s["picked"] != 0]
+        if team is not None and number is not None:
+            for s in struck:
+                hit[(team, number, s["shot_number"])] = hit.get((team, number, s["shot_number"]), 0) + 1
+        if number is None:   # (a hole not known: whose ball, in what format, can't be told)
+            continue
+        fmts, shared = marks.get(number, (set(), False))
+        if shared and fmts <= {""} or len(fmts - {""}) > 1:   # (a ball shared in no format known, or
+            # formats at odds: a shamble's, or one ball all the way?)
+            continue
+        if fmts & set(NOT_PUTT_COUNTED):
+            if team is not None:
+                runs.setdefault(("side", team, number), []).extend(struck)
+        else:   # (a shamble's too: shared off the tee, then each player's own ball)
+            runs[("hole", i)] = [s for s in struck if not ((shared or "shamble" in fmts) and s["shot_number"] == 1 and s["picked"] != 1)]
+    out = []
+    for key, run in runs.items():
+        if not run:
+            continue
+        if key[0] == "side":
+            run.sort(key=lambda s: (s["ts"] or 0, s["id"] or 0))
+            sure = lambda n: hit.get((key[1], key[2], n), 0) == 1 and not {(key[2], n), (key[2], None)} & unseen \
+                and (key[1], key[2], None) not in hit and not adrift   # (an unnumbered stroke could be any)
+        else:
+            sure = lambda n: True
+        par, number = _par(run[0]["hole"]), _hole(run[-1]["hole"])
+        for a, b in zip(run, run[1:]):
+            ma, mb = good.get(id(a)), good.get(id(b))
+            if not (ma and mb and not a["is_putt"] and b["is_putt"] and b["outcome"] == "holed" and par
+                    and a["shot_number"] and b["shot_number"] == a["shot_number"] + 1
+                    and sure(a["shot_number"]) and sure(b["shot_number"])
+                    and b["shot_number"] - par <= -1 and ma["level"] >= MIN_LEVEL
+                    and (b["to_pin_yards"] or 0) * 3 > OK_PUTT_FEET and (g := _good(a, par, number, longest))
+                    and " stuffs it " in g[1]):
+                continue
+            on = f" on {number}" if number else ""
+            name = _ordinal_score(b["shot_number"] - par)
+            putter = f"{b['player']} " if b["player"] != a["player"] else ""
+            out.append({**ma, "level": max(ma["level"], mb["level"]), "score": max(ma["score"], mb["score"]) + PAIR_BONUS,
+                        "what": f"{g[1].removesuffix(on)}, and {putter}holes the {round(b['to_pin_yards'] * 3)} ft putt"
+                                f"{f' for {name}' if name else ''}{on}",
+                        "alone": ma["what"], "then": {k: mb[k] for k in ("shot", "post", "stop", "must")}})
+    return out
 
 
 def pick(shots: list[dict], most: int = MAX_MOMENTS, sides: dict[str, int] | None = None,
          seconds: float = REEL_SECONDS,
-         before: dict[str, dict] | None = None, talk: tuple | None = None) -> list[dict]:
+         before: dict[str, dict] | None = None, talk: tuple | None = None, *,
+         roster: list[str] | None = None) -> list[dict]:
     """A round's highlight moments, in the order they happened. Picked best first (the booth's
     excitement, a notch more for a shot that set up a birdie or better; solid shots, OK_*, fill in), a
     player's next pick past the others' and a hole's next counting for a little less, so one hot hand
     or a scramble's chips on one hole don't fill it: at most `most`, two a hole, one bad one a player,
-    and no more bad ones than good. `shots` are the round's, in
+    and no more bad ones than good. An approach that set up a birdie or better can show with the putt
+    that holed it, as one moment (_pairs; its `then`: the putt's shot and clip). `shots` are the round's, in
     order (dicts with the shots table's columns); mulligans and strokes left out of the stats are skipped.
     `before`: each player's bests before the round (_bests), for a personal best to count as a big one.
     `sides`: each player's side, when the round had more than one (a team's one ball is holed by
-    whoever holed it; with a player's side unknown, nobody else's result counts for theirs)."""
+    whoever holed it; with a player's side unknown, nobody else's result counts for theirs). `roster`: with
+    no `sides`, the one side's players (none known: []): anyone else's strokes are no side's, for a
+    pair (_pairs)."""
     shots = [{**DEFAULTS, **s} for s in shots]
+    played = [s for s in shots if not s["mulligan"] and not s["left_out"]]   # (_pairs: anyone's)
     shots = [s for s in shots if not s["mulligan"] and not s["left_out"] and s["player"] and s["player"] != "unknown"]
     holes = _holes(shots)
     wet = {i for h in holes for i in _penalties(h)}
@@ -412,19 +546,21 @@ def pick(shots: list[dict], most: int = MAX_MOMENTS, sides: dict[str, int] | Non
                     post += max(0.0, s["ts"] - at["ts"])
                 pool.append({"shot": at, "level": b[0], "score": b[0] - 0.25, "what": b[1], **_post(post, at, s, talk), "bad": True,
                              "hole": number if number is not None else -i})
+    pool += _pairs(pool, holes, longest, side if roster is None or sides is not None else
+                   (lambda p: 0 if p in roster else None), played)
     picked: list[dict] = []
     per_player = dict.fromkeys({m["shot"]["player"] for m in pool}, 0)   # (one with nothing to show: no say)
     per_hole: dict[int, list[dict]] = {}
     bad_by: set[str] = set()
     used = 0.0
-    clip = lambda m: PRE + m["post"] + CLIP_SLACK
+    clip = lambda m: PRE + m["post"] + CLIP_SLACK + (PRE + m["then"]["post"] + CLIP_SLACK if "then" in m else 0.0)
     while len(picked) < most:
         best, best_score = None, MIN_FINAL
         for m in pool:
             who, on = m["shot"]["player"], per_hole.get(m["hole"], [])
             # (a bad one only behind as many good ones: the reel's never mostly mistakes)
             if m in picked or len(on) >= 2 or (m["bad"] and (who in bad_by or len(bad_by) >= len(picked) - len(bad_by))) \
-                    or any(x["shot"] is m["shot"] for x in on) or used + clip(m) > seconds:
+                    or any(_struck(x) & _struck(m) for x in on) or used + clip(m) > seconds:
                 continue
             # (against the player with fewest: a solo round isn't held back)
             score = m["score"] - 0.75 * (per_player[who] - min(per_player.values())) - 1.0 * len(on)
@@ -444,21 +580,30 @@ def pick(shots: list[dict], most: int = MAX_MOMENTS, sides: dict[str, int] | Non
 
 def finish(shots: list[dict], talk: tuple | None = None) -> dict | None:
     """The shot that finished a round, for a league recap to close on (not one of its reel's moments):
-    the last struck on the round's last hole that holed out, or left a gimme. None if it wasn't finished."""
+    the last struck on the round's last hole that holed out, or left a gimme; best ball, of the ball that
+    scored best there, the one the team's card took (the last struck, between balls that scored the same,
+    or when one's score isn't known). None if it wasn't finished."""
     shots = [{**DEFAULTS, **s} for s in shots]
     shots = [s for s in shots if not s["mulligan"] and not s["left_out"] and s["player"] and s["player"] != "unknown"]
-    number = _hole(shots[-1]["hole"]) if shots else None
+    # (the last hole struck on: a gimme's row can be logged long after, its hole's when it was given)
+    struck = [s for s in shots if s["outcome"] != "gimme"]
+    number = _hole(struck[-1]["hole"]) if struck else None
     if number is None:
         return None
     ends = []
-    for h in _holes(shots):
+    team = (struck[-1]["fmt"] or "").lower() in NOT_PUTT_COUNTED or struck[-1]["shared_ball"]
+    # (one ball between partners, its strokes theirs in turn: a gimme's given whichever's slot it is)
+    for h in [_team_ball([s for s in shots if _hole(s["hole"]) == number and s["picked"] != 0])] if team else _balls(shots):
         struck = [s for s in h if s["outcome"] != "gimme"]
-        if _hole(h[-1]["hole"]) == number and h[-1]["outcome"] in ("holed", "gimme") and struck:
+        if h and _hole(h[-1]["hole"]) == number and h[-1]["outcome"] in ("holed", "gimme") and struck:
             ends.append((h, struck[-1]))
     if not ends:
         return None
-    hole, s = max(ends, key=lambda e: (e[1]["ts"], e[1]["id"]))
-    result = _result(hole, _par(hole[0]["hole"]))
+    # (aggregate: every ball counted, so the last holed finished it; one unknown: the balls can't be compared)
+    gross = {id(h): _team_gross(h) if team else _gross(h) for h, _ in ends}
+    known = (ends[0][0][0]["fmt"] or "").lower() == "best_ball" and None not in gross.values()
+    hole, s = max(ends, key=lambda e: (-gross[id(e[0])] if known else 0, e[1]["ts"], e[1]["id"]))
+    result = gross[id(hole)] - par if gross[id(hole)] and (par := _par(hole[0]["hole"])) else None
     score = (_ordinal_score(result) or {1: "bogey", 2: "double bogey"}.get(result, "")) if result is not None else ""
     end = (f" for {score}" if score else "") + " to finish"
     if s["outcome"] == "holed" and s["is_putt"] and s["to_pin_yards"]:
@@ -474,8 +619,10 @@ def finish(shots: list[dict], talk: tuple | None = None) -> dict | None:
 # A team's shot that a league week's lead turned on, for its recap (recap.turn_moments): the shared
 # package's, used by Shotcast Cloud too (it reads only a round's shots).
 turn_shot = shared.turn_shot
+counted_players = shared.counted_players
 LONG_PUTT_FEET = shared.LONG_PUTT_FEET   # a putt holed from this far is worth showing where a lead turned
 TURN_POST = shared.TURN_POST             # seconds of stream after a turn's shot, for the booth to catch up over
+SWING_SG = shared.SWING_SG               # strokes gained (or lost) a shot needs to be the one a team's hole swung on
 
 
 def cut_alone(client: Any, bucket: str, prefix: str, moments: list[dict],
@@ -499,8 +646,26 @@ def cut_alone(client: Any, bucket: str, prefix: str, moments: list[dict],
 
 
 def _entry(m: dict) -> dict:
+    then = m.get("then")
     return {"id": m["shot"]["id"], "ts": m["shot"]["ts"], "player": m["shot"]["player"], "hole": _hole(m["shot"]["hole"]),
-            "what": m["what"], "bad": m["bad"], "level": m["level"], "post": m["post"], "stop": m["stop"], "must": m["must"]}
+            "what": m["what"], "bad": m["bad"], "level": m["level"], "post": m["post"], "stop": m["stop"], "must": m["must"],
+            **({"rest": m["rest"]} if m.get("rest") is not None else {}),
+            **({"alone": m["alone"], "then": {"id": then["shot"]["id"], "ts": then["shot"]["ts"], "post": then["post"],
+                                              "stop": then["stop"], "must": then["must"]}} if then else {})}
+
+
+def _settled(m: dict) -> dict:
+    """{settled: seconds after a cut moment's `at` its ball shows at rest}, where that was logged (its
+    `rest`); else {}. A recap plays its clips muted: one runs on till then, not just through its talk."""
+    rest = m.get("rest")
+    return {"settled": round(max(0.0, rest - SHOT_SHOWS + WATCH_LEAD), 1)} if isinstance(rest, (int, float)) else {}
+
+
+def _cut_of(m: dict) -> list:
+    """What a moment's clips are cut from (its stretch of stream, and with `then`, the putt's too)."""
+    then = m.get("then") if isinstance(m.get("then"), dict) else None
+    return [m["id"], m["post"], m.get("stop"), m.get("must")] + (
+        [then["id"], then["ts"], then["post"], then.get("stop"), then.get("must")] if then else [])
 
 
 _LIGHT = ["id", "ts", "session_id", "player", "hole", "mulligan", "left_out", "lie_before", "is_putt",
@@ -585,7 +750,7 @@ def _bests_before(db: sqlite3.Connection, in_round: dict[int, set]) -> dict[int,
 
 def rounds(db: sqlite3.Connection) -> dict[int, dict]:
     """Every round's reel: round -> {label, date, league, ended, moments: [{id, ts, player, hole, what,
-    bad, level, post, stop, must}]}, for rounds with two moments or more (`db`: stats_web.connect's);
+    bad, level, post, stop, must, and a paired putt's `then`: {id, ts, post, stop, must}}]}, for rounds with two moments or more (`db`: stats_web.connect's);
     a league round's also `finish` (finish()'s, the same shape), cut on its own for the week's recap.
     Kept per round between builds (stats_cache): a reel is worked out again when its round changes, its
     players' bests before it do, or anything in a session it was played in (what the booth said there
@@ -683,12 +848,15 @@ def rounds(db: sqlite3.Connection) -> dict[int, dict]:
         for number in rnds:
             g = by_number[number]
             shots = by_round.get(number, [])
-            sides = None
+            sides, roster = None, None
             if len(rows.get(number, [])) > 1:   # sides by the players each named (an older row: none)
                 sides = {n: i for i, r in enumerate(rows[number])
                          for n in (_names(r["players"]) if "players" in r.keys() else None) or []}
-            moments = pick(shots, sides=sides, before=before_round.get(number, {}), talk=talk)
-            if len(moments) < 2:
+            else:   # (one side, or none on a card: nobody else's a teammate, for a pair)
+                card = (rows.get(number) or [None])[0]
+                roster = _names(card["players"]) if card is not None and "players" in card.keys() else []
+            moments = pick(shots, sides=sides, before=before_round.get(number, {}), talk=talk, roster=roster)
+            if sum(1 + ("then" in m) for m in moments) < 2:   # (a pair's two shots)
                 continue
             players = list(dict.fromkeys(s["player"] for s in shots if s["player"] and s["player"] != "unknown"))
             out[number] = {
@@ -750,13 +918,14 @@ def sync(client: Any, bucket: str, prefix: str, reels: dict[int, dict], season_f
     added = changed = 0
     for key, reel in wanted.items():
         ids = [m["id"] for m in reel["moments"]]
-        cuts = [[m["id"], m["post"], m.get("stop"), m.get("must")] for m in reel["moments"]]   # what the playlist is cut from
+        cuts = [_cut_of(m) for m in reel["moments"]]   # what the playlist is cut from
         meta = {k: reel[k] for k in ("label", "date", "league", "ended")}
         old_entry = entry = index.get(key)
         if old_entry and old_entry.get("cuts") == cuts:
             # The same stretches of stream: only what's said about them can have changed.
             entry = {**old_entry, **meta,
-                     "moments": [{**o, **{k: m[k] for k in ("player", "hole", "what", "bad", "level") if k in m}}
+                     "moments": [{**{k: v for k, v in o.items() if k != "settled"},
+                                  **{k: m[k] for k in ("player", "hole", "what", "alone", "bad", "level") if k in m}, **_settled(m)}
                                  for o, m in zip(old_entry.get("moments") or [], reel["moments"])], "cuts": cuts}
         elif (cut := _cut(client, bucket, root, recordings, playlists, reel, now)) is not None:
             parts, moments = cut
@@ -824,19 +993,22 @@ def _finish(client: Any, bucket: str, root: str, recordings: list[dict], playlis
             f: dict | None, entry: dict, now: float) -> dict:
     """The reel's entry with its round's finish (rounds()'s) cut on its own, under reels/<key>/finish/
     (finish.m3u8), not in the reel: {at, id, player, hole, what, bad, level, cut}. One not streamed
-    (any more) keeps what was cut; a round with none any more has it deleted."""
+    (any more) keeps what was cut, if that was its shot; a round with none any more (or another shot
+    that can't be cut) has it deleted."""
     base, old = f"{root}reels/{key}/finish/", entry.get("finish")
-    if not f:
+    cut = [f["id"], f["post"], f.get("stop"), f.get("must")] if f else None
+    same = bool(old) and old.get("cut") == cut
+    got = None if not f or same else _cut(client, bucket, root, recordings, playlists, {"moments": [f]}, now)
+    if not f or (not same and got is None and old and (old.get("cut") or [None])[0] != f["id"]):
         if old:
             stale = [o["Key"] for page in client.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=base)
                      for o in page.get("Contents", [])]
             for i in range(0, len(stale), 1000):
                 client.delete_objects(Bucket=bucket, Delete={"Objects": [{"Key": k} for k in stale[i:i + 1000]]})
         return {k: v for k, v in entry.items() if k != "finish"}
-    cut = [f["id"], f["post"], f.get("stop"), f.get("must")]
-    if old and old.get("cut") == cut:
-        return {**entry, "finish": {**old, **{k: f[k] for k in ("player", "hole", "what", "bad", "level") if k in f}}}
-    got = _cut(client, bucket, root, recordings, playlists, {"moments": [f]}, now)
+    if same:
+        return {**entry, "finish": {**{k: v for k, v in old.items() if k != "settled"},
+                                    **{k: f[k] for k in ("player", "hole", "what", "bad", "level") if k in f}, **_settled(f)}}
     if got is None:
         return entry
     parts, (m,) = got
@@ -848,9 +1020,12 @@ def _cut(client: Any, bucket: str, root: str, recordings: list[dict], playlists:
          now: float) -> tuple[list[list[tuple[str, str, float]]], list[dict]] | None:
     """The reel's parts (each a run of (session, segment, seconds)) and its moments with where each
     starts in it; None unless every moment is in a kept stream that's streamed past it. Moments
-    whose stretches of stream overlap play as one part."""
+    whose stretches of stream overlap play as one part; a moment's `then` (the putt an approach set up)
+    is cut after it, as part of it."""
     spans: list[tuple[str, int, int, list[dict]]] = []   # (session, first segment, last segment, moments)
-    for m in reel["moments"]:
+    back, then = 0, 0   # (the last clip's first segment, and its time)
+    clips = [c for m in reel["moments"] for c in [m] + ([{**m["then"], "_then": True}] if isinstance(m.get("then"), dict) else [])]
+    for m in clips:
         rec = next((r for r in recordings if r.get("session") and r.get("since") is not None
                     and r["since"] <= m["ts"] <= (r.get("ended") or now) + 1), None)
         if rec is None:
@@ -870,18 +1045,24 @@ def _cut(client: Any, bucket: str, root: str, recordings: list[dict], playlists:
             start += dur
         if not idx or (start < t + m["post"] and not ended):
             return None
-        if spans and spans[-1][0] == session and idx[0] <= spans[-1][2] + 1:
+        # (a pair's putt can come after a moment played next: back in time, a part of its own)
+        if spans and spans[-1][0] == session and back <= idx[0] <= spans[-1][2] + 1 and m["ts"] >= then:
             s = spans[-1]
             spans[-1] = (session, s[1], max(s[2], idx[-1]), s[3] + [{**m, "_t": t}])
         else:
             spans.append((session, idx[0], idx[-1], [{**m, "_t": t}]))
+        back, then = idx[0], m["ts"]
     parts, moments, offset = [], [], 0.0
     for session, a, b, ms in spans:
         track = playlists[session][0]
         first = sum(d for _, d in track[:a])
         for m in ms:
-            moments.append({"at": round(offset + max(0.0, m["_t"] + SHOT_SHOWS - first - WATCH_LEAD), 1),
-                            **{k: m[k] for k in ("id", "player", "hole", "what", "bad", "level") if k in m}})
+            at = round(offset + max(0.0, m["_t"] + SHOT_SHOWS - first - WATCH_LEAD), 1)
+            if m.get("_then"):   # (where the putt starts: an approach shown on its own stops before it)
+                moments[-1]["then_at"] = at
+                continue
+            moments.append({"at": at, **{k: m[k] for k in ("id", "player", "hole", "what", "alone", "bad", "level") if k in m},
+                            **_settled(m)})
         part = [(session, name, d) for name, d in track[a:b + 1]]
         parts.append(part)
         offset += sum(d for *_, d in part)

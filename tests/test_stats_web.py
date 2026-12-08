@@ -623,15 +623,18 @@ def test_a_team_rounds_summary_toggles_between_the_team_and_each_partner():
     summary = {"vs": [], "sg": None, "best_shot": {**shot, "player": "Ann"}, "worst_shot": None,
                "best_hole": None, "worst_hole": None,
                "players": [{"name": p, "vs": [{"label": "Avg drive", "round": 250, "of": "avg_drive", "better": 1,
-                                               "fmt": "yd", "season": None}],
+                                               "fmt": "yd", "season": None},
+                                              {"label": "Greens", "round": 33.3, "count": [3, 9], "of": "gir_pct",
+                                               "better": 1, "fmt": "pct", "season": None}],
                             "sg": None, "best_shot": shot, "worst_shot": None} for p in ("Ann", "Bob")]}
     script = ("const esc = s => String(s), toPar = v => v, signed = v => String(v), scoreName = () => '',"
-              " shotActions = () => '', SG_LABELS = {}; const state = { sumWho: {}, me: '' };" + fns + f"""
+              " shotActions = () => '', SG_LABELS = {}, frac = p => `${p[0]}/${p[1]}`; const state = { sumWho: {}, me: '' };" + fns + f"""
       const r = {{ id: 7, format: "scramble", summary: {json.dumps(summary)} }}, out = [];
       for (const who of [undefined, "Bob"]) {{
         if (who !== undefined) state.sumWho[7] = who;
         const h = roundSummary(r);
-        out.push([h.match(/data-sumwho="([^"]*)"[^>]*class="on"/)[1], h.includes("250 yd"), h.includes("Ann · Hole 1"),
+        const counts = h.includes('33.3% <span class="sub">3/9</span>') && !h.includes("yd <span");   // a rate's, not a yardage's
+        out.push([h.match(/data-sumwho="([^"]*)"[^>]*class="on"/)[1], h.includes("250 yd") && counts, h.includes("Ann · Hole 1"),
                   h.includes("whether the team played it")]);
       }}
       state.sumWho = {{}}; state.me = "Ann";   // the viewer's own partner view first
@@ -1050,6 +1053,7 @@ def test_a_players_round_is_summed_up_against_their_season(tmp_path):
         m = stats_web.summary(ro)["rounds"][0]["summary"]
     vs = {v["label"]: (v["round"], v["season"]) for v in m["vs"]}
     assert vs["Score / 9"] == (1.0, 5.0) and vs["Greens"] == (55.6, 33.3) and vs["Putts / hole"] == (2.0, 2.0)
+    assert {v["label"]: v.get("count") for v in m["vs"]}["Greens"] == [5, 9]   # shown as 5/9 by its percent
     # The 9-footer gained most; the left-out 60-footer isn't counted; no shot lost strokes, so none cost any.
     assert m["best_shot"]["id"] == 2 and m["worst_shot"] is None
     assert m["sg"]["total"] == 0.99
@@ -1098,6 +1102,7 @@ def test_a_scramble_is_summed_up_for_the_team_and_each_partner_by_every_ball_the
     assert [(v["label"], v["round"], v["season"]) for v in ann["vs"]] == \
         [("Fairways", 100.0, 50.0), ("Greens", 100.0, 33.3), ("Avg drive", 250, 250)]
     assert [(v["label"], v["round"]) for v in bob["vs"]] == [("Fairways", 0.0), ("Greens", 100.0), ("Avg drive", 230)]
+    assert [v.get("count") for v in bob["vs"]] == [[0, 1], [1, 1], None]
 
 
 def test_a_scramble_hole_started_again_leaves_the_try_given_up_out_of_its_partners_stats(tmp_path):
@@ -1844,6 +1849,30 @@ console.log(JSON.stringify(seen));
                        [[3], False, True, "‹Week 3 due Sun, Dec 13›"]]
     assert got[4] == [True, 3, True]       # the header row and a hole from each week
     assert got[5] == [4]                   # a league.json from before dates: its one week
+
+
+def test_the_home_tab_links_only_the_shown_dates_recaps():
+    import re
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("needs node")
+    page = (Path(__file__).parent.parent / "commentator" / "stats_web.html").read_text(encoding="utf-8")
+    fns = "".join(re.search(pat, page, re.S).group(0) for pat in (
+        r"\nconst recapList = .*?\n", r"\nconst recapBtn = .*?\n", r"\nconst weekRecaps = .*?\n};\n"))
+    recaps = {"2026-12-06-w1": {"week": 1, "end_date": "2026-12-06", "built": "a"},
+              "2026-12-06-w2": {"week": 2, "end_date": "2026-12-06", "built": "b"}}
+    script = "const esc = s => String(s);" + f"const state = {{recaps: {json.dumps(recaps)}}};" + fns + """
+const keys = h => [...h.matchAll(/data-recap="([^"]+)"/g)].map(m => m[1]);
+console.log(JSON.stringify([keys(weekRecaps({date: "2026-12-06", weeks: [{week: 1}, {week: 2}]})),
+                            weekRecaps({date: "2027-01-03", weeks: [{week: 3}, {week: 4}]}), weekRecaps(null)]));
+"""
+    got = json.loads(subprocess.run([node], input=script, capture_output=True, encoding="utf-8", check=True).stdout)
+    # Weeks 3 and 4, not recapped yet: no link, not the latest week's.
+    assert got == [["2026-12-06-w2", "2026-12-06-w1"], "", ""]
 
 
 def test_the_pages_tab_switch_leaves_a_back_entry():

@@ -691,8 +691,10 @@ def add_round_summaries(db: sqlite3.Connection, rounds_: list[dict[str, Any]], r
         # `of`: the player's figure `season` is (the published site leaves `season` to the page)
         vs = [
             {"label": "Score / 9", "round": per_nine, "of": "avg_to_par_9", "better": -1, "fmt": "to_par"},
-            {"label": "Fairways", "round": _pct(*r["fir"]), "of": "fir_pct", "better": 1, "fmt": "pct"},
-            {"label": "Greens", "round": _pct(*r["gir"]), "of": "gir_pct", "better": 1, "fmt": "pct"},
+            {"label": "Fairways", "round": _pct(*r["fir"]), "count": list(r["fir"]), "of": "fir_pct", "better": 1,
+             "fmt": "pct"},
+            {"label": "Greens", "round": _pct(*r["gir"]), "count": list(r["gir"]), "of": "gir_pct", "better": 1,
+             "fmt": "pct"},
             {"label": "Putts / hole", "round": round(r["putts"] / putt_holes, 2) if r["putts"] is not None and putt_holes else None,
              "of": "putts_per_hole", "better": -1, "fmt": "num"},
         ]
@@ -1007,9 +1009,10 @@ def _team_round(db: sqlite3.Connection, r: dict[str, Any], sides: int, alone: bo
         drives = [d for x in own if is_drive(x["club"], x["is_putt"], x["shot_number"], x["lie_before"], x["to_pin_yards"])
                   and (d := x["total_yards"] or x["carry_game_yards"] or x["carry_raw"])]
         got = round_sg_from(totals[(name,)]) if (name,) in totals else None
-        vs = [{"label": "Fairways", "round": _pct(sum(lie_after(x) == "fairway" for x in tee), len(tee)),
-               "of": "fir_pct", "better": 1, "fmt": "pct"},
-              {"label": "Greens", "round": _pct(sum(greens), len(greens)), "of": "gir_pct", "better": 1, "fmt": "pct"},
+        fir = [sum(lie_after(x) == "fairway" for x in tee), len(tee)]
+        vs = [{"label": "Fairways", "round": _pct(*fir), "count": fir, "of": "fir_pct", "better": 1, "fmt": "pct"},
+              {"label": "Greens", "round": _pct(sum(greens), len(greens)), "count": [sum(greens), len(greens)],
+               "of": "gir_pct", "better": 1, "fmt": "pct"},
               {"label": "Avg drive", "round": round(math.fsum(drives) / len(drives)) if drives else None,
                "of": "avg_drive", "better": 1, "fmt": "yd"}]
         vs = [v for v in vs if v["round"] is not None]

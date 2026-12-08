@@ -178,8 +178,8 @@ class ServicesMixin:
     def _publish_league_page(self) -> None:
         """Put the stats page's Home tab league cards (league.json: every due date's weeks with their
         closest-to-the-pin cards, the season standings) up. Written when they can change: after the
-        round-start Squabbit read and the one after a finished round's posted there, when a league
-        round finishes, and at midnight (a passed deadline makes a week final). Before a Squabbit read this run, the last one up stands. One upload at a
+        Squabbit read at the booth's start, the round-start one and the one after a finished round's posted
+        there, when a league round finishes, and once the date's changed (a passed deadline makes a week final). Before a Squabbit read this run, the last one up stands. One upload at a
         time, the newest last."""
         board = self._league_board() if self._league_page_on else None
         if board is None:
@@ -217,7 +217,9 @@ class ServicesMixin:
                     await asyncio.to_thread(self._s3().put_object, Bucket=self.cfg.publish.bucket,
                                             Key=self._league_page_key(), Body=body,
                                             ContentType="application/json", CacheControl="no-cache")
+                    self._league_upload_failed = False
                 except Exception as e:
+                    self._league_upload_failed = True
                     log.warning("League page: couldn't update the stats page's league cards: %s", e)
         finally:
             self._league_uploading = False

@@ -54,9 +54,9 @@ def _build(path, cached):
             return (*got, (c.hits, c.misses))
 
 
-def _every_shot(shots, sides=None, before=None, talk=None):
+def _every_shot(shots, sides=None, before=None, talk=None, roster=None):
     """(pick, standing in: a moment per shot counted, saying all it was given, so a reel shows it)"""
-    said = repr((sorted((sides or {}).items()), sorted((before or {}).items()),
+    said = repr((sorted((sides or {}).items()), sorted(roster or []), sorted((before or {}).items()),
                  [sorted(i for i in t.items() if i[0] in {s["session_id"] for s in shots}) for t in talk or ()]))
     return [{"shot": s, "what": said, "bad": False, "level": 1, "post": 1.0, "stop": 2.0, "must": False}
             for s in shots if not s["left_out"]]
