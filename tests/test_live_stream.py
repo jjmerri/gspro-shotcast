@@ -934,3 +934,28 @@ def test_a_stream_is_on_the_page_only_once_its_playlist_is_up(tmp_path):
     _playlist(m.folder, 1, ["stream0.ts", "stream1.ts"], mtime=now[0])
     m.step()
     assert m.on_page
+
+
+def test_a_failing_upload_backs_off_and_logs_once(tmp_path, caplog):
+    import threading
+
+    m = Mirror(tmp_path / "hls", "", client=FakeS3())
+    m.upload_retry, m.upload_retry_max = 1.0, 4.0
+    waits, calls = [], []
+    m.clear = lambda: None
+
+    def wait(t):
+        waits.append(t)
+        return len(calls) >= 6
+    m._stop.wait = wait
+
+    def step():
+        calls.append(1)
+        if len(calls) < 5:
+            raise OSError("S3 unreachable")
+    m.step = step
+    t = threading.Thread(target=m.run, args=(0.5,))
+    t.start()
+    t.join(5)
+    assert waits == [0.5, 1.0, 0.5, 2.0, 0.5, 4.0, 0.5, 4.0, 0.5, 0.5, 0.5]   # (back to the interval once it works)
+    assert caplog.text.count("Live stream upload failed") == 1

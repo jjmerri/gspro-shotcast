@@ -22,8 +22,8 @@ then. It counts as sent only on the cloud's own answer: JSON, `stored` (201), `d
 had these bytes' content already) or `round_final` (409: it has the round as it was first sent).
 Anything else is tried again, each time after a longer wait (an hour at most): a proxy's page or a
 server error ends that look at the queue; the API's own refusal of one round (too big, not a round
-body, another bay's) is kept as the round's error and shown (`cloud status`), and the rounds after
-it go meanwhile. Nothing is deleted here: a sent round's rows stay on this PC till a later day's
+body, another bay's) is kept as the round's error and shown (`cloud status`), tried again a day
+later (MAX_REFUSALS times in all, then left behind), and the rounds after it go meanwhile. Nothing is deleted here: a sent round's rows stay on this PC till a later day's
 booth start, when cloud_history.forget drops them if they're as sent (`sent_rows`) and the booth's
 history file holds them (its record and its row here stay, so it's never thought unsent).
 
@@ -70,6 +70,7 @@ FORMAT = 1                 # the body's format (shotcast-cloud's contract/round-
 RETRY_BASE_S = 30.0
 RETRY_MAX_S = 3600.0
 REFUSED_S = 86400.0        # how long a round the API refused waits for its next try
+MAX_REFUSALS = 7           # refusals of one round before it isn't tried again (it stays behind)
 
 TABLES = """
 CREATE TABLE IF NOT EXISTS cloud_uploads (
@@ -77,6 +78,7 @@ CREATE TABLE IF NOT EXISTS cloud_uploads (
     revision INTEGER NOT NULL DEFAULT 0,   -- 1 once the cloud has the round (a round is sent once), else 0
     error TEXT,                            -- why the last try didn't end with the cloud having it
     tries INTEGER NOT NULL DEFAULT 0,      -- failed tries so far (how long the next waits: Pace.retry)
+    refusals INTEGER NOT NULL DEFAULT 0,   -- of those, the API's own refusals (MAX_REFUSALS: no more tries)
     sent_rows TEXT                         -- its rows as the body sent was read from them (`rows_of`); NULL
                                            -- when the cloud kept an earlier build (round_final): not known
 );
@@ -208,8 +210,11 @@ def connect(db_path: str) -> sqlite3.Connection:
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA synchronous = FULL")
     db.executescript(TABLES)
-    if "sent_rows" not in {r[1] for r in db.execute("PRAGMA table_info(cloud_uploads)")}:
+    have = {r[1] for r in db.execute("PRAGMA table_info(cloud_uploads)")}
+    if "sent_rows" not in have:
         db.execute("ALTER TABLE cloud_uploads ADD COLUMN sent_rows TEXT")   # (made before this was kept)
+    if "refusals" not in have:
+        db.execute("ALTER TABLE cloud_uploads ADD COLUMN refusals INTEGER NOT NULL DEFAULT 0")
     db.execute(PAIRING)
     return db
 
@@ -592,8 +597,9 @@ def _signature(b: dict[str, Any]) -> str:
 
 # Rounds that are over and not on the cloud, oldest first: what a drain looks at. One the cloud has
 # is never sent again, whatever changes here afterwards.
-_OVER = """SELECT r.uuid FROM round_records r LEFT JOIN cloud_uploads u ON u.uuid = r.uuid
+_OVER = f"""SELECT r.uuid FROM round_records r LEFT JOIN cloud_uploads u ON u.uuid = r.uuid
            WHERE r.kind = 'round' AND r.state != 'in_progress' AND COALESCE(u.revision, 0) = 0
+             AND COALESCE(u.refusals, 0) < {MAX_REFUSALS}
            ORDER BY r.started_at, r.uuid"""
 
 
@@ -644,12 +650,17 @@ def _backoff(db: sqlite3.Connection, uuid: str, pace: Pace, error: str, refused:
     """Not sent: when it's tried again. A failure to reach the cloud waits longer each time, an hour
     at most. `refused` (a no to this round alone: the API's own, or a 413 on its size from whatever
     answered) waits REFUSED_S: a try that reaches the API is charged to this PC's daily allowance, so
-    rounds it keeps refusing mustn't spend what the others need, and one too big won't fit later."""
-    tries = db.execute("SELECT tries FROM cloud_uploads WHERE uuid = ?", (uuid,)).fetchone()[0]
+    rounds it keeps refusing mustn't spend what the others need, and one too big won't fit later.
+    After MAX_REFUSALS refusals it isn't tried again (by this run or a later one): it stays behind,
+    and its error says so."""
+    tries, refusals = db.execute("SELECT tries, refusals FROM cloud_uploads WHERE uuid = ?", (uuid,)).fetchone()
     # (the exponent capped, not only the wait: a round that waits for weeks mustn't overflow)
     wait = REFUSED_S if refused else min(RETRY_MAX_S, RETRY_BASE_S * 2 ** min(tries, 30))
     pace.retry[uuid] = pace.clock() + wait
-    db.execute("UPDATE cloud_uploads SET tries = tries + 1, error = ? WHERE uuid = ?", (error, uuid))
+    if refused and refusals + 1 >= MAX_REFUSALS:
+        error += f" (refused {MAX_REFUSALS} times: not tried again)"
+    db.execute("UPDATE cloud_uploads SET tries = tries + 1, refusals = refusals + ?, error = ? WHERE uuid = ?",
+               (int(refused), error, uuid))
 
 
 def _throttle(r: Any, pace: Pace) -> float:

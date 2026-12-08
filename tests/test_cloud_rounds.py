@@ -216,6 +216,25 @@ def test_a_round_the_cloud_refuses_is_tried_again_later_and_doesnt_hold_up_the_n
     assert look().sent == [refused] and cloud_rounds.outstanding(cfg.db_path) == []
 
 
+def test_a_round_refused_max_refusals_times_isnt_tried_again(tmp_path, api, monkeypatch):
+    """Each try is charged to this PC's allowance: a round the API keeps refusing stops being sent,
+    by a later run too, and stays behind with an error that says so."""
+    cfg, s, cl = _booth(tmp_path, api)
+    refused = _round(s, 1)
+    pace, clock = _run(monkeypatch)
+    no = httpx.Response(409, json={"error": "round_owned_elsewhere", "message": "another bay's"})
+    for _ in range(cloud_rounds.MAX_REFUSALS):
+        api.answers = [no]
+        cloud_rounds.drain(cl, cfg.db_path, pace, settle=0)
+        clock[0] += cloud_rounds.REFUSED_S
+    assert len(api.puts) == cloud_rounds.MAX_REFUSALS
+    for again in (pace, cloud_rounds.Pace()):   # (a later run: the count is on the PC, not in memory)
+        assert cloud_rounds.drain(cl, cfg.db_path, again, settle=0).sent == []
+    assert len(api.puts) == cloud_rounds.MAX_REFUSALS
+    [(uuid, what)] = cloud_rounds.outstanding(cfg.db_path)
+    assert uuid == refused and "not tried again" in what and cloud_rounds.behind(cfg.db_path) == 1
+
+
 @pytest.mark.parametrize("answer", [
     httpx.Response(422, json={"error": "unsupported_format", "action": "retry", "message": "not yet"}),
     httpx.Response(503, json={"error": "busy"}),

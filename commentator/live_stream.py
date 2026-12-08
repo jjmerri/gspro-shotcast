@@ -252,7 +252,10 @@ class Mirror:
     """Copies OBS's HLS folder to s3://bucket/<prefix>live/ while it's being written. step() does one
     pass; run() calls it every `interval` seconds on its own thread."""
 
-    retry_seconds = 30.0   # a failed clear() at the start, kept streams on: tried again after this
+    retry_seconds = 30.0   # a failed clear() at the start, kept streams on: tried again after this,
+    retry_max = 900.0      # doubling each time up to this
+    upload_retry = 5.0     # a failed step(): the next waits this, doubling up to upload_retry_max
+    upload_retry_max = 60.0
 
     def __init__(self, folder: str | Path, bucket: str, prefix: str = "", playlist: str = "stream.m3u8",
                  client: Any = None, status_file: str | Path | None = None, stale_seconds: float = 20.0,
@@ -733,7 +736,7 @@ class Mirror:
         self._thread.start()
 
     def run(self, interval: float = 1.0) -> None:
-        cleared = False
+        cleared, wait = False, self.retry_seconds
         while not cleared:
             try:
                 self.clear()
@@ -744,14 +747,19 @@ class Mirror:
                     break   # nothing to lose: stream anyway
                 # Kept streams: not until it works, or the first new stream would overwrite the record
                 # of the week's (and of one a crash cut off) and the next start would delete them.
-                if self._stop.wait(self.retry_seconds):
+                if self._stop.wait(wait):
                     return
+                wait = min(self.retry_max, wait * 2)
+        failed = 0
         while not self._stop.wait(interval):
             try:
                 self.step()
+                failed = 0
             except Exception:
-                log.exception("Live stream upload failed (trying again)")
-                self._stop.wait(5)
+                if failed == 0:
+                    log.exception("Live stream upload failed (trying again)")
+                failed += 1
+                self._stop.wait(min(self.upload_retry_max, self.upload_retry * 2 ** min(failed - 1, 10)))
         if self.session:   # here, not in close(): only this thread touches the session
             try:
                 self._end(clean_local=False)
