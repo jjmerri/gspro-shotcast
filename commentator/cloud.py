@@ -1567,7 +1567,9 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--config", help="the self-hosted config.yaml to start the profile's settings from "
                                     "(default: this folder's, else the Windows app's)")
     sub.add_parser("status", help="Which tenant and sim this PC is, and how its rounds stand")
-    sub.add_parser("upload", help="Send this PC's finished rounds now")
+    s = sub.add_parser("upload", help="Send this PC's finished rounds now")
+    s.add_argument("--retry-refused", action="store_true",
+                   help="try again the rounds Shotcast Cloud refused too often to be tried again by themselves")
     sub.add_parser("sync", help="Bring the leagues this PC keeps from Shotcast Cloud up to date now")
     s = sub.add_parser("unpair", help="Stop using Shotcast Cloud and remove this PC from its tenant")
     s.add_argument("--force", action="store_true",
@@ -1604,6 +1606,8 @@ def main(argv: list[str] | None = None) -> None:
             if prof.problem:
                 sys.exit(f"Nothing sent: {prof.problem}")
             cl = Cloud(st, expect=prof.bound)
+            if a.retry_refused:
+                print(f"Trying {cloud_rounds.retry_refused(str(prof.db))} refused round(s) again")
             # A round goes once what it would send has stood still for a while (cloud_rounds.QUIET_S),
             # as this run has watched it: so it looks again till none is left settling.
             pace, sent, told = cloud_rounds.Pace(), 0, False

@@ -22,9 +22,10 @@ then. It counts as sent only on the cloud's own answer: JSON, `stored` (201), `d
 had these bytes' content already) or `round_final` (409: it has the round as it was first sent).
 Anything else is tried again, each time after a longer wait (an hour at most): a proxy's page or a
 server error ends that look at the queue; the API's own refusal of one round (too big, not a round
-body, another bay's) is kept as the round's error and shown (`cloud status`), and the rounds after
-it go meanwhile. Nothing is deleted here: a sent round's rows stay on this PC till a later day's
-booth start, when cloud_history.forget drops them if they're as sent (`sent_rows`) and the booth's
+body, another bay's) is kept as the round's error and shown (`cloud status`), tried again a day
+later (MAX_REFUSALS times by one app version, then left behind till an update or `cloud upload
+--retry-refused`), and the rounds after it go meanwhile. Nothing is deleted here: a sent round's
+rows stay on this PC till a later day's booth start, when cloud_history.forget drops them if they're as sent (`sent_rows`) and the booth's
 history file holds them (its record and its row here stay, so it's never thought unsent).
 
 Only rounds go up. A practice stretch (what the booth stored outside any round: shots on a course
@@ -43,6 +44,7 @@ A run that starts counts afresh: a round waits out its quiet again, and a retry 
 from __future__ import annotations
 
 import base64
+import functools
 import gzip
 import hashlib
 import io
@@ -51,6 +53,7 @@ import re
 import logging
 import secrets
 import sqlite3
+import subprocess
 import time
 from time import monotonic as _monotonic
 from collections.abc import Iterator
@@ -70,6 +73,7 @@ FORMAT = 1                 # the body's format (shotcast-cloud's contract/round-
 RETRY_BASE_S = 30.0
 RETRY_MAX_S = 3600.0
 REFUSED_S = 86400.0        # how long a round the API refused waits for its next try
+MAX_REFUSALS = 7           # refusals of one round by one app version before it isn't tried again
 
 TABLES = """
 CREATE TABLE IF NOT EXISTS cloud_uploads (
@@ -77,6 +81,8 @@ CREATE TABLE IF NOT EXISTS cloud_uploads (
     revision INTEGER NOT NULL DEFAULT 0,   -- 1 once the cloud has the round (a round is sent once), else 0
     error TEXT,                            -- why the last try didn't end with the cloud having it
     tries INTEGER NOT NULL DEFAULT 0,      -- failed tries so far (how long the next waits: Pace.retry)
+    refusals INTEGER NOT NULL DEFAULT 0,   -- of those, the API's own refusals (MAX_REFUSALS: no more tries)
+    refused_by TEXT,                       -- the app version they were counted by (another starts afresh)
     sent_rows TEXT                         -- its rows as the body sent was read from them (`rows_of`); NULL
                                            -- when the cloud kept an earlier build (round_final): not known
 );
@@ -208,8 +214,14 @@ def connect(db_path: str) -> sqlite3.Connection:
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA synchronous = FULL")
     db.executescript(TABLES)
-    if "sent_rows" not in {r[1] for r in db.execute("PRAGMA table_info(cloud_uploads)")}:
-        db.execute("ALTER TABLE cloud_uploads ADD COLUMN sent_rows TEXT")   # (made before this was kept)
+    # (columns added since the table was first made; another process may be adding them just now)
+    for name, kind in (("sent_rows", "TEXT"), ("refusals", "INTEGER NOT NULL DEFAULT 0"), ("refused_by", "TEXT")):
+        if name not in {r[1] for r in db.execute("PRAGMA table_info(cloud_uploads)")}:
+            try:
+                db.execute(f"ALTER TABLE cloud_uploads ADD COLUMN {name} {kind}")
+            except sqlite3.OperationalError:
+                if name not in {r[1] for r in db.execute("PRAGMA table_info(cloud_uploads)")}:
+                    raise
     db.execute(PAIRING)
     return db
 
@@ -592,8 +604,9 @@ def _signature(b: dict[str, Any]) -> str:
 
 # Rounds that are over and not on the cloud, oldest first: what a drain looks at. One the cloud has
 # is never sent again, whatever changes here afterwards.
-_OVER = """SELECT r.uuid FROM round_records r LEFT JOIN cloud_uploads u ON u.uuid = r.uuid
+_OVER = f"""SELECT r.uuid FROM round_records r LEFT JOIN cloud_uploads u ON u.uuid = r.uuid
            WHERE r.kind = 'round' AND r.state != 'in_progress' AND COALESCE(u.revision, 0) = 0
+             AND (COALESCE(u.refusals, 0) < {MAX_REFUSALS} OR u.refused_by IS NOT ?)
            ORDER BY r.started_at, r.uuid"""
 
 
@@ -640,16 +653,59 @@ def _build(db: sqlite3.Connection, uuid: str, pace: Pace, settle: float) -> byte
     return encode(b)
 
 
-def _backoff(db: sqlite3.Connection, uuid: str, pace: Pace, error: str, refused: bool = False) -> None:
+def _backoff(db: sqlite3.Connection, uuid: str, pace: Pace, error: str, refused: bool = False) -> bool:
     """Not sent: when it's tried again. A failure to reach the cloud waits longer each time, an hour
     at most. `refused` (a no to this round alone: the API's own, or a 413 on its size from whatever
     answered) waits REFUSED_S: a try that reaches the API is charged to this PC's daily allowance, so
-    rounds it keeps refusing mustn't spend what the others need, and one too big won't fit later."""
-    tries = db.execute("SELECT tries FROM cloud_uploads WHERE uuid = ?", (uuid,)).fetchone()[0]
+    rounds it keeps refusing mustn't spend what the others need, and one too big won't fit later.
+    The wait is this run's alone (a restart, or `cloud upload`, tries at once), so refusals are counted
+    on the PC: after MAX_REFUSALS by this app version it isn't tried again till the app updates or
+    `cloud upload --retry-refused`; it stays behind, and its error says so. Returns whether it will be
+    tried again."""
+    tries, refusals, by = db.execute(
+        "SELECT tries, refusals, refused_by FROM cloud_uploads WHERE uuid = ?", (uuid,)).fetchone()
     # (the exponent capped, not only the wait: a round that waits for weeks mustn't overflow)
     wait = REFUSED_S if refused else min(RETRY_MAX_S, RETRY_BASE_S * 2 ** min(tries, 30))
     pace.retry[uuid] = pace.clock() + wait
-    db.execute("UPDATE cloud_uploads SET tries = tries + 1, error = ? WHERE uuid = ?", (error, uuid))
+    version = _version()
+    if refused:
+        refusals, by = (refusals + 1 if by == version else 1), version
+    again = not (refused and refusals >= MAX_REFUSALS)
+    if not again:
+        error += f" (refused {refusals} times: not tried again till an update or `cloud upload --retry-refused`)"
+    db.execute("UPDATE cloud_uploads SET tries = tries + 1, refusals = ?, refused_by = ?, error = ? WHERE uuid = ?",
+               (refusals, by, error, uuid))
+    return again
+
+
+@functools.cache
+def _version() -> str:
+    """The running app's version; a source checkout's (whose package version stays put across
+    `git pull`) gets its commit too, so an update there also resets refusals."""
+    from .updater import current_version
+
+    version = current_version()
+    root = Path(__file__).resolve().parent.parent
+    if (root / ".git").exists():
+        try:
+            rev = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True,
+                                 text=True, timeout=5,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            rev = ""
+        if rev:
+            version += "+" + rev
+    return version
+
+
+def retry_refused(db_path: str) -> int:
+    """Rounds left behind after MAX_REFUSALS refusals are tried again (their count starts afresh).
+    Returns how many."""
+    db = connect(db_path)
+    try:
+        return db.execute(f"UPDATE cloud_uploads SET refusals = 0 WHERE revision = 0 AND refusals >= {MAX_REFUSALS}").rowcount
+    finally:
+        db.close()
 
 
 def _throttle(r: Any, pace: Pace) -> float:
@@ -830,10 +886,12 @@ def _send(cl: Any, db: sqlite3.Connection, uuid: str, built: bytes, pace: Pace, 
         what = "the round is too big to send"
     else:
         what = _message(r) if refused else "an answer this PC doesn't understand" if r.status_code in (200, 201) else ""
-    _backoff(db, uuid, pace, f"Shotcast Cloud: HTTP {r.status_code}" + (f": {what}" if what else ""), refused)
+    again = _backoff(db, uuid, pace, f"Shotcast Cloud: HTTP {r.status_code}" + (f": {what}" if what else ""), refused)
     if refused:
-        log.warning("Shotcast Cloud won't take round %s (tried again later): HTTP %s: %s", uuid, r.status_code, what)
-    out.waiting += 1
+        log.warning("Shotcast Cloud won't take round %s (%s): HTTP %s: %s", uuid,
+                    "tried again later" if again else f"refused {MAX_REFUSALS} times: not tried again", r.status_code, what)
+    if again:
+        out.waiting += 1
     return refused
 
 
@@ -894,7 +952,7 @@ def drain(cl: Any, db_path: str, pace: Pace | None = None, settle: float = CEILI
 
 def _drain(cl: Any, db: sqlite3.Connection, pace: Pace, settle: float) -> Drained:
     out = Drained()
-    rows = db.execute(_OVER).fetchall()
+    rows = db.execute(_OVER, (_version(),)).fetchall()
     bad = _watch(db, pace, rows)
     held = pace.held() > 0   # (the API said to wait: the whole queue does)
     for row in rows:

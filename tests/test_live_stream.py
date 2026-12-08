@@ -934,3 +934,91 @@ def test_a_stream_is_on_the_page_only_once_its_playlist_is_up(tmp_path):
     _playlist(m.folder, 1, ["stream0.ts", "stream1.ts"], mtime=now[0])
     m.step()
     assert m.on_page
+
+
+
+def test_a_failing_upload_is_retried_at_once_and_logged_once_then_now_and_then(tmp_path, caplog, monkeypatch):
+    import logging
+    import threading
+    import time
+
+    caplog.set_level(logging.INFO)
+    now = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    s3 = FakeS3()
+    m = Mirror(tmp_path / "hls", "bkt", client=s3)
+    m.upload_retry, m.upload_log_every = 1.0, 100.0
+    waits, calls = [], []
+    m.clear = lambda: None
+
+    def wait(t):
+        waits.append(t)
+        now[0] += 40
+        return len(calls) >= 7
+    m._stop.wait = wait
+
+    def step():
+        calls.append(1)
+        if len(calls) in (1, 2, 3, 5):
+            raise OSError("S3 unreachable")
+        if len(calls) == 6:
+            m._put("stream0.ts", b"x", "no-cache")   # the 4th pass had nothing to send: not a recovery
+    m.step = step
+    t = threading.Thread(target=m.run, args=(0.5,))
+    t.start()
+    t.join(5)
+    assert waits == [0.5, 1.0] * 3 + [0.5] + [0.5, 1.0] + [0.5] * 3   # (no longer than the playlist keeps a segment)
+    assert caplog.text.count("Live stream upload failed") == 1
+    assert caplog.text.count("still failing (3 tries)") == 1   # (once it's been upload_log_every)
+    assert "working again" not in caplog.text.split("still failing (4 tries)")[0]
+    assert caplog.text.count("working again after 4 failed tries") == 1
+
+
+def _tidy_tries(tmp_path, monkeypatch, fresh_from=None):
+    """When each start-up clear() was tried (fake monotonic seconds); OBS starts writing a stream at
+    `fresh_from`."""
+    import threading
+    import time
+
+    now = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    m = Mirror(tmp_path / "hls", "bkt", client=FakeS3(), keep_days=7, clock=lambda: now[0])
+    m.retry_seconds, m.retry_max, m.upload_retry = 10.0, 40.0, 5.0
+    tried = []
+
+    def clear():
+        tried.append(now[0])
+        if len(tried) < 5:
+            raise OSError("S3 unreachable")
+    m.clear = clear
+    m.step = lambda: None
+    m._fresh = lambda: fresh_from is not None and now[0] >= fresh_from
+
+    def wait(t):
+        now[0] += t
+        return len(tried) >= 5
+    m._stop.wait = wait
+    t = threading.Thread(target=m.run, args=(1.0,))
+    t.start()
+    t.join(5)
+    return tried
+
+
+def test_the_start_up_tidy_backs_off(tmp_path, monkeypatch):
+    assert _tidy_tries(tmp_path, monkeypatch) == [0, 10, 30, 70, 110]
+
+
+def test_the_start_up_tidy_is_tried_soon_once_obs_is_streaming(tmp_path, monkeypatch):
+    # (OBS's playlist only keeps the last few segments: the tidy has to work before they're gone)
+    assert _tidy_tries(tmp_path, monkeypatch, fresh_from=33) == [0, 10, 30, 35, 40]
+
+
+def test_a_fresh_playlist_is_one_obs_wrote_lately(tmp_path):
+    now = [1000.0]
+    m = Mirror(tmp_path / "hls", "bkt", client=FakeS3(), clock=lambda: now[0], stale_seconds=20)
+    assert not m._fresh()
+    m.folder.mkdir()
+    _playlist(m.folder, 0, ["stream0.ts"], mtime=990)
+    assert m._fresh()
+    now[0] = 1011
+    assert not m._fresh()
