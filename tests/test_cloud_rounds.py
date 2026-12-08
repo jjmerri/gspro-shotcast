@@ -1226,3 +1226,8 @@ def test_each_players_card_carries_their_own_penalty_strokes(tmp_path, api):
     s.db.execute("UPDATE player_rounds SET fmt = NULL WHERE player = 'Bo'")
     s.db.commit()
     assert penalties()["Bo"] == 1
+    # a stroke read past the hole's score (misread, from another hole), or a card with no hole scored
+    s.db.execute("UPDATE player_rounds SET scores = '{\"1\": 3}' WHERE player = 'Bo'")
+    s.db.execute("UPDATE player_rounds SET scores = '{}' WHERE player = 'Ann'")
+    s.db.commit()
+    assert penalties() == {"Ann": None, "Bo": 0, "Cy": None}

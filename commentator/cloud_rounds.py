@@ -535,21 +535,24 @@ def _penalties(card: dict[str, Any], shots: list[dict[str, Any]]) -> int | None:
     """A player's penalty strokes, as the booth counts a side's (Round.side_stats): the gaps in their
     ball's stroke numbers on the holes their card scored, but not a gap that's a stroke the record
     lacks (one next to the green). The store keeps no player's own count. None when their strokes are
-    a team's ball (a one-ball format, or GSPro's copied team scores); a hole with a stroke whose number
-    wasn't read, or read twice, isn't counted (which stroke is missing isn't known)."""
-    mine = [s for s in shots if not s["mulligan"] and s["outcome"] != "gimme"
-            and (s["slot_id"] == card["slot_id"] if card["slot_id"] else s["player"] == card["player"])]
-    if card["fmt"] in TEAM_BALL or any(s["shared_ball"] for s in mine):
+    a team's ball (a one-ball format, or GSPro's copied team scores) or the card scored no hole; a hole
+    with a stroke whose number wasn't read, read twice or past its score isn't counted (which stroke
+    is missing isn't known)."""
+    mine = [s for s in shots
+            if (s["slot_id"] == card["slot_id"] if card["slot_id"] else s["player"] == card["player"])]
+    scored = _holes(card["scores"])
+    if card["fmt"] in TEAM_BALL or any(s["shared_ball"] for s in mine) or not scored:
         return None
-    scored = set(_holes(card["scores"]) or {})
     by_hole: dict[int, list[dict[str, Any]]] = {}
     for s in mine:
-        if (number := _hole(s["hole"])[0]) is not None and (not scored or str(number) in scored):
+        if not s["mulligan"] and s["outcome"] != "gimme" and (number := _hole(s["hole"])[0]) is not None \
+                and str(number) in scored:
             by_hole.setdefault(number, []).append(s)
     count = 0
-    for rows in by_hole.values():
+    for number, rows in by_hole.items():
         numbers = [r["shot_number"] for r in rows]
-        if not all(numbers) or len(set(numbers)) < len(numbers):
+        # (a stroke past the hole's score: one misread, from another hole)
+        if not all(numbers) or len(set(numbers)) < len(numbers) or max(numbers) > scored[str(number)]:
             continue
         rows.sort(key=lambda r: r["shot_number"])
         count += sum(b["shot_number"] - a["shot_number"] - 1 for a, b in zip(rows, rows[1:])
