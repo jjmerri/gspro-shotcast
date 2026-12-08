@@ -393,6 +393,39 @@ def test_a_fact_reads_one_pack_though_another_lands_while_its_made(tmp_path):
         assert "gross 4 under par" not in said and "net 2 over par" not in said, said
 
 
+def test_a_week_renumbered_mid_round_is_read_by_its_id(tmp_path):
+    e = paired(tmp_path)
+    r = league_round(e)
+    r.team_net = lambda team: (-3, r.holes) if team == "Aces" else None
+    # Week 2 (wk_1) is week 3 now, and wk_0 week 2; the A flight is scored gross in wk_1.
+    s = setup()
+    s["schedule"][0]["week"], s["schedule"][1]["week"] = 2, 3
+    keep(tmp_path, {L1: s}, {L1: pack(s, gross=[[0] * 4, [1, 1, 1, 0]]) | {"generation": 2}})
+    e._leagues()[0].pack["weeks"]["week"] = [2, 3]
+    assert "Week 3 so far in the A flight: 2 of the other 2 teams have posted. Duffers have the best at gross 4 " \
+           "under par, then Hackers at gross 2 under par." in e._cloud_week_facts(r, closing=False)
+    # The week gone from the pack: no comparison.
+    e._leagues()[0].pack["weeks"]["id"] = ["wk_0", "wk_9"]
+    assert e._cloud_week_facts(r, closing=False) == []
+    assert not any("that would be" in f or "score to beat" in f for f in e._cloud_week_facts(r, closing=True))
+
+
+def test_a_team_renamed_mid_round_is_placed_in_its_flight_by_its_id(tmp_path):
+    e = paired(tmp_path)
+    r = league_round(e)
+    r.team_net = lambda team: (-3, r.holes) if team == "Aces" else None
+    s = setup()
+    s["teams"][0]["name"] = "Ace High"
+    keep(tmp_path, {L1: s}, {L1: pack(s) | {"generation": 2}})
+    closer = " ".join(e._cloud_week_facts(r, closing=True))
+    assert "Against the 2 other teams in the A flight with a week 2 score so far, that would be 2nd" in closer
+    # One the pack hasn't any more: no place.
+    s["teams"][0]["id"] = "tm_x"
+    keep(tmp_path, {L1: s}, {L1: pack(s) | {"generation": 3}})
+    closer = " ".join(e._cloud_week_facts(r, closing=True))
+    assert "finish week 2 at net 3 under par (the league's results page" in closer and "for the week" not in closer
+
+
 def test_the_stakes_late_on_name_the_best_posted_in_the_teams_flight(tmp_path):
     e = paired(tmp_path)
     r = league_round(e)

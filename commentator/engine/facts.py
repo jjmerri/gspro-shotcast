@@ -747,11 +747,13 @@ class FactsMixin:
         the league's, within `team`'s flight when the league has flights."""
         if self._cloud_from is None:
             return " on Squabbit"
-        board, week = self._cloud_board(r, talk), r.schedule.get("week")
+        if talk is FRESH:
+            talk = self._league_talk(r)
+        board, week = self._pack_week(r, talk)
         if board is None:
             return ""
         flighted = any(e.flight is not None for e in board.entries(week))
-        return self._flight_words(board, self._week_flight(board, week, team), flighted)
+        return self._flight_words(board, self._week_flight(board, week, self._on_board(r, talk, team)), flighted)
 
     def _streak_facts(self, player: str | None) -> list[str]:
         """On the tee: a run the card shows but the booth can't see in a score total (two birdies in a

@@ -23,10 +23,14 @@ class WeekMixin:
         Paired: the league's posted results, of `team`'s flight when it's given."""
         week = r.schedule.get("week")
         if self._cloud_from is not None:
-            board = self._cloud_board(r, talk) if r.is_league and week else None
+            board, week = self._pack_week(r, talk) if r.is_league and week else (None, None)
             if board is None or week not in board.weeks:
                 return []
-            here = {t for t in r.teams if t}
+            if talk is FRESH:
+                talk = self._league_talk(r)
+            here = {self._on_board(r, talk, t) for t in r.teams if t}
+            if team and (team := self._on_board(r, talk, team)) is None:
+                return []
             flight = self._week_flight(board, week, team) if team else ALL
             return [e for e in board.posted(week, flight=flight) if e.team not in here]
         if not self.board or not r.is_league or not week:
@@ -249,6 +253,24 @@ class WeekMixin:
             log.exception("Shotcast Cloud: the league's week board can't be read")
             return None
 
+    def _pack_week(self, r: Round, talk=FRESH):
+        """`talk`'s board and the round's week as its pack numbers it, by the week's ID (weeks can be
+        renumbered mid-round): (None, None) when the pack hasn't it."""
+        if talk is FRESH:
+            talk = self._league_talk(r)
+        week = talk.week_number(week_id) if talk is not None and (week_id := self._week_id(r)) else None
+        board = self._cloud_board(r, talk) if week is not None else None
+        return (board, week) if board is not None else (None, None)
+
+    def _week_id(self, r: Round) -> str | None:
+        return getattr(self._round_league(r), "week_of", lambda e: None)(r.schedule)
+
+    def _on_board(self, r: Round, talk, team: str | None) -> str | None:
+        """`team` (as the round has it) as `talk`'s pack names it, by its team ID (a team can be
+        renamed mid-round); None when the pack hasn't it."""
+        tid = (getattr(self._round_league(r), "team_ids", None) or {}).get(team)
+        return next((n for n, i in talk.league.team_ids.items() if i == tid), None) if tid else None
+
     @staticmethod
     def _week_flight(board, week: int, team: str | None):
         """The flight `team` played (or plays) `week` in: ALL on a board without flights, or for a side
@@ -337,15 +359,17 @@ class WeekMixin:
     def _cloud_week_facts(self, r: Round, closing: bool) -> list[str]:
         """_week_board_facts from the league's board: the week so far within each of the round's teams'
         flights (opener), and where each team's finished net places in its flight (closer)."""
-        week = r.schedule.get("week")
-        talk = self._league_talk(r) if r.is_league and week else None
-        board = self._cloud_board(r, talk) if talk is not None else None
+        talk = self._league_talk(r) if r.is_league and r.schedule.get("week") else None
+        board, week = self._pack_week(r, talk)
         if board is None or week not in board.weeks:
             if closing and r.schedule and r.is_league:
                 return ["Where this round places for the week isn't known yet: every team plays the same week "
                         "on its own schedule."]
             return []
         here = [t for t in r.teams if t]
+        # Each of the round's teams on the board, by its team ID (None: not one the pack has).
+        on = {t: self._on_board(r, talk, t) for t in here}
+        mine = {b for b in on.values() if b}
         name = self.league.team_name
         kind, posted_kind = r.score_word, self._posted_word(r, talk)
 
@@ -355,16 +379,17 @@ class WeekMixin:
             return self._flight_words(board, f, flighted)
 
         def others(f) -> list:
-            return [e for e in board.posted(week, flight=f) if e.team not in here]
+            return [e for e in board.posted(week, flight=f) if e.team not in mine]
 
         facts = []
         if not closing:
             groups: dict = {}
             for t in here:
-                groups.setdefault(self._week_flight(board, week, t), []).append(t)
-            for f, teams in (groups or {ALL: []}).items():
+                if on[t]:   # (one the pack hasn't: no flight to say its week in)
+                    groups.setdefault(self._week_flight(board, week, on[t]), []).append(t)
+            for f, teams in (groups or ({} if here else {ALL: []})).items():
                 rest, names = others(f), " and ".join(name(t) for t in teams) or "this group"
-                field = board.team_count(week, f) - sum(1 for e in board.entries(week, f) if e.team in here)
+                field = board.team_count(week, f) - sum(1 for e in board.entries(week, f) if e.team in mine)
                 if not rest:
                     facts.append(f"No other team{of(f)} has posted a week {week} score yet, so {names} can set the "
                                  f"number to beat.")
@@ -379,9 +404,8 @@ class WeekMixin:
             return facts
         # Where tonight's net would place: the posted nets, and this bay's own finished rounds of the week
         # the pack doesn't have yet (never posted: only for this comparison).
-        week_id = getattr(self._round_league(r), "week_of", lambda e: None)(r.schedule)
         try:
-            sims = talk.sim_nets(week_id, but=r.uuid) if talk is not None and week_id else {}
+            sims = {self._on_board(r, talk, t) or t: v for t, v in talk.sim_nets(self._week_id(r), but=r.uuid).items()}
         except Exception:
             log.exception("Shotcast Cloud: this bay's week results can't be read")
             sims = {}
@@ -390,13 +414,14 @@ class WeekMixin:
             tn = r.team_net(team)
             if not tn or tn[1] < r.holes:
                 continue
-            f = self._week_flight(board, week, team)
-            label = name(team)
-            if posted_kind(team) != kind(team):   # (its flight's scoring changed since the round began)
+            label, b = name(team), on[team]
+            # (its flight's scoring changed since the round began, or the pack hasn't the team)
+            if b is None or posted_kind(b) != kind(team):
                 facts.append(f"By the booth's count {label} finish week {week} at {kind(team)} {to_par(tn[0])} "
                              "(the league's results page posts the official result).")
                 continue
-            local = [(n, g) for t, (n, g) in sims.items() if t not in here and t not in posted
+            f = self._week_flight(board, week, b)
+            local = [(n, g) for t, (n, g) in sims.items() if t not in mine and t not in posted
                      and self._week_flight(board, week, t) == f]
             # (one kept the other way, its flight's scoring changed since: no place, nor a score to beat)
             if any(g != (kind(team) == "gross") for _, g in local):

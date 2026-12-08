@@ -144,6 +144,13 @@ class Talk:
         table = [float(p) for p in table if _num(p) is not None] if isinstance(table, list) else None
         return PackBoard(out, lg, table or None, names_of, closed, self.today)
 
+    def week_number(self, week_id: str) -> int | None:
+        """The pack's number for the week `week_id`; None when the pack hasn't it."""
+        weeks = self.pack.get("weeks") or {}
+        ids, numbers = weeks.get("id") or [], weeks.get("week") or []
+        at = ids.index(week_id) if isinstance(ids, list) and week_id in ids else None
+        return _int(numbers[at]) if at is not None and isinstance(numbers, list) and at < len(numbers) else None
+
     def sim_nets(self, week_id: str, but: str | None = None) -> dict[str, tuple[int, bool]]:
         """This bay's finished rounds of the week the pack doesn't have yet (unsent or sent today; never
         a refused one): team -> (net, scored gross), the booth's count (week_results), the latest of a
