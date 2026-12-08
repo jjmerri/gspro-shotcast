@@ -1,4 +1,5 @@
 import shutil
+import sqlite3
 import time
 
 import httpx
@@ -218,21 +219,51 @@ def test_a_round_the_cloud_refuses_is_tried_again_later_and_doesnt_hold_up_the_n
 
 def test_a_round_refused_max_refusals_times_isnt_tried_again(tmp_path, api, monkeypatch):
     """Each try is charged to this PC's allowance: a round the API keeps refusing stops being sent,
-    by a later run too, and stays behind with an error that says so."""
+    by a later run too, and stays behind with an error that says so, till the app updates or the
+    operator asks (`cloud upload --retry-refused`)."""
     cfg, s, cl = _booth(tmp_path, api)
     refused = _round(s, 1)
     pace, clock = _run(monkeypatch)
+    version = ["1.0"]
+    monkeypatch.setattr(cloud_rounds, "_version", lambda: version[0])
     no = httpx.Response(409, json={"error": "round_owned_elsewhere", "message": "another bay's"})
-    for _ in range(cloud_rounds.MAX_REFUSALS):
-        api.answers = [no]
-        cloud_rounds.drain(cl, cfg.db_path, pace, settle=0)
-        clock[0] += cloud_rounds.REFUSED_S
+
+    def refuse(times):
+        for _ in range(times):
+            api.answers = [no]
+            out = cloud_rounds.drain(cl, cfg.db_path, cloud_rounds.Pace(), settle=0)
+        return out
+    outs = [refuse(1) for _ in range(cloud_rounds.MAX_REFUSALS)]   # (a new run each time: no wait)
+    assert [o.waiting for o in outs] == [1] * (cloud_rounds.MAX_REFUSALS - 1) + [0]
     assert len(api.puts) == cloud_rounds.MAX_REFUSALS
-    for again in (pace, cloud_rounds.Pace()):   # (a later run: the count is on the PC, not in memory)
+    for again in (pace, cloud_rounds.Pace()):
         assert cloud_rounds.drain(cl, cfg.db_path, again, settle=0).sent == []
     assert len(api.puts) == cloud_rounds.MAX_REFUSALS
     [(uuid, what)] = cloud_rounds.outstanding(cfg.db_path)
     assert uuid == refused and "not tried again" in what and cloud_rounds.behind(cfg.db_path) == 1
+    version[0] = "1.1"                                    # (an update: tried afresh)
+    refuse(1)
+    assert len(api.puts) == cloud_rounds.MAX_REFUSALS + 1 and _upload(cfg, refused)["refusals"] == 1
+    refuse(cloud_rounds.MAX_REFUSALS - 1)
+    assert len(api.puts) == 2 * cloud_rounds.MAX_REFUSALS and api.answers == []
+    assert cloud_rounds.drain(cl, cfg.db_path, cloud_rounds.Pace(), settle=0).sent == []   # (capped again)
+    assert cloud_rounds.retry_refused(cfg.db_path) == 1   # (the operator: tried again)
+    assert cloud_rounds.drain(cl, cfg.db_path, cloud_rounds.Pace(), settle=0).sent == [refused]
+
+
+def test_a_season_file_from_before_refusals_were_counted_gets_the_columns(tmp_path, api):
+    cfg, s, cl = _booth(tmp_path, api)
+    db = sqlite3.connect(cfg.db_path)
+    db.execute("DROP TABLE IF EXISTS cloud_uploads")
+    db.execute("CREATE TABLE cloud_uploads (uuid TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0,"
+               " error TEXT, tries INTEGER NOT NULL DEFAULT 0)")
+    db.commit()
+    db.close()
+    db = cloud_rounds.connect(cfg.db_path)
+    try:
+        assert {"sent_rows", "refusals", "refused_by"} <= {r[1] for r in db.execute("PRAGMA table_info(cloud_uploads)")}
+    finally:
+        db.close()
 
 
 @pytest.mark.parametrize("answer", [

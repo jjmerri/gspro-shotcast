@@ -936,16 +936,23 @@ def test_a_stream_is_on_the_page_only_once_its_playlist_is_up(tmp_path):
     assert m.on_page
 
 
-def test_a_failing_upload_backs_off_and_logs_once(tmp_path, caplog):
-    import threading
 
+def test_a_failing_upload_is_retried_at_once_and_logged_once_then_now_and_then(tmp_path, caplog, monkeypatch):
+    import logging
+    import threading
+    import time
+
+    caplog.set_level(logging.INFO)
+    now = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
     m = Mirror(tmp_path / "hls", "", client=FakeS3())
-    m.upload_retry, m.upload_retry_max = 1.0, 4.0
+    m.upload_retry, m.upload_log_every = 1.0, 100.0
     waits, calls = [], []
     m.clear = lambda: None
 
     def wait(t):
         waits.append(t)
+        now[0] += 40
         return len(calls) >= 6
     m._stop.wait = wait
 
@@ -957,5 +964,31 @@ def test_a_failing_upload_backs_off_and_logs_once(tmp_path, caplog):
     t = threading.Thread(target=m.run, args=(0.5,))
     t.start()
     t.join(5)
-    assert waits == [0.5, 1.0, 0.5, 2.0, 0.5, 4.0, 0.5, 4.0, 0.5, 0.5, 0.5]   # (back to the interval once it works)
+    assert waits == [0.5, 1.0] * 4 + [0.5, 0.5, 0.5]   # (no longer than the playlist keeps a segment)
     assert caplog.text.count("Live stream upload failed") == 1
+    assert caplog.text.count("still failing (3 tries)") == 1   # (once it's been upload_log_every)
+    assert "working again after 4 failed tries" in caplog.text
+
+
+def test_the_start_up_tidy_backs_off(tmp_path):
+    import threading
+
+    m = Mirror(tmp_path / "hls", "bkt", client=FakeS3(), keep_days=7)
+    m.retry_seconds, m.retry_max = 1.0, 4.0
+    waits, calls = [], []
+
+    def clear():
+        calls.append(1)
+        if len(calls) < 5:
+            raise OSError("S3 unreachable")
+    m.clear = clear
+    m.step = lambda: None
+
+    def wait(t):
+        waits.append(t)
+        return len(calls) >= 5
+    m._stop.wait = wait
+    t = threading.Thread(target=m.run, args=(0.5,))
+    t.start()
+    t.join(5)
+    assert waits == [1.0, 2.0, 4.0, 4.0, 0.5]
