@@ -91,16 +91,14 @@ def test_a_tournament_round_is_never_called_practice_in_its_facts():
     assert "practice round" not in closing + opening
 
 
-def test_one_ball_per_team_is_alternate_shot_and_hides_names():
+def test_one_ball_per_team_is_never_taken_for_alternate_shot():
+    # Alternate shot is only GSPro's own mode, both partners set up: one profile for a team isn't it.
     r = Round(league=LEAGUE, gspro_players=["MikeD"], course="Wynn", scheduled_format=None, holes=9)
-    assert r.format == "alternate"
-    assert [s.label for s in r.sides] == ["Aces"]
-    assert set(r.anonymous_players()) == {"Mike", "Sarah"}
-    # 25% of the lower 9-hole course handicap plus 20% of the higher: 0.25*6 + 0.20*12 = 3.9.
-    assert r.sides[0].strokes == 4
-    # A scheduled best ball with one ball per team can only be alternate shot.
+    assert r.format is None and [s.label for s in r.sides] == ["Mike"] and not r.anonymous_players()
     r = Round(league=LEAGUE, gspro_players=["MikeD"], course=None, scheduled_format="best ball")
-    assert r.format == "alternate" and r.format_warning
+    assert r.format == "best_ball" and not r.format_warning
+    r = Round(league=LEAGUE, gspro_players=["MikeD"], course=None, scheduled_format="alternate shot")
+    assert r.format is None and "both partners" in r.format_warning
     # A scramble played on one GSPro player stays a scramble, still with no names.
     r = Round(league=LEAGUE, gspro_players=["MikeD"], course=None, scheduled_format="scramble")
     assert r.format == "scramble" and r.anonymous_players()
@@ -114,9 +112,23 @@ def test_two_balls_per_team_use_the_schedule():
     # GSPro's own alternate shot mode: both partners set up on one ball, the HUD naming who's hitting.
     assert r.format == "alternate" and not r.format_warning and not r.anonymous_players()
     assert [s.gspro for s in r.sides] == [["MikeD", "Sarah"]] and r.no_scramble   # GSPro copies the ball
-    assert "isn't known" not in " ".join(r.format_facts())
-    one = Round(league=LEAGUE, gspro_players=["MikeD"], course=None, scheduled_format="alternate shot")
-    assert "isn't known" in " ".join(one.format_facts())
+
+
+def test_an_alternate_shot_side_is_only_the_partners_set_up_in_gspro():
+    # A partner found never there (a misread slot) leaves the other playing his own ball, not the pair's.
+    r = Round(league=LEAGUE, gspro_players=["MikeD", "Sarah"], course=None, scheduled_format="alternate shot")
+    assert r.remove_player("Sarah")
+    assert r.sides[0].players == ["Mike"] and r.player_format("MikeD") is None and not r.anonymous_players()
+    # A profile named for a team, left alone by GSPro's team colours, is just that profile.
+    r = Round(league=LEAGUE, gspro_players=["MikeD", "Sarah", "Duffers"], course=None, scheduled_format=None,
+              is_league=False)
+    assert r.play_alternate([["MikeD", "Sarah"], ["Duffers"]])
+    assert r.side_for("Duffers").players == ["Duffers"] and r.player_format("Duffers") is None
+    assert not r.anonymous_players()
+    # Two players practising alternate shot are each other's partner, league teammates or not.
+    r = Round(league=LEAGUE, gspro_players=["Alex", "Jamie"], course=None, scheduled_format="alternate shot",
+              is_league=False)
+    assert r.format == "alternate" and [s.gspro for s in r.sides] == [["Alex", "Jamie"]]
 
 
 def _three_hole_round(fmt="best ball"):
@@ -585,7 +597,7 @@ def test_closing_facts_trace_the_score_against_par_hole_by_hole():
                      scores={"MIKED": {1: 4, 2: 3, 3: 3, 4: 5, 5: 3}, "SCORECARD": {}})
     r.apply_scorecard(card)
     facts = "\n".join(r.closing_facts([], {}))
-    assert ("Aces' score against par as the round went: even par after hole 1; 1 under par after hole 2; "
+    assert ("Mike's score against par as the round went: even par after hole 1; 1 under par after hole 2; "
             "2 under par after hole 3; 1 under par after hole 4; 2 under par after hole 5.") in facts
 
     card.scores["MIKED"] = {1: 3, 2: 4, 3: 4, 4: 4, 5: 5}
@@ -1360,14 +1372,16 @@ async def test_alternate_shot_round_speaks_of_the_team(tmp_path):
 
     e = _engine(tmp_path)
     e.current_par = 4
-    e.current_course = "Wynn"  # week 3: alternate shot, one ball
+    e.current_course, e._setup_format = "Wynn", "alternate"  # week 3: alternate shot in GSPro's mode
     await e.handle_round_start(RoundStartEvent(hud=Hud(player_text="MikeD E Shot 1 400.3 YDS", shot_number=1,
-                                                       score_to_par="E", to_pin="400.3 yards")))
+                                                       score_to_par="E", to_pin="400.3 yards",
+                                                       others=[OtherPlayer("Sarah", "400.3 yards", "E")])))
     assert e.round.format == "alternate" and e.round.is_league
     opener = e.live_llm.prompts[-1]
     assert "THE ROUND IS ABOUT TO START" in opener and "Alternate shot" in opener
-    assert e._display("Mike") == "Aces"
-    assert e._who("Mike")[0] == "Aces (Mike and Sarah, one ball)"
+    # GSPro's HUD names who's hitting, so the player is named, with the team beside him.
+    assert e._display("Mike") == "Mike" and e._who("Mike") == ("Mike", "Aces")
+    assert not e.round.anonymous_players()
     # The team is offered in the header, but naming an individual is allowed (not banned): forcing
     # team-only wording rejected a line on nearly every call and drove a costly retry.
     assert e._banned_names() == []
@@ -1378,9 +1392,10 @@ async def test_wrap_states_the_finished_hole_score_from_the_scorecard(tmp_path):
 
     e = _engine(tmp_path)
     e.current_par = 4
-    e.current_course = "Wynn"  # week 3: alternate shot, one ball
+    e.current_course, e._setup_format = "Wynn", "alternate"  # week 3: alternate shot in GSPro's mode
     await e.handle_round_start(RoundStartEvent(hud=Hud(player_text="MikeD E Shot 1 400.3 YDS", shot_number=1,
-                                                       score_to_par="E", to_pin="400.3 yards")))
+                                                       score_to_par="E", to_pin="400.3 yards",
+                                                       others=[OtherPlayer("Sarah", "400.3 yards", "E")])))
     r = e.round
     r.par[1] = 4
     assert r.apply_scorecard(Scorecard(holes=list(range(1, 19)), scores={"MikeD": {1: 5}}))
@@ -1401,7 +1416,7 @@ async def test_pre_made_wrap_branch_plays_for_the_scored_result(tmp_path):
 
     e = _engine(tmp_path)
     e.current_par = 4
-    e.current_course = "Wynn"  # week 3: alternate shot, one ball
+    e.current_course = "Wynn"  # one ball on an alternate shot week: practice
     await e.handle_round_start(RoundStartEvent(hud=Hud(player_text="MikeD E Shot 1 400.3 YDS", shot_number=1,
                                                        score_to_par="E", to_pin="400.3 yards")))
     r = e.round
@@ -1521,7 +1536,7 @@ async def test_wrap_fires_on_the_scorecard_not_only_the_hole_change(tmp_path):
 
     e = _engine(tmp_path)
     e.current_par = 4
-    e.current_course = "Wynn"  # week 3: alternate shot, one ball
+    e.current_course = "Wynn"  # one ball on an alternate shot week: practice
     await e.handle_round_start(RoundStartEvent(hud=Hud(player_text="MikeD E Shot 1 400.3 YDS", shot_number=1,
                                                        score_to_par="E", to_pin="400.3 yards")))
     r = e.round  # hole 1 in progress, seq 1
@@ -1616,14 +1631,16 @@ async def test_multiplayer_wrap_pre_builds_for_the_last_side_still_out(tmp_path)
 def test_classify_round_separates_league_from_practice(tmp_path):
     e = _engine(tmp_path)
     # League rounds: a scheduled course, in date, the right ball count, one registered team.
-    entry, practice = e._classify_round(["MikeD"], "Wynn")  # week 3: alternate shot, one ball
-    assert practice is None and entry["week"] == 3
     entry, practice = e._classify_round(["MikeD", "Sarah"], "Pebble Beach")  # week 4: best ball, two partners
     assert practice is None and entry["week"] == 4
     # Alternate shot in GSPro's own mode: both partners set up on the one ball.
     e._setup_format = "alternate"
     entry, practice = e._classify_round(["MikeD", "Sarah"], "Wynn")
     assert practice is None and entry["week"] == 3
+    # One ball for the team isn't alternate shot: that's GSPro's own mode, both partners set up.
+    e._setup_format = None
+    _, practice = e._classify_round(["MikeD"], "Wynn")
+    assert practice == "1 ball(s) on the tee, alternate shot shows 2"
     # Both partners in stroke play on an alternate shot week is two balls: practice.
     e._setup_format, e._setup_mode_read = None, True
     _, practice = e._classify_round(["MikeD", "Sarah"], "Wynn")
@@ -1707,26 +1724,26 @@ async def test_a_practice_booking_makes_a_league_looking_round_practice(tmp_path
     assert "SuperSaaS bookings (round start) in " in caplog.text
 
     monkeypatch.setattr(b, "at", lambda: Bookings.at(b, datetime(2026, 10, 21, 18, 20)))   # just over a practice
-    _, practice = e._classify_round(["MikeD"], "Wynn")
+    _, practice = e._classify_round(["MikeD", "Sarah"], "Pebble Beach")
     assert practice and "booked for practice" in practice
     monkeypatch.setattr(b, "at", lambda: Bookings.at(b, datetime(2026, 10, 21, 18, 45)))   # nearer the league block
-    entry, practice = e._classify_round(["MikeD"], "Wynn")
-    assert practice is None and entry["week"] == 3
+    entry, practice = e._classify_round(["MikeD", "Sarah"], "Pebble Beach")
+    assert practice is None and entry["week"] == 4
     monkeypatch.setattr(b, "at", lambda: Bookings.at(b, datetime(2026, 10, 21, 22, 0)))    # no booking: as before
-    assert e._classify_round(["MikeD"], "Wynn")[1] is None
-    e.cfg.commentary.round_week = 3                                     # a forced week beats the booking
+    assert e._classify_round(["MikeD", "Sarah"], "Pebble Beach")[1] is None
+    e.cfg.commentary.round_week = 4                                     # a forced week beats the booking
     monkeypatch.setattr(b, "at", lambda: Bookings.at(b, datetime(2026, 10, 21, 17, 30)))
-    assert e._classify_round(["MikeD"], "Wynn")[1] is None
+    assert e._classify_round(["MikeD", "Sarah"], "Pebble Beach")[1] is None
     e.cfg.commentary.round_week = None
 
     # A league opener written before the practice booking was read doesn't air over the load.
     from commentator.engine import PendingOpening
 
-    e._pending_opening = PendingOpening("Wynn", frozenset({"Aces"}), frozenset({"Mike"}), True, None, [],
-                                        awaiting_load=True, roster_key=e._roster_key(["MikeD"]))
-    assert not e._front_loaded_fits("Wynn", ["MikeD"])
+    e._pending_opening = PendingOpening("Pebble Beach", frozenset({"Aces"}), frozenset({"Mike", "Sarah"}), True,
+                                        None, [], awaiting_load=True, roster_key=e._roster_key(["MikeD", "Sarah"]))
+    assert not e._front_loaded_fits("Pebble Beach", ["MikeD", "Sarah"])
     monkeypatch.setattr(b, "at", lambda: Bookings.at(b, datetime(2026, 10, 21, 22, 0)))
-    assert e._front_loaded_fits("Wynn", ["MikeD"])
+    assert e._front_loaded_fits("Pebble Beach", ["MikeD", "Sarah"])
 
     # SuperSaaS unreachable: the last list is dropped, not trusted, so the schedule decides.
     def down(request):
@@ -5059,14 +5076,6 @@ def test_an_alternate_shot_call_is_settled_by_the_partners_next_stroke(tmp_path)
     e.state.shots += [mike, sarah, mike_again]
     facts = " ".join(e._call_facts(whole_round=True))
     assert "Sarah's putt for par: missed" in facts and "bogey" not in facts
-    # One GSPro ball for the team: the call's stroke is the team's, at the sign-off too.
-    e._start_round(Round(league=LEAGUE, gspro_players=["MikeD"], course=None, scheduled_format=None))
-    e._write_transcript([Line("color", "I'm calling it in.")], "flight", impact_seq=9)
-    holed = rec("MikeD", 1, 4, 3, "green", "green", "PT")
-    holed.impact_seq, holed.outcome = 9, "holed"
-    e.state.shots.append(holed)
-    e.round.ended = True
-    assert "about Aces's putt for birdie: holed" in " ".join(e._call_facts(whole_round=True))
 
 
 def test_shot_facts_give_who_leads_in_a_practice_round(tmp_path):
@@ -5087,9 +5096,6 @@ def test_shot_facts_give_who_leads_in_a_practice_round(tmp_path):
 
 def test_roster_facts_name_an_absent_partner(tmp_path):
     e = _engine_with(tmp_path, _noted_league())
-    # A league round with one ball for the team is alternate shot: the partner IS playing.
-    e._start_round(Round(league=e.league, gspro_players=["Josh"], course="X", scheduled_format=None))
-    assert not any("Not playing" in f for f in e._roster_facts())
     # Josh practising alone: Sam is not.
     e._start_round(Round(league=e.league, gspro_players=["Josh"], course="X", scheduled_format=None,
                          is_league=False))
@@ -5119,10 +5125,10 @@ def test_a_lone_league_player_in_a_practice_scramble_is_a_side_of_one(tmp_path):
     assert "playing alone" in e._pick_facts(1, player="Josh")[0]
     assert not any("Priya" in f for f in e._format_facts(1, player="Josh"))
     assert "Priya's ball" in e._pick_facts(1, player="Tony")[0]
-    # Practice alternate shot on one partner's profile is still both partners.
+    # Alternate shot on one partner's profile isn't alternate shot: Josh is still alone.
     alt = Round(league=e.league, gspro_players=["Josh"], course="X", scheduled_format="alternate", is_league=False)
     e._start_round(alt)
-    assert alt.side_for("Josh").players == ["Josh", "Sam"] and not e._absent_partners()
+    assert alt.format is None and alt.side_for("Josh").players == ["Josh"] and e._absent_partners()
 
 
 def test_a_practice_scramble_keeps_the_league_teams_out_until_gspro_pairs_the_players(tmp_path):
@@ -6200,10 +6206,11 @@ async def test_a_guest_admitted_late_takes_the_slot_before_players_not_up_yet(tm
 
 async def test_a_guest_isnt_added_to_a_league_round(tmp_path):
     e = _engine(tmp_path)
-    e.current_par, e.current_course = 4, "Wynn"
+    e.current_par, e.current_course = 4, "Pebble Beach"
     from commentator.models import RoundStartEvent
     await e.handle_round_start(RoundStartEvent(hud=Hud(player_text="MikeD E Shot 1 400.3 YDS", shot_number=1,
-                                                       score_to_par="E", to_pin="400.3 yards")))
+                                                       score_to_par="E", to_pin="400.3 yards",
+                                                       others=[OtherPlayer("Sarah", "400.3 yards", "E")])))
     assert e.round.is_league
     before = list(e.round.roster)
     e._note_player(Hud(player_text="Barrows E Shot 1 400 YDS", shot_number=1, score_to_par="E"))

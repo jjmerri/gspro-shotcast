@@ -34,8 +34,6 @@ FORMATS = {
     "alternate": "Alternate shot: one ball per team. The partners take turns on the tee hole by hole, then "
                  "alternate every shot until the ball is holed.",
 }
-# Alternate shot with one GSPro profile for the team: the HUD can't say which partner hit.
-ALTERNATE_UNNAMED = "GSPro shows the ball under one player's name, so who hit any given shot isn't known."
 FORMAT_NAMES = {"scramble": "scramble", "best_ball": "best ball", "aggregate": "team sum", "alternate": "alternate shot"}
 # A format's allowances (fractions of each player's course handicap) default to shotcast_scoring.round's,
 # which match the Shed Sim League's Squabbit settings; the league file can override them under
@@ -296,24 +294,24 @@ class Round:
     # ---- setup ----------------------------------------------------------------------------
 
     def _resolve_format(self, scheduled: str | None) -> tuple[str | None, str | None]:
-        """One GSPro player per two-person team means one ball per team; the schedule says which kind."""
-        # A practice round isn't a league team format: take only an explicit format, never infer one
-        # from the ball count. A lone league player practising is not playing alternate shot.
-        if not self.is_league:
-            return scheduled, None
-        one_ball = [t for t, gs in self.teams.items() if len(gs) == 1 and len(self.league.team_players.get(t, [])) >= 2]
-        if self.teams and len(one_ball) == len(self.teams):
-            fmt = scheduled if scheduled in TEAM_BALL else "alternate"
-            warning = (f"schedule says {FORMAT_NAMES[scheduled]} but each team has one ball in GSPro; "
-                       "treating it as alternate shot") if scheduled and scheduled not in TEAM_BALL else None
-            return fmt, warning
+        """The scheduled format, as GSPro's players can play it. Alternate shot is only GSPro's own
+        alternate shot mode, both partners set up (never one profile for a team, nor inferred from the
+        ball count)."""
         if scheduled == "alternate":
             # GSPro's own alternate shot mode: both partners set up, one ball, the HUD naming who's hitting.
-            if self.teams and all(len(gs) == 2 and len(self.league.team_players.get(t, [])) == 2
-                                  for t, gs in self.teams.items()):
+            # Every league team is its two partners; in practice, a pair (anyone left alone plays their own
+            # ball, as play_alternate has it), and two players are each other's partner whoever they are.
+            if self.is_league:
+                both = bool(self.teams) and all(len(gs) == 2 and len(self.league.team_players.get(t, [])) == 2
+                                                for t, gs in self.teams.items())
+            else:
+                if len(self.roster) == 2 and len(self.teams) == 2:
+                    self.teams, self.teams_known = {" & ".join(self.roster): list(self.roster)}, True
+                both = any(len(gs) == 2 for gs in self.teams.values()) and all(len(gs) <= 2 for gs in self.teams.values())
+            if both:
                 self.no_scramble = True   # GSPro copies the ball between partners here: not a scramble
                 return "alternate", None
-            return None, "schedule says alternate shot but the partners aren't one team in GSPro; format not used"
+            return None, "alternate shot needs both partners set up in GSPro's alternate shot mode; format not used"
         return scheduled, None
 
     def add_player(self, g: str, teed: list[str] | None = None, after: str | None = None,
@@ -628,10 +626,11 @@ class Round:
                 here = [self.roster.get(g) or g for g in gspro]
                 # A practice round has only who's in GSPro: Josh alone in a practice scramble isn't
                 # "Josh and Corey" (the booth had Corey playing all night). A GSPro name that is the
-                # team's own (one shared ball, no player matched) still stands for the whole team, and so
-                # does alternate shot: one profile is both partners taking turns.
-                practice_here = (not self.is_league and self.format != "alternate"
-                                 and any(self.roster.get(g) for g in gspro))
+                # team's own (one shared ball, no player matched) still stands for the whole team in a
+                # scramble, never in alternate shot: that's GSPro's own mode, each partner on their own
+                # profile, so a partner who isn't set up isn't playing.
+                practice_here = (self.format == "alternate"
+                                 or (not self.is_league and any(self.roster.get(g) for g in gspro)))
                 players = here if practice_here else (self.league.team_players.get(team) or here)
                 whole = set(self.league.team_players.get(team) or players)
                 label = team if set(players) == whole else " & ".join(players)
@@ -1273,8 +1272,6 @@ class Round:
                      f"gross scores (no handicap strokes); {_join(net)} count{'s' if len(net) == 1 else ''} net scores.")
         facts = [f"This round's format: {FORMAT_NAMES[self.format]}. {about}"]
         if self.anonymous_players():
-            if self.format == "alternate":
-                facts[0] += " " + ALTERNATE_UNNAMED
             facts.append("Never credit a shot to one player by name; talk about the team, or say \"they\".")
         return facts
 

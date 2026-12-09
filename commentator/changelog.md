@@ -8,6 +8,11 @@ stats page and in the app; "Booth" items only in the app. Plain words, one line 
 
 ### Stats page
 - Pick yards or meters and mph or km/h in the menu at the top of the stats page; your browser remembers it. Drives, carries, putts, the hole replays and course lengths, moments and highlight reels all follow it.
+- Scramble and alternate shot rounds show their one-putts, two-putts and three-putts too.
+- The closest-to-the-pin box keeps long names and distances inside it.
+
+### Booth
+- Alternate shot is only GSPro's own alternate shot mode with both partners set up. A team playing on one GSPro profile is no longer taken for alternate shot.
 
 ## 0.1.192
 

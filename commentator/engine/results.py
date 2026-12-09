@@ -309,8 +309,7 @@ class ResultsMixin:
                 continue
             self._mulligans_done.add(fire)
             shot_id, rec, idx, hole = self._fire_rows[fire]
-            # A player the team colours left alone plays their own ball and score (one profile alone in
-            # alternate shot is more likely partners sharing it).
+            # A player the team colours left alone plays their own ball and score.
             lone = r is not None and bool(r.colour_teams) and r.solo(r.side_for(rec.player))
             if kind == "repeat" and team and not lone:
                 continue

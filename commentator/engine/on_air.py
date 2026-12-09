@@ -589,8 +589,8 @@ class OnAirMixin:
 
     def _ctp_tee_shot(self, r: Round, player: str) -> tuple[str, ShotRecord | None]:
         """Whose tee shot this hole's second stroke is played after, and its record. Each ball's own in
-        best ball; alternate shot's is the partner who teed off (the team, when one GSPro profile hides
-        who); a scramble's is the ball the team picked, or the team until the pick is known."""
+        best ball; alternate shot's is the partner who teed off; a scramble's is the ball the team
+        picked, or the team until the pick is known."""
         side = r.side_for(player)
         if r.format not in TEAM_BALL or side is None:
             mine = [s for s in self.state.shots if s.round_id == r.id and s.hole_seq == r.seq

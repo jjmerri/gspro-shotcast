@@ -558,7 +558,8 @@ def test_the_teams_week_on_a_shared_course_is_the_one_its_format_is_checked_agai
               "start_hole": 1, "start_date": day(-3), "end_date": day(10)}]
     s = setup(schedule=sched)
     e = booth(tmp_path, {L1: s}, {L1: pack(L1, s, played=[[1, 0], [0, 0]])})
-    entry, why = e._pick_round(["MikeD"], "Pebble Beach")   # one ball: alternate shot, the Aces' week 2
+    e._setup_format = "alternate"
+    entry, why = e._pick_round(["MikeD", "Sarah"], "Pebble Beach")   # GSPro's alternate shot: the Aces' week 2
     assert why is None and entry["week"] == 2
     entry, why = e._pick_round(["Tony"], "Pebble Beach")    # the Duffers' week is 1: best ball wants two
     assert entry == {} and "1 ball(s)" in why

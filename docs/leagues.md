@@ -111,8 +111,10 @@ file by hand.
   `round_end_idle_seconds`, the booth talks through the round: net against handicap, fairways,
   greens in regulation, scrambling, sand saves, putts, penalties, and the team result.
 - **Formats** come from the league file `schedule` (today's entry) or `commentary.round_format`:
-  scramble, best ball, team sum, or alternate shot. One player per team in GSPro is a one-ball
-  format, and the checker rejects any line that credits a shared shot to one partner. A scramble
+  scramble, best ball, team sum, or alternate shot. Alternate shot needs GSPro's own alternate shot
+  mode with both partners set up: a team on one GSPro profile is never taken for it. Where GSPro
+  can't say which partner hit (a scramble team on one profile), the checker rejects any line that
+  credits a shared shot to one partner. A scramble
   set in GSPro's own game mode overrides the schedule. The booth reads it from the setup screen's
   MATCH SETTINGS tab when that tab is opened before Play, and from GSPro's log after everyone's
   first tee shot otherwise (unless the tab showed SHAMBLE or ALTERNATE SHOT, which also share

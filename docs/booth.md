@@ -126,8 +126,8 @@ has earned the opening hole's ticket. Between holes, the wrap, the next tee's se
 and the final sign-off use the last admitted hole's ticket; a changed banner doesn't buy a hole.
 If the previous ticket expires or is refused between holes, the
 booth waits for confirmed play rather than buying another hour for the old hole.
-The ticket counts people playing from the round roster. A shared
-alternate-shot profile counts as one. If a newcomer can't be admitted, the tray says so and
+The ticket counts people playing from the round roster. A scramble
+team on one GSPro profile counts as both partners. If a newcomer can't be admitted, the tray says so and
 commentary continues on the existing ticket. If the hole itself is refused, or its call limit
 requires more than a minute's wait, the tray explains why the booth is quiet. A per-minute rate
 limit drops only the affected call. Shots still record.
