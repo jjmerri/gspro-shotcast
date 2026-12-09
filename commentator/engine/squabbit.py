@@ -44,7 +44,7 @@ class SquabbitMixin:
 
     def _squabbit_view(self, r: Round, s: dict) -> Round:
         """The round as its league week scores it: a practice round only for its holes takes the week's
-        teams and format (one profile for an alternate shot team is both partners)."""
+        teams and format."""
         return r if r.is_league else r.league_view(s["entry"], self.cfg.commentary.round_format)
 
     def _squabbit_kick(self) -> None:

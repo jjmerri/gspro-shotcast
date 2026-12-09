@@ -468,6 +468,35 @@ def test_a_one_player_round_splits_its_holes_by_putts_when_its_shots_add_up(tmp_
     assert split() is None
 
 
+def _one_ball_round(db, fmt, putts, strokes):
+    for ts, (player, hole, n, kw) in enumerate(strokes, 10):
+        _shot(db, player, ts=ts, course="Pebble", hole=f"Hole {hole}, par 4", lie_before="green", is_putt=1,
+              shot_number=n, fmt=fmt, shared_ball=1, **kw)
+    db.execute("INSERT INTO rounds (session_id, ended_at, date, course, side, players, format, holes, gross, putts,"
+               " scores, hole_pars, complete) VALUES (1, 100, '2026-10-01', 'Pebble', 'Team', '[\"Ann\", \"Bob\"]',"
+               " ?, 3, 11, ?, '{\"1\": 4, \"2\": 3, \"3\": 3}', '{\"1\": 4, \"2\": 4, \"3\": 4}', 1)", (fmt, putts))
+    db.commit()
+
+
+def test_a_scramble_side_splits_its_holes_by_the_teams_strokes_from_the_green(tmp_path):
+    path, db = _db(tmp_path)
+    # Hole 1: both partners putt strokes 3 and 4. Hole 2: stroke 2 missed, the tap-in conceded with its
+    # number. Hole 3: one putt, on a GSPro profile named for neither. A mulligan putt doesn't count.
+    _one_ball_round(db, "scramble", 5, (("Ann", 1, 3, {}), ("Bob", 1, 3, {}), ("Ann", 1, 4, {}), ("Bob", 1, 4, {}),
+                                        ("Ann", 2, 2, {}), ("Ann", 2, 2, {"outcome": "gimme"}),
+                                        ("Ann and Bob", 3, 3, {}), ("Bob", 3, 4, {"mulligan": 1})))
+    with stats_web.connect(path) as ro:
+        assert stats_web.rounds(ro)[0]["putt_split"] == [1, 2, 0]
+
+
+def test_an_alternate_shot_side_counts_a_putt_whose_number_wasnt_read(tmp_path):
+    path, db = _db(tmp_path)
+    _one_ball_round(db, "alternate", 4, (("Ann", 1, 3, {}), ("Bob", 1, None, {}), ("Bob", 2, 2, {}),
+                                         ("Ann", 3, 2, {})))
+    with stats_web.connect(path) as ro:
+        assert stats_web.rounds(ro)[0]["putt_split"] == [2, 1, 0]
+
+
 def test_a_round_s_length_from_its_tees_sums_its_holes_labels_when_all_are_read(tmp_path):
     path, db = _db(tmp_path)
     for who, lengths in (("Ann", (410, 160, 530)), ("Bob", (350, 140, 450))):   # Bob off the forward tees

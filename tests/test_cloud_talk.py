@@ -301,10 +301,10 @@ def test_a_round_of_a_gross_and_a_net_flight_says_each_is_judged_its_own_way(tmp
     assert [s.strokes for s in r.sides] != [0, 0] and not r.all_gross
     opener = " ".join(r.opening_facts({}, None, None))
     assert "a round is judged on the net score" not in opener
-    assert "Birdies plays in a flight scored gross" in opener and "Aces is judged on the net score" in opener
+    assert "Bea plays in a flight scored gross" in opener and "Mike is judged on the net score" in opener
     about = r.format_facts()[0]
-    assert "net scores" not in about.replace("Aces counts net scores", "")
-    assert "Birdies counts gross scores (no handicap strokes); Aces counts net scores." in about
+    assert "net scores" not in about.replace("Mike counts net scores", "")
+    assert "Bea counts gross scores (no handicap strokes); Mike counts net scores." in about
     r.apply_scorecard(Scorecard(holes=[1, 2], par={1: 4, 2: 4}, scores={"MikeD": {1: 4, 2: 4}, "Bea": {1: 4, 2: 4}}))
     assert r.standing_fact(2).startswith("On the card (net or gross, as each team's flight is scored) after 2")
     # The booth judges each team its own way, the closer too.

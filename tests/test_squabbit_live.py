@@ -219,12 +219,6 @@ def test_a_shared_ball_goes_on_both_rounds_and_best_ball_on_each_players_own():
     found = [Mark(3, "Sarah", 4.0), Mark(3, "Aces", 2.0), Mark(5, "Mike", 3.5), Mark(5, "Mike", 3.0, "unsure")]
     assert {k: (m.yards, m.sure) for k, m in team_ctp(r, "Aces", UIDS, league.match_player, found).items()} == \
         {(3, "b"): (4.0, True), (5, "a"): (3.5, True)}   # a team label is no one's; a sure mark beats a guess
-    # One GSPro profile for the team: its ball is no one's mark, whatever name it's under.
-    league = League(LEAGUE_DATA)
-    r = Round(league=league, gspro_players=["Mike"], course="Test Links", scheduled_format="Alternate Shot",
-              holes=9, start_hole=10, schedule={**LEAGUE_DATA["schedule"][0], "format": "Alternate Shot"})
-    assert r.anonymous_players()
-    assert team_ctp(r, "Aces", UIDS, league.match_player, [Mark(3, "Mike", 4.0), Mark(5, "Sarah", 0.0)]) == {}
 
 
 def test_a_typed_ctp_distance_reads_in_feet_and_inches():
@@ -825,14 +819,13 @@ def test_a_round_set_up_for_18_in_a_league_booking_is_asked_on_the_weeks_first_h
 def test_a_practice_round_scores_on_squabbit_as_its_league_week_would():
     league = League(LEAGUE_DATA)
     alternate = {**LEAGUE_DATA["schedule"][0], "format": "Alternate Shot"}
-    # One GSPro profile for an alternate shot team: practice has it as Mike's own ball.
+    # One GSPro profile on an alternate shot week isn't alternate shot: Mike's ball is his alone.
     r = Round(league=league, gspro_players=["Mike"], course="Test Links", scheduled_format=None,
               holes=18, start_hole=1, is_league=False)
     r.log_scores = {"Mike": {10: 4}}
     assert team_scores(r, "Aces", UIDS) == {"a": {10: 4}}
     v = r.league_view(alternate)
-    assert team_scores(v, "Aces", UIDS) == {"a": {10: 4}, "b": {10: 4}}
-    assert team_ctp(v, "Aces", UIDS, league.match_player, [Mark(12, "Mike", 3.0)]) == {}   # no one's mark
+    assert v.format is None and team_scores(v, "Aces", UIDS) == {"a": {10: 4}}
     assert not r.is_league and r.format is None and team_scores(r, "Aces", UIDS) == {"a": {10: 4}}
     # A practice scramble's teams are GSPro's ("Mike & Sarah"); the week's are the league's.
     r = Round(league=league, gspro_players=["Mike", "Sarah"], course="Test Links", scheduled_format=None,

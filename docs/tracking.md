@@ -199,8 +199,8 @@ for a mulligan or a penalty; the booth log notes it and the round's health check
 (`round.log_wrong_hole`) so the scores can be checked. Driving-range
 shots are not recorded, only rounds. Practice rounds are recorded and flagged
 (`is_league = 0`), and tournament rounds (played on the Simulator Golf Tour) also `is_tournament = 1`,
-so stats can be split league, tournament and practice. On an alternate-shot round the log
-can't say which partner hit, so those shots are kept (`attributed = 0`) but left out of
+so stats can be split league, tournament and practice. When a team shares one GSPro profile
+the log can't say which partner hit, so those shots are kept (`attributed = 0`) but left out of
 per-player stats. Replays and evals use an in-memory DB and never touch the file.
 
 **Previously excluded shots.** A stroke already marked `shots.left_out = 1` stays on the card,

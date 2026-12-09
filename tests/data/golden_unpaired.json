@@ -233,24 +233,17 @@
     "week": 1
    },
    "ctp": [],
-   "entry": {
-    "course": "Wynn",
-    "end_date": "2099-01-01",
-    "format": "Alternate",
-    "hole_count": 9,
-    "start_hole": 1,
-    "week": 1
-   },
+   "entry": {},
    "facts": [
-    "THE ROUND IS ABOUT TO START. FACTS:\nCourse: Wynn.\nFirst hole: hole 1.\nHoles in this round: 9.\nLeague week 1, to be played by 2099-01-01.\nThis round's format: alternate shot. Alternate shot: one ball per team. The partners take turns on the tee hole by hole, then alternate every shot until the ball is holed. GSPro shows the ball under one player's name, so who hit any given shot isn't known.\nNever credit a shot to one player by name; talk about the team, or say \"they\".\nThis is a handicap league: a round is judged on the net score (gross minus handicap strokes), so a big gross number can still be a good round.\nPlaying: Aces (Mike and Sarah Szabo, one ball), receiving 4 handicap strokes over these 9 holes.\nAces has no earlier league rounds recorded this season.\nFirst on the tee: The Aces.\nAces are a new pairing this season.\nMike is new to the league this season.\nSarah Szabo is new to the league this season.\nIt's Tuesday evening, 7:30 local time: any greeting is good evening, and the session is \"tonight\" (not \"tonight\" before the evening).\n\nRecent lines (don't reuse their phrases, jokes or the way they open):\n(none yet)\n\nOpen the broadcast: 3 lines at most, alternating between the two commentators. Welcome everyone, say what the round's format means for these players, make the league race the storyline (the week's scores to beat, the standings, a rival team), told your way, and send us to the opening hole: name the hole and its par (from a 'First hole' fact) and who is first on the tee (from a 'First on the tee' fact), but only when the facts include them, and never invent a starter or a hole. Introduce each player by first and last name once, as the 'Playing' facts give it (a player with only one name there goes by that name; never invent a surname); first names are fine after that. Don't read out handicaps or list everyone's numbers; one detail that matters beats five that don't. Make it sound like the top of a real broadcast with personality, not a press release: give the second voice an opinion or a needle rather than a recited stat, and no predictions.\n\nEach line here may run up to 25 words, room to tell the story.",
-    "Course: Wynn.\nFirst hole: hole 1.\nHoles in this round: 9.\nLeague week 1, to be played by 2099-01-01.\nThis round's format: alternate shot. Alternate shot: one ball per team. The partners take turns on the tee hole by hole, then alternate every shot until the ball is holed. GSPro shows the ball under one player's name, so who hit any given shot isn't known.\nNever credit a shot to one player by name; talk about the team, or say \"they\".\nThis is a handicap league: a round is judged on the net score (gross minus handicap strokes), so a big gross number can still be a good round.\nPlaying: Aces (Mike and Sarah Szabo, one ball), receiving 4 handicap strokes over these 9 holes.\nAces has no earlier league rounds recorded this season.\nFirst on the tee: The Aces.\nAces are a new pairing this season.\nMike is new to the league this season.\nSarah Szabo is new to the league this season.\nIt's Tuesday evening, 7:30 local time: any greeting is good evening, and the session is \"tonight\" (not \"tonight\" before the evening)."
+    "THE ROUND IS ABOUT TO START. FACTS:\nCourse: Wynn.\nHow many holes this round is isn't known yet: don't say a number of holes (no \"eighteen holes\" or \"nine holes\").\nPlaying: The Aces.\nThe Aces has no earlier practice rounds recorded this season.\nFirst on the tee: The Aces.\nNobody in this round plays in Golden League this season. Don't welcome anyone to the league, and don't mention the league, points, standings or league play: no \"practice round\" talk either. It's just a round of golf; call it.\nAces are a new pairing this season.\nMike is new to the league this season.\nSarah Szabo is new to the league this season.\nIt's Tuesday evening, 7:30 local time: any greeting is good evening, and the session is \"tonight\" (not \"tonight\" before the evening).\n\nRecent lines (don't reuse their phrases, jokes or the way they open):\n(none yet)\n\nOpen the broadcast: 3 lines at most, alternating between the two commentators. Welcome everyone, say what the round's format means for these players, pick one storyline or rivalry worth watching, and send us to the opening hole: name the hole and its par (from a 'First hole' fact) and who is first on the tee (from a 'First on the tee' fact), but only when the facts include them, and never invent a starter or a hole. Introduce each player by first and last name once, as the 'Playing' facts give it (a player with only one name there goes by that name; never invent a surname); first names are fine after that. Don't read out handicaps or list everyone's numbers; one detail that matters beats five that don't. Make it sound like the top of a real broadcast with personality, not a press release: give the second voice an opinion or a needle rather than a recited stat, and no predictions.\n\nEach line here may run up to 25 words, room to tell the story.",
+    "Course: Wynn.\nHow many holes this round is isn't known yet: don't say a number of holes (no \"eighteen holes\" or \"nine holes\").\nPlaying: The Aces.\nThe Aces has no earlier practice rounds recorded this season.\nFirst on the tee: The Aces.\nNobody in this round plays in Golden League this season. Don't welcome anyone to the league, and don't mention the league, points, standings or league play: no \"practice round\" talk either. It's just a round of golf; call it.\nAces are a new pairing this season.\nMike is new to the league this season.\nSarah Szabo is new to the league this season.\nIt's Tuesday evening, 7:30 local time: any greeting is good evening, and the session is \"tonight\" (not \"tonight\" before the evening)."
    ],
-   "format": "alternate",
+   "format": null,
    "holes": [
     1,
     9
    ],
-   "is_league": true,
+   "is_league": false,
    "league_if_holes": null,
    "round_players": [
     "Mike",
@@ -258,19 +251,18 @@
    ],
    "sides": [
     [
-     "Aces",
-     "Aces",
+     "The Aces",
+     null,
      [
-      "Mike",
-      "Sarah Szabo"
+      "The Aces"
      ],
      [
       "The Aces"
      ],
-     4
+     null
     ]
    ],
-   "why": null
+   "why": "1 ball(s) on the tee, alternate shot shows 2"
   },
   "a team one ball": {
    "canonical": "Wynn",
@@ -283,24 +275,17 @@
     "week": 1
    },
    "ctp": [],
-   "entry": {
-    "course": "Wynn",
-    "end_date": "2099-01-01",
-    "format": "Alternate",
-    "hole_count": 9,
-    "start_hole": 1,
-    "week": 1
-   },
+   "entry": {},
    "facts": [
-    "THE ROUND IS ABOUT TO START. FACTS:\nCourse: Wynn.\nFirst hole: hole 1.\nHoles in this round: 9.\nLeague week 1, to be played by 2099-01-01.\nThis round's format: alternate shot. Alternate shot: one ball per team. The partners take turns on the tee hole by hole, then alternate every shot until the ball is holed. GSPro shows the ball under one player's name, so who hit any given shot isn't known.\nNever credit a shot to one player by name; talk about the team, or say \"they\".\nThis is a handicap league: a round is judged on the net score (gross minus handicap strokes), so a big gross number can still be a good round.\nPlaying: Aces (Mike and Sarah Szabo, one ball), receiving 4 handicap strokes over these 9 holes.\nAces has no earlier league rounds recorded this season.\nFirst on the tee: MikeD.\nAces are a new pairing this season.\nMike is new to the league this season.\nSarah Szabo is new to the league this season.\nIt's Tuesday evening, 7:30 local time: any greeting is good evening, and the session is \"tonight\" (not \"tonight\" before the evening).\n\nRecent lines (don't reuse their phrases, jokes or the way they open):\n(none yet)\n\nOpen the broadcast: 3 lines at most, alternating between the two commentators. Welcome everyone, say what the round's format means for these players, make the league race the storyline (the week's scores to beat, the standings, a rival team), told your way, and send us to the opening hole: name the hole and its par (from a 'First hole' fact) and who is first on the tee (from a 'First on the tee' fact), but only when the facts include them, and never invent a starter or a hole. Introduce each player by first and last name once, as the 'Playing' facts give it (a player with only one name there goes by that name; never invent a surname); first names are fine after that. Don't read out handicaps or list everyone's numbers; one detail that matters beats five that don't. Make it sound like the top of a real broadcast with personality, not a press release: give the second voice an opinion or a needle rather than a recited stat, and no predictions.\n\nEach line here may run up to 25 words, room to tell the story.",
-    "Course: Wynn.\nFirst hole: hole 1.\nHoles in this round: 9.\nLeague week 1, to be played by 2099-01-01.\nThis round's format: alternate shot. Alternate shot: one ball per team. The partners take turns on the tee hole by hole, then alternate every shot until the ball is holed. GSPro shows the ball under one player's name, so who hit any given shot isn't known.\nNever credit a shot to one player by name; talk about the team, or say \"they\".\nThis is a handicap league: a round is judged on the net score (gross minus handicap strokes), so a big gross number can still be a good round.\nPlaying: Aces (Mike and Sarah Szabo, one ball), receiving 4 handicap strokes over these 9 holes.\nAces has no earlier league rounds recorded this season.\nFirst on the tee: MikeD.\nAces are a new pairing this season.\nMike is new to the league this season.\nSarah Szabo is new to the league this season.\nIt's Tuesday evening, 7:30 local time: any greeting is good evening, and the session is \"tonight\" (not \"tonight\" before the evening)."
+    "THE ROUND IS ABOUT TO START. FACTS:\nThis is a practice round, not a league match: no points, standings, handicap strokes or closest-to-the-pin in this round, just the golf. Say it's practice once, in passing, not repeatedly. League history and past results are still fair game for color.\nCourse: Wynn.\nHow many holes this round is isn't known yet: don't say a number of holes (no \"eighteen holes\" or \"nine holes\").\nPlaying: Mike (Aces).\nMike has no earlier practice rounds recorded this season.\nFirst on the tee: MikeD.\nOnly Mike of Aces is playing this round; Sarah Szabo is not here. The team facts below are the partnership's history: credit them to the pair, never say Sarah Szabo is playing, here or in the building.\nAces are a new pairing this season.\nMike is new to the league this season.\nSarah Szabo is new to the league this season.\nIt's Tuesday evening, 7:30 local time: any greeting is good evening, and the session is \"tonight\" (not \"tonight\" before the evening).\n\nRecent lines (don't reuse their phrases, jokes or the way they open):\n(none yet)\n\nOpen the broadcast: 3 lines at most, alternating between the two commentators. Welcome everyone, say what the round's format means for these players, pick one storyline or rivalry worth watching, and send us to the opening hole: name the hole and its par (from a 'First hole' fact) and who is first on the tee (from a 'First on the tee' fact), but only when the facts include them, and never invent a starter or a hole. Introduce each player by first and last name once, as the 'Playing' facts give it (a player with only one name there goes by that name; never invent a surname); first names are fine after that. Don't read out handicaps or list everyone's numbers; one detail that matters beats five that don't. Make it sound like the top of a real broadcast with personality, not a press release: give the second voice an opinion or a needle rather than a recited stat, and no predictions.\n\nEach line here may run up to 25 words, room to tell the story.",
+    "This is a practice round, not a league match: no points, standings, handicap strokes or closest-to-the-pin in this round, just the golf. Say it's practice once, in passing, not repeatedly. League history and past results are still fair game for color.\nCourse: Wynn.\nHow many holes this round is isn't known yet: don't say a number of holes (no \"eighteen holes\" or \"nine holes\").\nPlaying: Mike (Aces).\nMike has no earlier practice rounds recorded this season.\nFirst on the tee: MikeD.\nOnly Mike of Aces is playing this round; Sarah Szabo is not here. The team facts below are the partnership's history: credit them to the pair, never say Sarah Szabo is playing, here or in the building.\nAces are a new pairing this season.\nMike is new to the league this season.\nSarah Szabo is new to the league this season.\nIt's Tuesday evening, 7:30 local time: any greeting is good evening, and the session is \"tonight\" (not \"tonight\" before the evening)."
    ],
-   "format": "alternate",
+   "format": null,
    "holes": [
     1,
     9
    ],
-   "is_league": true,
+   "is_league": false,
    "league_if_holes": null,
    "round_players": [
     "Mike",
@@ -308,19 +293,18 @@
    ],
    "sides": [
     [
-     "Aces",
+     "Mike",
      "Aces",
      [
-      "Mike",
-      "Sarah Szabo"
+      "Mike"
      ],
      [
       "MikeD"
      ],
-     4
+     null
     ]
    ],
-   "why": null
+   "why": "1 ball(s) on the tee, alternate shot shows 2"
   },
   "alternate with two balls": {
    "canonical": "Wynn",
@@ -1377,24 +1361,17 @@
      "week": 1
     },
     "ctp": [],
-    "entry": {
-     "course": "Wynn",
-     "end_date": "2099-01-01",
-     "format": "Alternate",
-     "hole_count": 9,
-     "start_hole": 1,
-     "week": 1
-    },
+    "entry": {},
     "facts": [
-     "THE ROUND IS ABOUT TO START. FACTS:\nCourse: Wynn.\nFirst hole: hole 1.\nHoles in this round: 9.\nLeague week 1, to be played by 2099-01-01.\nThis round's format: alternate shot. Alternate shot: one ball per team. The partners take turns on the tee hole by hole, then alternate every shot until the ball is holed. GSPro shows the ball under one player's name, so who hit any given shot isn't known.\nNever credit a shot to one player by name; talk about the team, or say \"they\".\nThis is a handicap league: a round is judged on the net score (gross minus handicap strokes), so a big gross number can still be a good round.\nPlaying: Aces (Mike and Sarah Szabo, one ball), receiving 4 handicap strokes over these 9 holes.\nAces has no earlier league rounds recorded this season.\nFirst on the tee: The Aces.\nAces are a new pairing this season.\nMike is new to the league this season.\nSarah Szabo is new to the league this season.\nIt's Tuesday evening, 7:30 local time: any greeting is good evening, and the session is \"tonight\" (not \"tonight\" before the evening).\n\nRecent lines (don't reuse their phrases, jokes or the way they open):\n(none yet)\n\nOpen the broadcast: 3 lines at most, alternating between the two commentators. Welcome everyone, say what the round's format means for these players, make the league race the storyline (the week's scores to beat, the standings, a rival team), told your way, and send us to the opening hole: name the hole and its par (from a 'First hole' fact) and who is first on the tee (from a 'First on the tee' fact), but only when the facts include them, and never invent a starter or a hole. Introduce each player by first and last name once, as the 'Playing' facts give it (a player with only one name there goes by that name; never invent a surname); first names are fine after that. Don't read out handicaps or list everyone's numbers; one detail that matters beats five that don't. Make it sound like the top of a real broadcast with personality, not a press release: give the second voice an opinion or a needle rather than a recited stat, and no predictions.\n\nEach line here may run up to 25 words, room to tell the story.",
-     "Course: Wynn.\nFirst hole: hole 1.\nHoles in this round: 9.\nLeague week 1, to be played by 2099-01-01.\nThis round's format: alternate shot. Alternate shot: one ball per team. The partners take turns on the tee hole by hole, then alternate every shot until the ball is holed. GSPro shows the ball under one player's name, so who hit any given shot isn't known.\nNever credit a shot to one player by name; talk about the team, or say \"they\".\nThis is a handicap league: a round is judged on the net score (gross minus handicap strokes), so a big gross number can still be a good round.\nPlaying: Aces (Mike and Sarah Szabo, one ball), receiving 4 handicap strokes over these 9 holes.\nAces has no earlier league rounds recorded this season.\nFirst on the tee: The Aces.\nAces are a new pairing this season.\nMike is new to the league this season.\nSarah Szabo is new to the league this season.\nIt's Tuesday evening, 7:30 local time: any greeting is good evening, and the session is \"tonight\" (not \"tonight\" before the evening)."
+     "THE ROUND IS ABOUT TO START. FACTS:\nCourse: Wynn.\nHow many holes this round is isn't known yet: don't say a number of holes (no \"eighteen holes\" or \"nine holes\").\nPlaying: The Aces.\nThe Aces has no earlier practice rounds recorded this season.\nFirst on the tee: The Aces.\nNobody in this round plays in Golden League this season. Don't welcome anyone to the league, and don't mention the league, points, standings or league play: no \"practice round\" talk either. It's just a round of golf; call it.\nAces are a new pairing this season.\nMike is new to the league this season.\nSarah Szabo is new to the league this season.\nIt's Tuesday evening, 7:30 local time: any greeting is good evening, and the session is \"tonight\" (not \"tonight\" before the evening).\n\nRecent lines (don't reuse their phrases, jokes or the way they open):\n(none yet)\n\nOpen the broadcast: 3 lines at most, alternating between the two commentators. Welcome everyone, say what the round's format means for these players, pick one storyline or rivalry worth watching, and send us to the opening hole: name the hole and its par (from a 'First hole' fact) and who is first on the tee (from a 'First on the tee' fact), but only when the facts include them, and never invent a starter or a hole. Introduce each player by first and last name once, as the 'Playing' facts give it (a player with only one name there goes by that name; never invent a surname); first names are fine after that. Don't read out handicaps or list everyone's numbers; one detail that matters beats five that don't. Make it sound like the top of a real broadcast with personality, not a press release: give the second voice an opinion or a needle rather than a recited stat, and no predictions.\n\nEach line here may run up to 25 words, room to tell the story.",
+     "Course: Wynn.\nHow many holes this round is isn't known yet: don't say a number of holes (no \"eighteen holes\" or \"nine holes\").\nPlaying: The Aces.\nThe Aces has no earlier practice rounds recorded this season.\nFirst on the tee: The Aces.\nNobody in this round plays in Golden League this season. Don't welcome anyone to the league, and don't mention the league, points, standings or league play: no \"practice round\" talk either. It's just a round of golf; call it.\nAces are a new pairing this season.\nMike is new to the league this season.\nSarah Szabo is new to the league this season.\nIt's Tuesday evening, 7:30 local time: any greeting is good evening, and the session is \"tonight\" (not \"tonight\" before the evening)."
     ],
-    "format": "alternate",
+    "format": null,
     "holes": [
      1,
      9
     ],
-    "is_league": true,
+    "is_league": false,
     "league_if_holes": null,
     "round_players": [
      "Mike",
@@ -1402,19 +1379,18 @@
     ],
     "sides": [
      [
-      "Aces",
-      "Aces",
+      "The Aces",
+      null,
       [
-       "Mike",
-       "Sarah Szabo"
+       "The Aces"
       ],
       [
        "The Aces"
       ],
-      4
+      null
      ]
     ],
-    "why": null
+    "why": "1 ball(s) on the tee, alternate shot shows 2"
    },
    "a team one ball": {
     "canonical": "Wynn",
@@ -1427,24 +1403,17 @@
      "week": 1
     },
     "ctp": [],
-    "entry": {
-     "course": "Wynn",
-     "end_date": "2099-01-01",
-     "format": "Alternate",
-     "hole_count": 9,
-     "start_hole": 1,
-     "week": 1
-    },
+    "entry": {},
     "facts": [
-     "THE ROUND IS ABOUT TO START. FACTS:\nCourse: Wynn.\nFirst hole: hole 1.\nHoles in this round: 9.\nLeague week 1, to be played by 2099-01-01.\nThis round's format: alternate shot. Alternate shot: one ball per team. The partners take turns on the tee hole by hole, then alternate every shot until the ball is holed. GSPro shows the ball under one player's name, so who hit any given shot isn't known.\nNever credit a shot to one player by name; talk about the team, or say \"they\".\nThis is a handicap league: a round is judged on the net score (gross minus handicap strokes), so a big gross number can still be a good round.\nPlaying: Aces (Mike and Sarah Szabo, one ball), receiving 4 handicap strokes over these 9 holes.\nAces has no earlier league rounds recorded this season.\nFirst on the tee: MikeD.\nAces are a new pairing this season.\nMike is new to the league this season.\nSarah Szabo is new to the league this season.\nIt's Tuesday evening, 7:30 local time: any greeting is good evening, and the session is \"tonight\" (not \"tonight\" before the evening).\n\nRecent lines (don't reuse their phrases, jokes or the way they open):\n(none yet)\n\nOpen the broadcast: 3 lines at most, alternating between the two commentators. Welcome everyone, say what the round's format means for these players, make the league race the storyline (the week's scores to beat, the standings, a rival team), told your way, and send us to the opening hole: name the hole and its par (from a 'First hole' fact) and who is first on the tee (from a 'First on the tee' fact), but only when the facts include them, and never invent a starter or a hole. Introduce each player by first and last name once, as the 'Playing' facts give it (a player with only one name there goes by that name; never invent a surname); first names are fine after that. Don't read out handicaps or list everyone's numbers; one detail that matters beats five that don't. Make it sound like the top of a real broadcast with personality, not a press release: give the second voice an opinion or a needle rather than a recited stat, and no predictions.\n\nEach line here may run up to 25 words, room to tell the story.",
-     "Course: Wynn.\nFirst hole: hole 1.\nHoles in this round: 9.\nLeague week 1, to be played by 2099-01-01.\nThis round's format: alternate shot. Alternate shot: one ball per team. The partners take turns on the tee hole by hole, then alternate every shot until the ball is holed. GSPro shows the ball under one player's name, so who hit any given shot isn't known.\nNever credit a shot to one player by name; talk about the team, or say \"they\".\nThis is a handicap league: a round is judged on the net score (gross minus handicap strokes), so a big gross number can still be a good round.\nPlaying: Aces (Mike and Sarah Szabo, one ball), receiving 4 handicap strokes over these 9 holes.\nAces has no earlier league rounds recorded this season.\nFirst on the tee: MikeD.\nAces are a new pairing this season.\nMike is new to the league this season.\nSarah Szabo is new to the league this season.\nIt's Tuesday evening, 7:30 local time: any greeting is good evening, and the session is \"tonight\" (not \"tonight\" before the evening)."
+     "THE ROUND IS ABOUT TO START. FACTS:\nThis is a practice round, not a league match: no points, standings, handicap strokes or closest-to-the-pin in this round, just the golf. Say it's practice once, in passing, not repeatedly. League history and past results are still fair game for color.\nCourse: Wynn.\nHow many holes this round is isn't known yet: don't say a number of holes (no \"eighteen holes\" or \"nine holes\").\nPlaying: Mike (Aces).\nMike has no earlier practice rounds recorded this season.\nFirst on the tee: MikeD.\nOnly Mike of Aces is playing this round; Sarah Szabo is not here. The team facts below are the partnership's history: credit them to the pair, never say Sarah Szabo is playing, here or in the building.\nAces are a new pairing this season.\nMike is new to the league this season.\nSarah Szabo is new to the league this season.\nIt's Tuesday evening, 7:30 local time: any greeting is good evening, and the session is \"tonight\" (not \"tonight\" before the evening).\n\nRecent lines (don't reuse their phrases, jokes or the way they open):\n(none yet)\n\nOpen the broadcast: 3 lines at most, alternating between the two commentators. Welcome everyone, say what the round's format means for these players, pick one storyline or rivalry worth watching, and send us to the opening hole: name the hole and its par (from a 'First hole' fact) and who is first on the tee (from a 'First on the tee' fact), but only when the facts include them, and never invent a starter or a hole. Introduce each player by first and last name once, as the 'Playing' facts give it (a player with only one name there goes by that name; never invent a surname); first names are fine after that. Don't read out handicaps or list everyone's numbers; one detail that matters beats five that don't. Make it sound like the top of a real broadcast with personality, not a press release: give the second voice an opinion or a needle rather than a recited stat, and no predictions.\n\nEach line here may run up to 25 words, room to tell the story.",
+     "This is a practice round, not a league match: no points, standings, handicap strokes or closest-to-the-pin in this round, just the golf. Say it's practice once, in passing, not repeatedly. League history and past results are still fair game for color.\nCourse: Wynn.\nHow many holes this round is isn't known yet: don't say a number of holes (no \"eighteen holes\" or \"nine holes\").\nPlaying: Mike (Aces).\nMike has no earlier practice rounds recorded this season.\nFirst on the tee: MikeD.\nOnly Mike of Aces is playing this round; Sarah Szabo is not here. The team facts below are the partnership's history: credit them to the pair, never say Sarah Szabo is playing, here or in the building.\nAces are a new pairing this season.\nMike is new to the league this season.\nSarah Szabo is new to the league this season.\nIt's Tuesday evening, 7:30 local time: any greeting is good evening, and the session is \"tonight\" (not \"tonight\" before the evening)."
     ],
-    "format": "alternate",
+    "format": null,
     "holes": [
      1,
      9
     ],
-    "is_league": true,
+    "is_league": false,
     "league_if_holes": null,
     "round_players": [
      "Mike",
@@ -1452,19 +1421,18 @@
     ],
     "sides": [
      [
-      "Aces",
+      "Mike",
       "Aces",
       [
-       "Mike",
-       "Sarah Szabo"
+       "Mike"
       ],
       [
        "MikeD"
       ],
-      4
+      null
      ]
     ],
-    "why": null
+    "why": "1 ball(s) on the tee, alternate shot shows 2"
    },
    "alternate with two balls": {
     "canonical": "Wynn",
@@ -2017,29 +1985,21 @@
   }
  },
  "round_start": {
-  "format": "alternate",
-  "is_league": true,
-  "opener": "THE ROUND IS ABOUT TO START. FACTS:\nCourse: Wynn.\nFirst hole: hole 1, par 4.\nHoles in this round: 9.\nLeague week 1, to be played by 2099-01-01.\nThis round's format: alternate shot. Alternate shot: one ball per team. The partners take turns on the tee hole by hole, then alternate every shot until the ball is holed. GSPro shows the ball under one player's name, so who hit any given shot isn't known.\nNever credit a shot to one player by name; talk about the team, or say \"they\".\nThis is a handicap league: a round is judged on the net score (gross minus handicap strokes), so a big gross number can still be a good round.\nPlaying: Aces (Mike and Sarah \"Sab\" Szabo, one ball), receiving 4 handicap strokes over these 9 holes.\nAces has no earlier league rounds recorded this season.\nFirst on the tee: Aces.\nAces are a new pairing this season.\nMike is new to the league this season.\nSarah \"Sab\" Szabo is new to the league this season.\nIt's Tuesday evening, 7:30 local time: any greeting is good evening, and the session is \"tonight\" (not \"tonight\" before the evening).\n\nRecent lines (don't reuse their phrases, jokes or the way they open):\n(none yet)\n\nOpen the broadcast: 3 lines at most, alternating between the two commentators. Welcome everyone, say what the round's format means for these players, make the league race the storyline (the week's scores to beat, the standings, a rival team), told your way, and send us to the opening hole: name the hole and its par (from a 'First hole' fact) and who is first on the tee (from a 'First on the tee' fact), but only when the facts include them, and never invent a starter or a hole. Introduce each player by first and last name once, as the 'Playing' facts give it (a player with only one name there goes by that name; never invent a surname); first names are fine after that. Don't read out handicaps or list everyone's numbers; one detail that matters beats five that don't. Make it sound like the top of a real broadcast with personality, not a press release: give the second voice an opinion or a needle rather than a recited stat, and no predictions.\n\nEach line here may run up to 25 words, room to tell the story.\n\nYour previous reply was rejected because: the opener has to start with a line welcoming everyone to the broadcast. Write it again using only the facts. Leaving something out is better than guessing.",
-  "schedule": {
-   "course": "Wynn",
-   "end_date": "2099-01-01",
-   "format": "Alternate",
-   "hole_count": 9,
-   "start_hole": 1,
-   "week": 1
-  },
+  "format": null,
+  "is_league": false,
+  "opener": "THE ROUND IS ABOUT TO START. FACTS:\nThis is a practice round, not a league match: no points, standings, handicap strokes or closest-to-the-pin in this round, just the golf. Say it's practice once, in passing, not repeatedly. League history and past results are still fair game for color.\nCourse: Wynn.\nHow many holes this round is isn't known yet: don't say a number of holes (no \"eighteen holes\" or \"nine holes\").\nPlaying: Mike (Aces).\nMike has no earlier practice rounds recorded this season.\nFirst on the tee: Mike.\nOnly Mike of Aces is playing this round; Sarah \"Sab\" Szabo is not here. The team facts below are the partnership's history: credit them to the pair, never say Sarah \"Sab\" Szabo is playing, here or in the building.\nAces are a new pairing this season.\nMike is new to the league this season.\nSarah \"Sab\" Szabo is new to the league this season.\nIt's Tuesday evening, 7:30 local time: any greeting is good evening, and the session is \"tonight\" (not \"tonight\" before the evening).\n\nRecent lines (don't reuse their phrases, jokes or the way they open):\n(none yet)\n\nOpen the broadcast: 3 lines at most, alternating between the two commentators. Welcome everyone, say what the round's format means for these players, pick one storyline or rivalry worth watching, and send us to the opening hole: name the hole and its par (from a 'First hole' fact) and who is first on the tee (from a 'First on the tee' fact), but only when the facts include them, and never invent a starter or a hole. Introduce each player by first and last name once, as the 'Playing' facts give it (a player with only one name there goes by that name; never invent a surname); first names are fine after that. Don't read out handicaps or list everyone's numbers; one detail that matters beats five that don't. Make it sound like the top of a real broadcast with personality, not a press release: give the second voice an opinion or a needle rather than a recited stat, and no predictions.\n\nEach line here may run up to 25 words, room to tell the story.\n\nYour previous reply was rejected because: the opener has to start with a line welcoming everyone to the broadcast. Write it again using only the facts. Leaving something out is better than guessing.",
+  "schedule": {},
   "sides": [
    [
-    "Aces",
+    "Mike",
     "Aces",
     [
-     "Mike",
-     "Sarah Szabo"
+     "Mike"
     ],
     [
      "MikeD"
     ],
-    4
+    null
    ]
   ]
  },

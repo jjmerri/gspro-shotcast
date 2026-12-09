@@ -1106,8 +1106,7 @@ async def test_recording_booth_recovers_after_startup_failure_or_later_grant(pro
     booth.store.db.close()
 
 
-@pytest.mark.parametrize(("game", "expected"), [("scramble", 2), ("alternate", 1)])
-async def test_count_people_known_to_the_round_but_only_one_for_alternate_shared_profile(proxy, game, expected):
+async def test_count_both_partners_on_a_scramble_teams_shared_profile(proxy):
     booth = await _open_paired_engine(profile_config(source={"type": "gspro_log"}, health={"enabled": False}))
     try:
         await booth._connect_booth()
@@ -1116,12 +1115,12 @@ async def test_count_people_known_to_the_round_but_only_one_for_alternate_shared
         await booth.handle_shot(credited(booth, 1, "Team profile"))
         assert not proxy.tickets and booth.state.shots[-1].round_id is None
         r = booth._build_round(["Team profile"], None, {}, False)
-        r.format = game
+        r.format = "scramble"
         r.sides[0].players = ["Ann", "Bob"]
         booth._start_round(r)
         await finish_background(booth)
         assert booth.state.shots[-1].round_id == r.id
-        assert proxy.tickets == [{"round_id": r.uuid, "seq": 1, "players": expected}]
+        assert proxy.tickets == [{"round_id": r.uuid, "seq": 1, "players": 2}]
     finally:
         await booth.ai.close()
         booth.store.db.close()

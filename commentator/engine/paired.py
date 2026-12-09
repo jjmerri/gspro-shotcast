@@ -111,8 +111,7 @@ class PairedEngine(Engine):
         people = set()
         for side in r.sides:
             here = active.intersection(side.gspro)
-            if (here and len(here) == len(side.gspro) and side.players
-                    and not (r.format == "alternate" and len(here) == 1)):
+            if here and len(here) == len(side.gspro) and side.players:
                 people.update(side.players)
             else:
                 people.update(r.roster[g] or g for g in here)

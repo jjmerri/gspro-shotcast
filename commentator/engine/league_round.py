@@ -15,8 +15,8 @@ class LeagueRoundMixin:
 
     def _lone_team(self, names: list[str], league=None) -> tuple[str | None, str | None]:
         """The single league team these HUD names belong to, or (None, reason) when they don't form
-        one registered team. A one-ball format shows the team or one partner; a two-ball format shows
-        both partners, who must be on the same team (Toby and Kyle are never a team). `league`: the
+        one registered team. Each name is a partner's, or the team's own GSPro profile; all must be on the
+        same team (Toby and Kyle are never a team). `league`: the
         league asked about (default the booth's)."""
         lg = self.league if league is None else league
         teams: set[str] = set()
@@ -60,12 +60,12 @@ class LeagueRoundMixin:
         """Decide whether this opening tee is a league round. Returns (schedule entry, practice reason):
         a None reason means it's a league round on that entry; a string reason means practice (still
         commentated, just without league framing). A league round needs a scheduled course that's still
-        in date, the right number of balls for the format (two, or one for alternate shot), those
+        in date, two balls on the tee (alternate shot too: GSPro's alternate shot mode), those
         balls to be one registered team, and (when the setup screen was read) the week's nines. In an
         individual league (League.individual) with no format, any number of league players instead
         (_classify_individual). `round_week` in config forces a week when the course can't be
         read, bypassing only the course and date gates. Works the same for the tee's ball count and the
-        setup screen's slots, since a player sets up exactly the balls they'll play (one for alternate).
+        setup screen's slots, since a player sets up exactly the balls they'll play.
         `holes` (start, count) stands in for the setup screen's; () leaves the holes unchecked.
         `league`: the league asked about (default the booth's): a paired booth asks each of its
         leagues (_decide_round), a CloudLeague by the server's date rules and with its names matched
@@ -116,11 +116,9 @@ class LeagueRoundMixin:
         fmt = normalize_format(c.round_format or entry.get("format"))
         if fmt is None and lg.individual:
             return self._classify_individual(names, course, entry, forced, setup_holes, lg, weeks)
-        # Alternate shot: one GSPro profile for the team, or both partners in GSPro's alternate shot mode.
-        expected = (1, 2) if fmt == "alternate" else (2,)
-        if len(names) not in expected:
-            return {}, (f"{len(names)} ball(s) on the tee, {FORMAT_NAMES.get(fmt or '', 'league play')} "
-                        f"shows {' or '.join(map(str, expected))}")
+        # Two players on the tee, alternate shot too: both partners in GSPro's alternate shot mode.
+        if len(names) != 2:
+            return {}, f"{len(names)} ball(s) on the tee, {FORMAT_NAMES.get(fmt or '', 'league play')} shows 2"
         if fmt == "alternate" and len(names) == 2 and self._setup_mode_read and self._setup_format != "alternate":
             return {}, "two balls on an alternate shot week, but GSPro's game mode isn't alternate shot"
         team, bad = self._lone_team(names, lg)
@@ -282,8 +280,8 @@ class LeagueRoundMixin:
         if r.shot_floor is None:
             return
         self.store.mark_league(r.shot_floor, record=r.uuid)
-        # The league's format can change who a shot is credited to (one profile for an alternate
-        # shot team is both partners): re-stamp the round's shots, gimmes included, the way they'd
+        # The league's format can change who a shot is credited to (one profile for a scramble team is
+        # both partners): re-stamp the round's shots, gimmes included, the way they'd
         # have been recorded.
         anon = set(r.anonymous_players())
         for player in self.store.players_after(r.shot_floor, record=r.uuid):
