@@ -461,6 +461,7 @@ def _round_facts(db: sqlite3.Connection) -> dict[str, Any]:
     left: set[tuple] = set()
     mulligans: dict[int, Counter] = {}
     hole_putts: Counter = Counter()
+    team_putts: dict[tuple[int, int], dict[int, tuple]] = {}
     for night in N.per_night(db, "round_facts", lambda ns: _collect_round_facts(db, ns), memo=False).values():
         for rnd, names in night["who"]:
             who.setdefault(rnd, set()).update(names)
@@ -476,18 +477,21 @@ def _round_facts(db: sqlite3.Connection) -> dict[str, Any]:
             mulligans.setdefault(rnd, Counter())[player] += n
         for rnd, player, hole, n in night["hole_putts"]:
             hole_putts[(rnd, player, hole)] += n
+        for rnd, player, hole, sid, number, gimme in night["team_putts"]:
+            team_putts.setdefault((rnd, hole), {})[sid] = (player, number, gimme)
     return {"of_row": of_row, "end_of": end_of, "who": who, "tees": tees, "course_lengths": _course_lengths(db),
             "lengths": lengths, "started": started, "kept": kept, "left": left, "mulligans": mulligans,
-            "hole_putts": hole_putts, "sides": Counter(of_row.values())}
+            "hole_putts": hole_putts, "team_putts": team_putts, "sides": Counter(of_row.values())}
 
 
 def _collect_round_facts(db: sqlite3.Connection, ns: "N.Nights") -> dict[str, dict[str, list]]:
     """Per night, what _round_facts reads from its shots, per round (a round resumed after midnight
     has some on each night): who played, hole lengths read, the first shot, longest drives, mulligans,
-    putts per hole."""
+    putts per hole (a one-ball team's strokes from the green too)."""
     of_shot = shot_rounds(db)
     parts: dict[str, dict[str, dict]] = {d: {k: {} for k in ("who", "lengths", "started", "kept", "mulligans",
-                                                             "hole_putts")} | {"left": set()} for d in ns.dates}
+                                                             "hole_putts")} | {"left": set(), "team_putts": set()}
+             for d in ns.dates}
 
     def night(ses: int) -> dict[str, Any]:
         return parts[ns.date[ses]]
@@ -536,14 +540,34 @@ def _collect_round_facts(db: sqlite3.Connection, ns: "N.Nights") -> dict[str, di
             key = (rnd, player, int(m.group(1)))
             got = night(ses)["hole_putts"]
             got[key] = got.get(key, 0) + 1
+    # A one-ball team's strokes from the green on each hole (_team_hole_putts counts them), a tap-in
+    # conceded after the round was recorded too.
+    late = {sid: rnd for rnd, ids in _round_shot_ids(db).items() for sid in ids}
+    for sid, ses, player, hole, number, outcome in db.execute(
+            "SELECT id, session_id, player, hole, shot_number, outcome FROM shots WHERE mulligan = 0"
+            " AND left_out = 0 AND fmt IN ('scramble', 'alternate')"
+            " AND (lie_before = 'green' OR (is_putt = 1 AND lie_before IS NULL))" + ns.where):
+        if (rnd := late.get(sid)) is not None and (m := _HOLE.match(hole or "")):
+            night(ses)["team_putts"].add((rnd, player or "", int(m.group(1)), sid, number, outcome == "gimme"))
     return {d: {"who": [(rnd, sorted(names)) for rnd, names in p["who"].items()],
                 "lengths": [(*k, n) for k, n in p["lengths"].items()],
                 "started": list(p["started"].items()),
                 "kept": [(*k, d_) for k, d_ in p["kept"].items()],
                 "left": list(p["left"]),
                 "mulligans": [(*k, n) for k, n in p["mulligans"].items()],
-                "hole_putts": [(*k, n) for k, n in p["hole_putts"].items()]}
+                "hole_putts": [(*k, n) for k, n in p["hole_putts"].items()],
+                "team_putts": sorted(p["team_putts"])}
             for d, p in parts.items()}
+
+
+def _team_hole_putts(strokes: dict[int, tuple], mine: set | None, scramble: bool) -> int:
+    """A one-ball team's putts on a hole, as round.side_stats counts them, from its players' strokes
+    from the green ({shot id: (player, number, gimme)}): in a scramble both partners putt each stroke,
+    so it's the stroke numbers, not the records; a conceded tap-in once (it can carry the number of the
+    putt before it). `mine`: the side's names, None for every stroke (the round's only side)."""
+    ours = [(n, g) for p, n, g in strokes.values() if mine is None or p in mine]
+    struck = [n for n, g in ours if not g]
+    return (len({n for n in struck if n}) if scramble else len(struck)) + any(g for _, g in ours)
 
 
 def rounds(db: sqlite3.Connection, context: str | None = None,
@@ -553,7 +577,7 @@ def rounds(db: sqlite3.Connection, context: str | None = None,
     f = reuse(db, ("round_facts",), lambda: _round_facts(db))
     of_row, end_of, who, tees, course_lengths = f["of_row"], f["end_of"], f["who"], f["tees"], f["course_lengths"]
     lengths, started, kept, left, mulligans = f["lengths"], f["started"], f["kept"], f["left"], f["mulligans"]
-    hole_putts, sides = f["hole_putts"], f["sides"]
+    hole_putts, team_putts, sides = f["hole_putts"], f["team_putts"], f["sides"]
     for r in db.execute("SELECT * FROM rounds WHERE 1=1" + _ctx(context) + " ORDER BY ended_at DESC, id DESC"):
         card = _card(_json(r["scores"]), _json(r["hole_pars"]))
         rnd = of_row.get(r["id"], r["id"])
@@ -578,11 +602,18 @@ def rounds(db: sqlite3.Connection, context: str | None = None,
         # (a team side's players aren't on record per round, so its stored drive stands)
         if (rnd, r["side"]) in kept or (rnd, r["side"]) in left:
             longest = kept.get((rnd, r["side"]))
-        # A one-player side's one-, two- and three-or-more-putt holes, when its shots add up to its putts.
-        putt_split = None
-        if played_by and len(played_by) == 1 and r["putts"]:
-            per_hole = [hole_putts[(rnd, played_by[0], h["hole"])] for h in card["holes"]]
-            if sum(per_hole) == r["putts"]:
+        # A side's one-, two- and three-or-more-putt holes, when its shots add up to its putts: a
+        # one-player side's own, or a one-ball team's strokes from the green by any of its players.
+        putt_split = per_hole = None
+        if played_by and r["putts"]:
+            if r["format"] in ("scramble", "alternate"):
+                # (the round's only side: every stroke is its, under whatever GSPro profile name)
+                mine = None if sides[rnd] == 1 else set(played_by) | {r["side"]}
+                per_hole = [_team_hole_putts(team_putts.get((rnd, h["hole"]), {}), mine, r["format"] == "scramble")
+                            for h in card["holes"]]
+            elif len(played_by) == 1:
+                per_hole = [hole_putts[(rnd, played_by[0], h["hole"])] for h in card["holes"]]
+            if per_hole is not None and sum(per_hole) == r["putts"]:
                 putt_split = [sum(n == 1 for n in per_hole), sum(n == 2 for n in per_hole),
                               sum(n >= 3 for n in per_hole)]
         out.append({

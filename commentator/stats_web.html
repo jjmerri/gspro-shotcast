@@ -1817,7 +1817,7 @@ function mulliganText(r) {
   return m.length > 1 && m.some(([, n]) => n) ? m.map(([p, n]) => `${esc(p)} ${n}`).join(", ") : "";
 }
 
-// A one-player side's holes by putts taken: one, two, three or more.
+// A side's holes by putts taken: one, two, three or more.
 function puttText(r) {
   const s = r.putt_split;
   return s ? `1-putts ${s[0]} · 2-putts ${s[1]} · 3-putts ${s[2]}` : "";
@@ -2157,7 +2157,7 @@ function ctpCard(weeks) {
   const holes = ws.flatMap(w => w.ctp.holes.map(h => ({ ...h, week: w.week })));
   return `<section class="card week"><h3>Closest to the pin <span class="sub">${many ? "weeks" : "week"} ${andList(ws.map(w => esc(w.week)))}${prizes.length === 1 ? ` · $${esc(prizes[0])} a hole` : ""}</span></h3>
   <table><thead><tr>${many ? "<th>Week</th>" : ""}<th>Hole</th><th class="l">Closest</th><th>Distance</th></tr></thead><tbody>${holes.map(h =>
-    `<tr${h.player && h.player === state.me ? ` class="mine"` : ""}>${many ? `<td>${esc(h.week)}</td>` : ""}<td>${esc(h.hole)}</td><td class="l">${h.player ? esc(h.player) : '<span class="sub">nobody on the green yet</span>'}</td><td>${units.m && h.yards != null ? feet(h.yards * 3) : h.distance ? esc(h.distance) : ""}</td></tr>`).join("")}
+    `<tr${h.player && h.player === state.me ? ` class="mine"` : ""}>${many ? `<td>${esc(h.week)}</td>` : ""}<td>${esc(h.hole)}</td><td class="l wrap" style="overflow-wrap:anywhere">${h.player ? esc(h.player) : '<span class="sub">nobody on the green yet</span>'}</td><td class="wrap">${units.m && h.yards != null ? feet(h.yards * 3) : h.distance ? esc(h.distance) : ""}</td></tr>`).join("")}
   </tbody></table><p class="sub">Tee shots on the green in league rounds on the sim.</p></section>`;
 }
 // The season's points standings over its final weeks (league.json).
