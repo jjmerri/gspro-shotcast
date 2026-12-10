@@ -88,17 +88,18 @@ screenshot to back them up.
 GSPro's Shift+C has the golfer hurl the club. GSPro logs nothing about it, so the booth watches the
 keyboard instead (Windows only; `commentary.club_throws`, which the web settings can change
 mid-session): Shift+C pressed while GSPro's own window is in front, with no other letter, digit or
-space typed within a second either side, so a capital C typed into a name doesn't count. Presses
-within a couple of seconds are one outburst.
+space typed within a second either side, so a capital C typed into a name doesn't count. GSPro throws
+one club at a time, at most every 5 seconds, so presses closer together than that are one throw.
 
-Only during a live round, on air, and not in practice mode or on the range. A ball still in the air
-is called first; the throw belongs to whoever swung in the last minute, else whoever was set up over
-the ball when it was pressed, else nobody in particular. The live model gets a focused set of facts,
-not the round's whole stat sheet: the throw (how many in a row, and whether it's a repeat this round),
-the last shot and how it ended (the water and out of bounds included; the booth's call on it is in the
-recent lines it already gets) or that this player hasn't struck a ball yet, the hole's par, the round
-score before this hole and the standing. The line waits a few seconds for a quiet booth and is
-dropped if the next ball is struck first.
+Only during a live round, on air, and not in practice mode or on the range, and one line a hole at
+most (every throw still counts toward a player's tally for the round). A ball still in the air is
+called first. The throw belongs to GSPro's active player when it was pressed: the slot its log has up,
+else the player box on screen, else nobody in particular. The live model gets a focused set of facts,
+not the round's whole stat sheet: the throw (and whether it's a repeat this round), that player's last
+shot and how it ended (the water and out of bounds included; the booth's call on it is in the recent
+lines it already gets) or that they haven't struck a ball yet, the hole's par, the round score before
+this hole and the standing. The line waits a few seconds for a quiet booth and is dropped if the next
+ball is struck first.
 
 ## Asides: news, scores and course trivia
 

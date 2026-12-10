@@ -291,9 +291,12 @@ class Engine(HudWatchMixin,
         self._chat_beat = float("-inf")
         self._chat_round: int | None = None           # the round the chat was last open for
         self._throw_watcher = None                    # the Shift+C key watch (Windows, live sources)
-        self._throw_presses: list[float] = []         # club-throw presses not yet called
+        self._throw_presses: list[tuple] = []         # club throws not yet called
+        self._throw_snaps: dict[float, tuple] = {}     # Shift+C down, not yet confirmed -> (GSPro's slot up, setup)
+        self._throw_last_at: float | None = None      # when the last club throw was pressed (monotonic)
+        self._throw_holes: set[tuple[int, int]] = set()   # (round id, hole seq) the booth had a word on a throw
         self._throw_task: asyncio.Task | None = None
-        self._throws: dict[int, dict[str | None, int]] = {}   # round id -> player -> club throws this round
+        self._throws: dict[int, dict[str, int]] = {}   # round id -> GSPro name -> club throws this round
         # The round the "we're live" alert went out for, and whether as a league or tournament one
         # (a tournament is only known after the first shot: the league-only phones hear then).
         self._alerted_live: tuple[int, bool] | None = None

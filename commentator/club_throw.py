@@ -34,13 +34,17 @@ class ThrowFilter:
         self._pending: list[float] = []
         self._typed: list[float] = []   # when another typing key went down, recent ones only
 
-    def feed(self, now: float, held: Iterable[int], gspro_in_front: Callable[[], bool]) -> list[float]:
-        """`held`: the keys down now. `gspro_in_front` is asked only when C goes down with Shift held.
-        Returns the presses confirmed as throws by now (their times)."""
+    def feed(self, now: float, held: Iterable[int], gspro_in_front: Callable[[], bool],
+             on_down: Callable[[float], None] | None = None) -> list[float]:
+        """`held`: the keys down now. `gspro_in_front` is asked only when C goes down with Shift held;
+        `on_down(now)` is told of each such press straight away, before it's confirmed. Returns the
+        presses confirmed as throws by now (their times)."""
         held = frozenset(held)
         for key in held - self._held:
             if key == VK_C and VK_SHIFT in held and gspro_in_front():
                 self._pending.append(now)
+                if on_down is not None:
+                    on_down(now)
             elif key in TYPING_KEYS:
                 self._typed.append(now)
         self._held = held
@@ -68,11 +72,14 @@ def _gspro_in_front(title: str) -> bool:
 
 class ThrowWatcher:
     """Polls the keyboard on a daemon thread and calls `on_throw(at)` (from that thread) for each club
-    throw, `at` being when Shift+C went down (time.monotonic). Does nothing off Windows."""
+    throw, `at` being when Shift+C went down (time.monotonic); `on_down(at)` as it goes down, before
+    it's confirmed. Does nothing off Windows."""
 
-    def __init__(self, window_title: str, on_throw: Callable[[float], None]) -> None:
+    def __init__(self, window_title: str, on_throw: Callable[[float], None],
+                 on_down: Callable[[float], None] | None = None) -> None:
         self.window_title = window_title
         self.on_throw = on_throw
+        self.on_down = on_down
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -99,7 +106,7 @@ class ThrowWatcher:
         while not self._stop.wait(POLL_SECONDS):
             try:
                 held = [k for k in keys if state(k) & 0x8000]
-                for at in filt.feed(time.monotonic(), held, in_front):
+                for at in filt.feed(time.monotonic(), held, in_front, self.on_down):
                     self.on_throw(at)
                 failing = False
             except Exception:
