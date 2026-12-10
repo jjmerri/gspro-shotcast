@@ -47,6 +47,7 @@ from .recap import RecapMixin
 from .asides import AsidesMixin
 from .round_file import RoundFileMixin
 from .chat import ChatMixin
+from .club_throw import ClubThrowMixin
 from .on_air import OnAirMixin
 from .facts import FactsMixin
 from .identity import IdentityMixin
@@ -76,6 +77,7 @@ class Engine(HudWatchMixin,
              AsidesMixin,
              RoundFileMixin,
              ChatMixin,
+             ClubThrowMixin,
              OnAirMixin,
              FactsMixin,
              IdentityMixin,
@@ -288,6 +290,10 @@ class Engine(HudWatchMixin,
         self._chat_live: bool | None = None           # what the table was last told: on air or not
         self._chat_beat = float("-inf")
         self._chat_round: int | None = None           # the round the chat was last open for
+        self._throw_watcher = None                    # the Shift+C key watch (Windows, live sources)
+        self._throw_presses: list[float] = []         # club-throw presses not yet called
+        self._throw_task: asyncio.Task | None = None
+        self._throws: dict[int, dict[str | None, int]] = {}   # round id -> player -> club throws this round
         # The round the "we're live" alert went out for, and whether as a league or tournament one
         # (a tournament is only known after the first shot: the league-only phones hear then).
         self._alerted_live: tuple[int, bool] | None = None
@@ -685,6 +691,7 @@ class Engine(HudWatchMixin,
             asyncio.create_task(self._chat_loop(), name="chat")
         if self.alerts is not None:
             asyncio.create_task(asyncio.to_thread(self.alerts.start, self._alert_topics()), name="alerts-key")
+        self._start_club_throws()
         if self.bookings is not None:
             self._fetch_bookings("startup")
         if self.cfg.publish.enabled and self.cfg.publish.bucket and self.cfg.source.type != "replay":
@@ -781,6 +788,10 @@ class Engine(HudWatchMixin,
                     log.info("Chat: couldn't close the chat: %s", e)
             if self._hud_buffer is not None:
                 self._hud_buffer.stop()
+            if self._throw_watcher is not None:
+                self._throw_watcher.stop()
+            if self._throw_task is not None:
+                self._throw_task.cancel()
 
     async def _pump_source(self) -> None:
         try:

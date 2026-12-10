@@ -672,6 +672,8 @@ class CommentaryConfig(BaseModel):
     # Rounds: an opener when everyone is on the first tee, a wrap-up when the round is done.
     opener: bool = True
     closer: bool = True
+    # A line or two when a player throws their club in GSPro (Shift+C, read from the keyboard: Windows only).
+    club_throws: bool = True
     round_holes: int = 9
     # Tonight's format (scramble, best ball, team sum, alternate shot). Beats the league file's
     # schedule; leave unset to take it from the schedule week whose course GSPro is showing.

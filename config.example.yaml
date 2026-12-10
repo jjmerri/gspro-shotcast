@@ -231,6 +231,9 @@ commentary:
   # layout sets the real count at the end).
   opener: true
   closer: true
+  # Throw your club in GSPro (Shift+C) and the booth gives it a line or two. Read from the
+  # keyboard while GSPro is in front (Windows only); a capital C typed into a name doesn't count.
+  club_throws: true
   round_holes: 9
   # round_format: best ball      # overrides the league file's schedule for tonight
   round_end_idle_seconds: 60
