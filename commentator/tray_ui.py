@@ -431,6 +431,8 @@ CONFIG_FIELDS: list[tuple[str, str, tuple[str, ...], str, str]] = [
     ("Booth", "Calls while the ball is in the air", ("commentary", "in_flight"), "bool", ""),
     ("Booth", "Instant calls when the ball stops", ("commentary", "pre_reactions"), "bool",
      "Written at setup, so routine shots get a call with no wait."),
+    ("Booth", "A word on a thrown club (Shift+C)", ("commentary", "club_throws"), "bool",
+     "When a player throws the club in GSPro during a round."),
     ("Booth", "Chance of a line on an ordinary shot", ("commentary", "routine_comment_rate"), "float", "0 to 1."),
     ("Booth", "Words per line", ("commentary", "max_words_per_line"), "int", ""),
     ("Booth", "Block repeated phrases", ("commentary", "block_repeats"), "bool",

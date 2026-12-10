@@ -4,6 +4,11 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.195
+
+### Booth
+- Throw your club (Shift+C in GSPro) and the booth has something to say about it: the shot that set it off, a repeat offence, or a throw before you've even hit one.
+
 ## 0.1.194
 
 ### Stats page

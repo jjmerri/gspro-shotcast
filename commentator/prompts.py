@@ -556,6 +556,22 @@ def _header(player: str | None, team: str | None, hole: str | None) -> list[str]
     return out
 
 
+def club_throw_prompt(*, player: str | None, hole: str | None, facts: list[str], recent_lines) -> tuple[str, str]:
+    """A player just threw their club in GSPro (Shift+C): the booth catches the temper on camera."""
+    facts_text = "\n".join(_header(player, None, hole) + facts + [clock_fact()])
+    prompt = (
+        "The player just threw a club: the golfer on screen hurled it away in frustration, the way a pro's "
+        "temper gets caught on camera. React to it: one or two lines, the other commentator can pile on. "
+        "Tie it to what set it off - the shot just played, its result, the hole or the round - when the facts "
+        "give one; with no shot struck yet there's nothing to be angry about, so have fun with that (nerves, "
+        "a warm-up swing that got away). A repeat thrower gets ribbed for the habit. Talk about it as the golfer "
+        "throwing the club: never keys, buttons, a game or a simulator. Where the club ended up isn't known: "
+        "a joke about it is fine, as a joke. Playful needling, not a lecture on etiquette."
+        + BREVITY + "\n\nFACTS:\n" + facts_text + _recent_block(recent_lines)
+    )
+    return prompt, facts_text
+
+
 def flight_prompt(*, player, team, hole, facts: list[str], recent_lines, speaker: str, has_image: bool,
                   off_flag: str | None = None) -> tuple[str, str]:
     facts_text = "\n".join(_header(player, team, hole) + facts + [clock_fact()])

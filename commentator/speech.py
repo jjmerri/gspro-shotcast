@@ -761,6 +761,11 @@ class SpeechQueue:
     def is_idle(self) -> bool:
         return self._pending == 0
 
+    @property
+    def generation(self) -> int:
+        """Goes up each time the booth is cut off (an interrupt, going off air or muted, a new swing)."""
+        return self._generation
+
     async def run(self) -> None:
         await asyncio.gather(self._synth_loop(), self._play_loop())
 
