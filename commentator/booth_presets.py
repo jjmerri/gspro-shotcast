@@ -80,17 +80,17 @@ TEXT = [
                    opener=_claude("claude-sonnet-5-5", "low"),
                    closer=_claude("claude-opus-5-5", "low", max_tokens=2000),
                    chat=_claude("claude-sonnet-5-5", "low", max_tokens=700)), _UNSET),
-    Preset("openrouter", "OpenRouter (one key for every model)",
-           "The recommended models, reached through OpenRouter: one account and bill for all the text "
-           "(the voices keep their own key).",
-           ("OPENROUTER_API_KEY",),
-           _models(live=_via("openai/gpt-6-luna", "none", "openai", service_tier="fast", max_tokens=400),
-                   flight=_via("openai/gpt-6-luna", "none", "openai", service_tier="fast", max_tokens=900),
+    Preset("openrouter", "OpenRouter + OpenAI",
+           "Claude, the opener, the sign-off and chat through OpenRouter (one account and bill for those); "
+           "the fast live and flight lines stay on direct OpenAI (through OpenRouter, GPT Luna writes each "
+           "answer twice: about double the cost, and slower).",
+           ("OPENROUTER_API_KEY", "OPENAI_API_KEY"),
+           _models(live=_gpt("gpt-6-luna", "none", "fast", max_tokens=400),
+                   flight=_gpt("gpt-6-luna", "none", "fast", max_tokens=900),
                    preshot=_via("anthropic/claude-haiku-5.5", "low", "anthropic", vision=True, max_tokens=900),
                    opener=_via("openai/gpt-6.2-sol", "low", service_tier="fast"),
                    closer=_via("openai/gpt-6.2-sol", "low", max_tokens=2000),
-                   chat=_via("openai/gpt-6.2-sol", "low", max_tokens=700)),
-           (("llm", "segment"), ("llm", "round"), ("llm", "news"))),
+                   chat=_via("openai/gpt-6.2-sol", "low", max_tokens=700)), _UNSET),
     Preset("ollama", "Ollama (models on this PC, no key)",
            "Free and private, but well below the cloud models in quality and speed, and it needs a strong "
            "GPU beside GSPro. No screenshot read.",

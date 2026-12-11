@@ -292,7 +292,7 @@ def test_a_ready_booth_missing_keys_asks_once_for_each_set(tmp_path, monkeypatch
     monkeypatch.setattr(booth_check, "_anthropic_login", lambda: False)
     app = _tray(tmp_path)
     (tmp_path / "config.yaml").write_text(yaml.safe_dump({**DEFAULT}), encoding="utf-8")
-    app.ui = SimpleNamespace(ok=True, ask=lambda text: app.asked.append(text) or True)
+    app.ui = SimpleNamespace(ok=True, choose=lambda text, choices: app.asked.append(text) or 0)
     tray.Tray.ask_for_keys(app)
     tray.Tray.ask_for_keys(app)
     assert len(app.asked) == 1 and "ANTHROPIC_API_KEY" in app.asked[0] and app.setup == [1]
@@ -300,6 +300,31 @@ def test_a_ready_booth_missing_keys_asks_once_for_each_set(tmp_path, monkeypatch
     del system_env["OPENAI_API_KEY"]
     tray.Tray.ask_for_keys(app)
     assert len(app.asked) == 2
+
+
+@pytest.mark.parametrize("between, restarted", [(False, [1]), (None, [])])
+def test_turning_the_booth_off_from_the_missing_keys_prompt_stops_it_asking(tmp_path, monkeypatch, system_env,
+                                                                         between, restarted):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    system_env.pop("OPENAI_API_KEY", None)
+    monkeypatch.setattr(booth_check, "_anthropic_login", lambda: False)
+    app = _tray(tmp_path, booth=SimpleNamespace(state="running", launched=0.0, proc=None,
+                                                _lock=__import__("threading").RLock()))
+    app.booth.restart = lambda: app.restarted.append(1)
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({**DEFAULT}), encoding="utf-8")
+    app.ui = SimpleNamespace(ok=True, choose=lambda text, choices: app.asked.append(text) or 1)
+    app.outside_booth = lambda: False
+    app.round_in_progress = lambda since=None: between
+    app.commentary_off = lambda: tray.Tray.commentary_off(app)
+    app.restart_if_between_rounds = lambda: tray.Tray.restart_if_between_rounds(app)
+    app.restart_unchanged = lambda proc: tray.Tray.restart_unchanged(app, proc)
+    app._quit_lock, app._stop = __import__("threading").Lock(), __import__("threading").Event()
+    tray.Tray.ask_for_keys(app)
+    assert not app._commentary_on() and app.setup == [] and app.restarted == restarted
+    app._asked_keys = None   # (as after Shotcast restarts)
+    tray.Tray.ask_for_keys(app)
+    assert len(app.asked) == 1
 
 
 def test_an_anthropic_auth_header_counts_as_a_login():
@@ -538,7 +563,8 @@ def test_save_and_test_restarts_only_a_booth_this_tray_started_known_between_rou
     said = lambda since=None: None if since and since > 1e9 else False   # noqa: E731 (written at 1e9)
     tray_ = SimpleNamespace(booth=SimpleNamespace(state=state, launched=launched), round_in_progress=said,
                             outside_booth=lambda: outside,
-                            restart_booth=lambda: calls.append("restart"), info=lambda m: calls.append("info"))
+                            restart_unchanged=lambda proc: calls.append("restart") or True,
+                            info=lambda m: calls.append("info"))
     booth_ui.SetupWizard._restart_then_test(SimpleNamespace(ui=None, tray=tray_))
     assert ("restart" in calls) is restarted
 
@@ -789,3 +815,39 @@ def test_a_restarted_booths_word_counts_not_the_one_before_it(tmp_path):
     (tmp_path / ROUND_STATUS).write_text(json.dumps({"round": False, "updated": time.time() - 5}))
     assert booth_check.round_now(tmp_path) is False
     assert booth_check.round_now(tmp_path, since=time.time() - 2) is None   # (written before it started)
+
+
+def test_the_openrouter_setup_keeps_luna_on_direct_openai():
+    text = booth_presets.apply(yaml.safe_dump({**DEFAULT}), "openrouter", "google")
+    cfg = Config.model_validate(yaml.safe_load(text))
+    assert (cfg.llm.live.provider, cfg.flight_llm.provider, cfg.preshot_llm.provider) == ("openai", "openai", "openrouter")
+    assert booth_presets.keys("openrouter", "google") == ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "GOOGLE_TTS_API_KEY"]
+
+
+@pytest.mark.parametrize("quitting, replaced, restarted", [
+    (False, False, [1]), (True, False, []), (False, True, [])])
+def test_a_booth_is_not_restarted_once_quit_began_or_it_changed_while_checked(tmp_path, quitting, replaced,
+                                                                            restarted):
+    import threading
+
+    app = _tray(tmp_path, booth=SimpleNamespace(state="running", launched=0.0, proc=object(), _lock=threading.RLock()))
+    app.booth.restart = lambda: app.restarted.append(1)
+    app._quit_lock, app._stop = threading.Lock(), threading.Event()
+    app.round_in_progress = lambda since=None: False
+    app.restart_unchanged = lambda proc: tray.Tray.restart_unchanged(app, proc)
+
+    def outside():   # (the slow Windows check, during which Quit or a restart can happen)
+        if quitting:
+            app._stop.set()
+        if replaced:
+            app.booth.proc = object()
+        return False
+    app.outside_booth = outside
+    assert tray.Tray.restart_if_between_rounds(app) is bool(restarted)
+    assert app.restarted == restarted
+
+
+@pytest.mark.parametrize("text", [p.id for p in booth_presets.TEXT])
+def test_the_setup_reopens_on_the_text_setup_saved(text):
+    cfg = Config.model_validate(yaml.safe_load(booth_presets.apply(yaml.safe_dump({**DEFAULT}), text, "openai")))
+    assert booth_ui.current_text(cfg) == text

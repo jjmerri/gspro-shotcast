@@ -703,6 +703,30 @@ class Tray:
                 subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
         self.booth.restart()
 
+    def restart_if_between_rounds(self) -> bool:
+        """The tray's own booth restarted, when it's known to be between rounds and no other booth runs
+        (whose status could be the one saying so); not once Quit has begun, nor if the booth changed
+        while that was checked (the outside check can take seconds). Whether it restarted."""
+        booth = getattr(self, "booth", None)
+        proc = getattr(booth, "proc", None)
+        if getattr(booth, "state", None) not in ("starting", "running") or self.outside_booth() is not False \
+                or self.round_in_progress(since=getattr(booth, "launched", None)) is not False:
+            return False
+        return self.restart_unchanged(proc)
+
+    def restart_unchanged(self, proc) -> bool:
+        """The booth restarted if it's still the process `proc` that was checked, and Quit hasn't begun
+        (held against Quit, so a booth isn't started after it stopped this one). Whether it restarted."""
+        if why := self.reread_env():   # (a booth started now couldn't read it either: keep this one)
+            self.info(f"The booth wasn't restarted: {why}")
+            return False
+        booth = self.booth
+        with self._quit_lock, booth._lock:   # (the booth's own: a restart or crash can't swap it meanwhile)
+            if self._stop.is_set() or booth.proc is not proc or booth.state not in ("starting", "running"):
+                return False
+            booth.restart()
+            return True
+
     def toggle_commentary(self, *_) -> None:
         if self.web_settings() is not None:   # (paired: set on the website, config.yaml's doesn't count)
             url = web_booth_url(self.cloud)
@@ -751,9 +775,25 @@ class Tray:
         self._asked_keys = asked
         from .booth_check import describe
 
-        if self.ui.ask(f"The AI booth is on but can't talk yet: it's missing {describe(gaps)}.\n\n"
-                       "It records shots until then. Set up the AI booth now?"):
+        choice = self.ui.choose(f"The AI booth is on but can't talk yet: it's missing {describe(gaps)}.\n\n"
+                                "It records shots until then. Set it up now, or turn it off to just record "
+                                "shots (turn it back on from this tray any time).",
+                                ["Set up the AI booth", "Turn the AI booth off", "Not now"])
+        if choice == 0:
             self.setup_booth()
+        elif choice == 1:
+            self.commentary_off()
+
+    def commentary_off(self) -> None:
+        """The AI booth turned off in config.yaml (it was on without its keys, so the booth only records
+        shots either way); the booth restarts to drop its warning when it's known to be between rounds."""
+        from .tray_ui import SETTINGS_LOCK, write_atomic
+
+        path = self.home / "config.yaml"
+        with SETTINGS_LOCK:
+            write_atomic(path, set_commentary(path.read_text(encoding="utf-8"), False))
+        self.settings_saved()
+        self.restart_if_between_rounds()
 
     def setup_booth(self, *_) -> None:
         if self.ui is not None and self.ui.ok:

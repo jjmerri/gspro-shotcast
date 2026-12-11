@@ -552,6 +552,7 @@ class SetupWizard:
     def _restart_then_test(self) -> None:
         booth = getattr(self.tray, "booth", None)
         state = getattr(booth, "state", None)
+        proc = getattr(booth, "proc", None)   # (the booth checked below: only it is restarted)
         if state in ("stopped", "crashed"):   # (nothing running to interrupt or restart: the test runs here)
             open_test(self.ui, self.tray, fresh=True)
         elif state == "other":   # (a booth this tray didn't start: not one for it to stop unasked)
@@ -565,8 +566,8 @@ class SetupWizard:
                              "booth, then Test the booth, between rounds.")
         # (known, from the booth running now, to be between rounds: nothing to interrupt)
         elif self.tray.round_in_progress(since=getattr(booth, "launched", None)) is False:
-            self.tray.restart_booth()
-            open_test(self.ui, self.tray, fresh=True)
+            if self.tray.restart_unchanged(proc):   # (not once Quit has begun, nor a booth since changed)
+                open_test(self.ui, self.tray, fresh=True)
         else:
             self.tray.info("Saved. A round may be in progress, so the booth takes the new setup when it next "
                            "restarts: choose Restart the booth, then Test the booth, between rounds.")
@@ -606,7 +607,7 @@ def current_text(cfg) -> str:
         return "openai"
     if providers <= {"anthropic"} and providers:
         return "anthropic"
-    if providers == {"openrouter"}:
+    if "openrouter" in providers and providers <= {"openrouter", "openai"}:   # (Luna kept on OpenAI, or not)
         return "openrouter"
     if providers == {"ollama"}:
         return "ollama"

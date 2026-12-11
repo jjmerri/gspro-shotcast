@@ -249,9 +249,10 @@ beyond that is supported on paper but not yet run live:
    - **Check the screen read...**: start GSPro, get to a hole, choose this and bring GSPro to the
      front. Every line should say OK (see [Checking the screen read](docs/setup.md#checking-the-screen-read)).
    - **Turn the AI booth on**: the first time, opens **Set up the AI booth...**, which asks which
-     models and voices to use (OpenAI + Anthropic, the default; OpenAI or Claude alone; OpenRouter;
+     models and voices to use (OpenAI + Anthropic, the default; OpenAI or Claude alone; OpenRouter with OpenAI;
      or ones on the PC), takes just the keys that setup needs (each with a **Check**, and links to
-     make one and add credit), then tests it. A booth that's on but missing a key says which.
+     make one and add credit), then tests it. A booth that's on but missing a key says which, and offers the setup or
+     to turn the AI booth off.
    - **Test the booth...**: tries each model once and has both commentators say a line through
      the speakers, with what to do about anything that fails (a key turned down, an account with
      no credit, the wrong sound output). Run it between rounds.

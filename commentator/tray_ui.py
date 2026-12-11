@@ -203,6 +203,51 @@ class Ui:
         done.wait()
         return bool(answer and answer[0])
 
+    def choose(self, text: str, choices: list[str], title: str = TITLE) -> int | None:
+        """`text` with a button for each of `choices`, waiting for one (call it from any thread but Tk's):
+        its index, None for the window closed (or no windows)."""
+        if not self.ok:
+            self._fallback(text)
+            return None
+        done, answer = threading.Event(), []
+
+        def finish(value: int | None, w) -> None:
+            if not done.is_set():
+                answer.append(value)
+                done.set()
+                w.destroy()
+
+        def show():
+            import tkinter as tk
+            from tkinter import ttk
+
+            w = tk.Toplevel(self.root)
+            w.title(title)
+            w.attributes("-topmost", True)
+            w.protocol("WM_DELETE_WINDOW", lambda: finish(None, w))
+            f = ttk.Frame(w, padding=self.px(14))
+            f.pack(fill="both", expand=True)
+            ttk.Label(f, text=text, wraplength=self.px(420), justify="left").pack(anchor="w")
+            bar = ttk.Frame(f)
+            bar.pack(fill="x", pady=(self.px(12), 0))
+            for i, choice in reversed(list(enumerate(choices))):
+                ttk.Button(bar, text=choice, command=lambda i=i: finish(i, w)).pack(side="right", padx=(self.px(6), 0))
+            w.update_idletasks()
+            w.geometry(f"+{max(0, (w.winfo_screenwidth() - w.winfo_reqwidth()) // 2)}"
+                       f"+{max(0, (w.winfo_screenheight() - w.winfo_reqheight()) // 3)}")
+            w.focus_force()
+            w.after(1500, lambda: w.winfo_exists() and w.attributes("-topmost", False))
+
+        def go_safely():
+            try:
+                show()
+            except Exception:
+                done.set()
+                raise
+        self.call(go_safely)
+        done.wait()
+        return answer[0] if answer else None
+
     def describe(self, text: str, go: str, title: str = TITLE) -> str | None:
         """`text` over a box to type into, waiting for it (call it from any thread but Tk's): what was
         typed (blank is fine) once `go` is pressed, None for Cancel or the window closed. Without

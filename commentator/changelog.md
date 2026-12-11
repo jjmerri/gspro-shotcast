@@ -9,7 +9,7 @@ stats page and in the app; "Booth" items only in the app. Plain words, one line 
 ### Booth
 - New in the tray menu: Set up the AI booth walks you through choosing the models and voices, asks for just the keys they need (with a Check and where to get each), then tests it.
 - Test the booth has each model answer and both commentators speak through your speakers, and says in plain words what to fix when something fails.
-- A booth that's on but missing an API key now says which ones, all at once, and offers to set it up.
+- A booth that's on but missing an API key now says which ones, all at once, and offers to set it up or turn the AI booth off (so a booth left on without keys doesn't ask again at every start).
 
 ## 0.1.196
 

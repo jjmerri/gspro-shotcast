@@ -178,7 +178,7 @@ real cost.
 
 Four setups, from best to cheapest. Each is a few `provider`/`model` lines in `config.yaml`, so
 you can start with one and switch later. The tray's **Set up the AI booth...** writes them for you
-(the default, OpenAI only, Claude only, OpenRouter or Ollama for the text; OpenAI, Google, Azure
+(the default, OpenAI only, Claude only, OpenRouter with OpenAI, or Ollama for the text; OpenAI, Google, Azure
 or, from source, Kokoro for the voices), keeping the old `config.yaml` as `config.before-setup.yaml.bak`,
 and **Test the booth...** checks the result end to end.
 
@@ -197,7 +197,9 @@ false}` to keep a Claude model on Anthropic's own servers; `require_parameters: 
 that can't do strict JSON output). `effort` goes out as OpenRouter's `reasoning.effort`;
 `service_tier` only when set. Usage rows record what OpenRouter billed (with your own provider key
 in OpenRouter, its fee plus what the provider charged). OpenAI models there sometimes run on past
-their JSON reply; the client keeps just the first JSON value. It doesn't cover the voices (OpenAI,
+their JSON reply; the client keeps just the first JSON value. Keep `gpt-6-luna` (live, flight) on
+direct OpenAI: at `effort: none` it writes each answer twice through OpenRouter, so those calls cost
+about double and run ~0.3 s slower (the block in `config.example.yaml` keeps them there). It doesn't cover the voices (OpenAI,
 Google and Azure keep their own keys). The Jev minimap read can go through OpenRouter's System One
 API too: `minimap.via: openrouter` uses `OPENROUTER_API_KEY` instead of `TYPESAFE_API_KEY`, and
 a `jev-preview` box model is asked as `jev-latest` there (OpenRouter has no `jev-preview`).
