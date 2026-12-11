@@ -244,7 +244,7 @@ beyond that is supported on paper but not yet run live:
    SHA-256 next to it. The installer finds GSPro (usually `C:\GSProV1`)
    and asks for its folder if it can't.
 2. Shotcast starts in the **tray** (the golf ball by the clock; it may be under the ^ arrow) and,
-   unless you untick it, every time Windows starts. It records every shot and round without any
+   unless you untick **Options → Start with Windows** in its menu, every time Windows starts. It records every shot and round without any
    API keys. Click the icon for the **stats page**; right-click it for the menu:
    - **Check the screen read...**: start GSPro, get to a hole, choose this and bring GSPro to the
      front. Every line should say OK (see [Checking the screen read](docs/setup.md#checking-the-screen-read)).
@@ -255,7 +255,8 @@ beyond that is supported on paper but not yet run live:
      to turn the AI booth off.
    - **Test the booth...**: tries each model once and has both commentators say a line through
      the speakers, with what to do about anything that fails (a key turned down, an account with
-     no credit, the wrong sound output). Run it between rounds.
+     no credit, the wrong sound output). Run it between rounds (or `shotcast test-booth` from **More →
+     Command prompt**).
    - **Settings...**: every feature setting. The booth (what it calls, voices, the ON AIR badge),
      asides (news, weather, scores, course trivia), the live chat, API keys (each with a **Check**),
      the GSPro folder and shot source, the league, sharing and backups, the live stream and videos,
@@ -280,18 +281,21 @@ beyond that is supported on paper but not yet run live:
      Shotcast support and gives you a short code to pass on instead of the file (reports sent are
      deleted after two weeks).
    - **Warnings** (when there are any), **Restart the booth**, **Back up now** (the menu shows the
-     last backup),
-     **Check for updates** / **Restart to update**, **Check for updates automatically**,
-     **Install updates automatically**, **Start with Windows**, **Notify when the booth is ready**, **What's new**, **About Shotcast**, **Quit** (it asks first).
+     last backup), **Check for updates** / **Restart to update**, **What's new**, **About Shotcast**, **Quit** (it asks first).
+   - **Options**: the switches you set once: **Check for updates automatically**, **Install updates
+     automatically**, **Start with Windows** and **Notify when the booth is ready**.
+
+   The menu keeps the AI booth's items together (restart, turn on or off, test, set up), then the
+   live stream, the screen check, backups and problem reports, then **Settings...** and **More**.
 
    The icon's light is grey while the booth starts (a few seconds; a notification says when it's
-   ready, with any warnings, unless you untick **Notify when the booth is ready** in the menu), then green when everything's fine, orange with warnings, red when
-   the booth isn't running. Updates are checked every few hours (unless you untick it; see the
+   ready, with any warnings, unless you untick **Options → Notify when the booth is ready** in the menu), then green when everything's fine, orange with warnings, red when
+   the booth isn't running. Updates are checked every few hours (unless you untick it under **Options**; see the
    [privacy policy](PRIVACY.md)), downloaded and offered in the menu. A downloaded update installs
    itself when Shotcast next starts (before the booth does), or once GSPro's been closed for 30
    minutes, or GSPro's open but nobody's hit a shot for 30 minutes (then a window counts down a
    minute first, with **Postpone** to wait another 30); always with no round on and the stream off
-   air, never mid-round. Untick **Install updates
+   air, never mid-round. Untick **Options → Install updates
    automatically** to only update from the menu. One that didn't take isn't tried by itself again. An update that changes the season database's format first copies it to
    `pre-update-*.db.gz` in the backup folder (the last three are kept; `shotcast restore` puts one
    back for going back to the earlier version), and the booth doesn't start if that copy can't be

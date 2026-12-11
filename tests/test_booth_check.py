@@ -851,3 +851,35 @@ def test_a_booth_is_not_restarted_once_quit_began_or_it_changed_while_checked(tm
 def test_the_setup_reopens_on_the_text_setup_saved(text):
     cfg = Config.model_validate(yaml.safe_load(booth_presets.apply(yaml.safe_dump({**DEFAULT}), text, "openai")))
     assert booth_ui.current_text(cfg) == text
+
+
+def test_the_tray_menu_keeps_the_booth_items_together_and_the_switches_in_options(monkeypatch):
+    import sys
+    import types
+
+    def item(text, action=None, *a, **kw):
+        return (text, action.items if isinstance(action, Menu) else None)
+
+    class Menu:
+        SEPARATOR = ("---", None)
+
+        def __init__(self, *items):
+            self.items = list(items)
+
+    class App:
+        cloud, version = None, "1"
+
+        def __getattr__(self, name):
+            return lambda *a: name
+
+    monkeypatch.setitem(sys.modules, "pystray", types.SimpleNamespace(MenuItem=item, Menu=Menu))
+    top = tray.Tray.menu(App()).items
+    texts = [t if isinstance(t, str) else "(changes)" for t, _ in top]
+    i = texts.index("Restart the booth")
+    assert texts[i - 1] == texts[i + 4] == "---"
+    assert texts[i + 2:i + 4] == ["Test the booth...", "Set up the AI booth..."]
+    options = dict(top)["Options"]
+    assert [t for t, _ in options] == ["Check for updates automatically",
+                                       "Install updates automatically (as Shotcast starts, or when nobody's playing)",
+                                       "Start with Windows", "Notify when the booth is ready"]
+    assert not set(texts) & {t for t, _ in options}
