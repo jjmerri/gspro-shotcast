@@ -8,6 +8,7 @@ stats page and in the app; "Booth" items only in the app. Plain words, one line 
 
 ### Stats page
 - Yards or meters and mph or km/h are now set for the whole league in Shotcast's settings, instead of in a menu at the top of the stats page.
+- The player menu at the top of the stats page is gone. To see just one player's rounds and records, use **Show only** on their player page, or bookmark that link; tap the × by their name at the top to see everyone again.
 
 ## 0.1.195
 

@@ -400,10 +400,12 @@ and the Watch tab a list of them; the lines play from the **▶ Play recap** tap
 and the booking type), when [bookings](leagues.md) are on (`booking.schedule_days`, 0 for none);
 the booth refreshes it every 30 minutes while it runs.
 
-The **player picker** at the top (Everyone, or one name) narrows every tab to that player:
+A player's page has **Show only <name> on every tab**, which narrows every tab to that player:
 their numbers and rounds on Home, their row and page on Players, them on the left of Head-to-head, only rounds they played in (team rounds
 too), their own hole-by-hole averages on Courses next to everyone's, only nights
-they were on air, and their own records and highlights. The browser remembers the pick. The
+they were on air, and their own records and highlights. It's the link's `player=`, so it lasts as long as the
+link is followed (nothing is remembered on the device); a **<name> only ×** chip at the top says so, and its
+× goes back to everyone. The
 address bar holds the view (tab, player, league/tournament/practice, round and hole, course,
 head-to-head pair or broadcast), so **Share link** opens exactly that view.
 A share button opens the phone's share sheet or copies the link on a computer. A shot's share
@@ -411,8 +413,8 @@ button links to its video when available. A round link like `#round?id=45&hole=3
 hole's replay (older `#rounds?round=45` and `#players?show=Ann` links still work). Back and Forward
 move between the views opened, back to where the page was scrolled. While a round's stream is still kept (a week), its rounds, holes and shots also get
 **▶ Watch**, which opens **Round replays** about a second before that swing (the back button returns).
-A player can bookmark `#home?player=Their+Name`. Rounds that ended since this browser's last visit are tagged
-**new**, with a count in the header. On a phone, the sections are one row that swipes sideways and stays at the top of the screen, Rounds keeps the score next to the player, and wide tables scroll sideways. The All/League/Tournament/Practice and player pickers show only on the tabs they narrow: Booth covers every session and player, Broadcasts every session, and a round's page is that round whoever's picked. Tapping a course scrolls to its hole-by-hole.
+A player can bookmark `#home?player=Their+Name` (a league's site can link it, too) to open the page narrowed to them. Rounds that ended since this browser's last visit are tagged
+**new**, with a count in the header. On a phone, the sections are one row that swipes sideways and stays at the top of the screen, Rounds keeps the score next to the player, and wide tables scroll sideways. The All/League/Tournament/Practice picker and the one-player chip show only on the tabs they narrow: Booth covers every session and player, Broadcasts every session, and a round's page is that round whoever's picked. Tapping a course scrolls to its hole-by-hole.
 
 Strokes gained is measured against an approximate PGA Tour baseline (Broadie-style expected
 strokes by lie and distance), so negative numbers are normal; it's for comparing players and

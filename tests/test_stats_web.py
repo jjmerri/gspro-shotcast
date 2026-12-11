@@ -756,6 +756,33 @@ def test_the_pages_units_show_yards_or_metres_and_mph_or_kmh_as_the_league_set()
     assert run("m,mph")[0:11:10] == ["139 m", "101 mph"] and run("yd,kmh")[0:11:10] == ["152 yd", "163 km/h"]
 
 
+def test_one_player_comes_only_from_the_link_and_the_header_chip_says_so():
+    import re
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("needs node")
+    page = (Path(__file__).parent.parent / "commentator" / "stats_web.html").read_text(encoding="utf-8")
+    assert 'id="me"' not in page and "shotcast.me" not in page   # no picker, nothing remembered
+    fns = "".join(re.search(rf"\nfunction {f}\(.*?\n}}\n", page, re.S).group(0) for f in ("applyHash", "showMe"))
+    script = """const store = { get: k => ({ "shotcast.me": "Ann" })[k] ?? null, set() {} };
+      const VIEWS = { home: 1, player: 1 }, PERIODS = [], state = { versus: [null, null] }, location = { hash: "" };
+      const chip = { hidden: true }, $ = () => chip, esc = s => String(s).replace(/&/g, "&amp;");
+      """ + fns + """
+      const out = [];
+      applyHash(); showMe(true); out.push([state.me, chip.hidden]);
+      location.hash = "#home?player=Bo%26Co"; applyHash(); showMe(true); out.push([state.me, chip.hidden, chip.innerHTML]);
+      showMe(false); out.push(chip.hidden);
+      location.hash = "#home"; applyHash(); showMe(true); out.push([state.me, chip.hidden]);
+      console.log(JSON.stringify(out));"""
+    got = json.loads(subprocess.run([node], input=script, capture_output=True, encoding="utf-8", check=True).stdout)
+    # A device's old pick is ignored; a link's player= narrows the page (the chip on the tabs it narrows), until it's left.
+    assert got == [["", True], ["Bo&Co", False, 'Bo&amp;Co only<b aria-hidden="true">×</b>'], True, ["", True]]
+
+
 def test_the_pages_handicap_toggle_swaps_in_the_index_without_mulligans():
     import re
     import shutil

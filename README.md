@@ -68,8 +68,8 @@ HUD are read too: the layout is detected per player, shot by shot.
 
 **Share it with your league.** The booth can publish the stats page as a password-protected
 website (your own AWS account: S3 behind CloudFront, pennies a month or free) and update it on its
-own after every round. Each player can pick themselves to see just their rounds and records,
-and send a link to a round, a hole replay, or a record shot on video. It can live on your own domain if you have
+own after every round. A player can narrow the page to themselves (from their player page, or a bookmarked link) to see
+just their rounds and records, and send a link to a round, a hole replay, or a record shot on video. It can live on your own domain if you have
 one. Setup is one CloudFormation stack; see
 [Sharing the stats page](docs/tracking.md#sharing-the-stats-page).
 
