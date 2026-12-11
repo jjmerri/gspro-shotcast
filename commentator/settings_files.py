@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import os
 import re
 from typing import Any
 
@@ -93,7 +94,8 @@ def _child_indent(lines: list[str], i: int, end: int) -> int:
 
 
 def set_yaml(text: str, keys: tuple[str, ...] | str, value: Any) -> str:
-    """Set a scalar or a list of scalars at `keys` (e.g. ("source", "connector_log")) in YAML text,
+    """Set a scalar, a list of scalars or a mapping (written on one line, as config.yaml's models are)
+    at `keys` (e.g. ("source", "connector_log")) in YAML text,
     keeping every other line, comment and spacing as it is. Missing keys are added at the end of
     their block. Raises ValueError if the result wouldn't read back as `value`."""
     keys = (keys,) if isinstance(keys, str) else tuple(keys)
@@ -167,6 +169,8 @@ def _value_lines(pad: str, key: str, value: Any, tail: str, nl: str, item_indent
             return head
         gap = column - len(head) if column is not None else 0
         return head + " " * max(gap, 2 if column is not None else 1) + tail.lstrip(" \t")
+    if isinstance(value, dict):
+        return [with_tail(f"{pad}{key}: {_flow(value)}") + nl]
     if isinstance(value, (list, tuple)):
         items = " " * (item_indent if item_indent is not None else len(pad) + 2)
         if not value:
@@ -176,14 +180,75 @@ def _value_lines(pad: str, key: str, value: Any, tail: str, nl: str, item_indent
     return [with_tail(f"{pad}{key}:{' ' + v if v else ''}") + nl]
 
 
+def _flow(value: Any) -> str:
+    """A mapping or list on one line, as config.yaml writes the models: {provider: openai, model: x}."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{k}: {_flow(v)}" for k, v in value.items()) + "}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_flow(v) for v in value) + "]"
+    return _scalar(value) or "null"
+
+
+def remove_yaml(text: str, keys: tuple[str, ...]) -> str:
+    """Take the key at `keys` (and its value's lines) out of YAML text, keeping every other line and
+    comment. Nothing to do when it isn't there. Raises ValueError if the result wouldn't read back
+    as the same document without it."""
+    bom = "\ufeff" if text.startswith("\ufeff") else ""
+    text = text[len(bom):]
+    try:
+        before = yaml.safe_load(text) or {}
+    except yaml.YAMLError as e:
+        raise ValueError(f"the file doesn't read as YAML: {e}") from e
+    lines = text.splitlines(keepends=True)
+    start, end, indent = 0, len(lines), 0
+    for depth, key in enumerate(keys):
+        i = _find(lines, start, end, indent, key)
+        if i is None:
+            node = before
+            for k in keys:   # (there, but written some way not found here: a quoted key, a flow mapping)
+                if not isinstance(node, dict) or k not in node:
+                    return bom + text
+                node = node[k]
+            raise ValueError(f"couldn't find {'.'.join(keys)} to remove from this file; edit it by hand")
+        if depth < len(keys) - 1:
+            if _split_value(lines[i][_indent(lines[i]) + len(key) + 1:])[0]:
+                raise ValueError(f"{'.'.join(keys[:depth + 1])} is written on one line; edit it by hand")
+            start, end = i + 1, _block_end(lines, i)
+            indent = _child_indent(lines, i, end)
+            continue
+        stop = _block_end(lines, i)
+        lines[i:stop] = [ln for ln in lines[i + 1:stop] if not _is_content(ln)]
+    out = "".join(lines)
+    expected = copy.deepcopy(before) if isinstance(before, dict) else {}
+    node = expected
+    for k in keys[:-1]:
+        node = node[k]
+    node.pop(keys[-1], None)
+    try:
+        after = yaml.safe_load(out) or {}
+    except yaml.YAMLError as e:
+        raise ValueError(f"couldn't remove {'.'.join(keys)}: {e}") from e
+    node, want = after, expected
+    for k in keys[:-1]:   # a block left with nothing in it reads back as null: the same here
+        if not isinstance(node, dict):
+            break
+        if node.get(k) is None and want.get(k) == {}:
+            node[k] = {}
+        node, want = node.get(k), want.get(k)
+    if after != expected:
+        raise ValueError(f"couldn't remove {'.'.join(keys)} from this file; edit it by hand")
+    return bom + out
+
+
 def set_commentary(config_text: str, enabled: bool) -> str:
     """Flip `commentary: enabled:` in config.yaml's text, keeping its comments."""
     return set_yaml(config_text, ("commentary", "enabled"), bool(enabled))
 
 
 def _env_line(key: str) -> re.Pattern:
-    # As commentator/dotenv.py reads it: spaces around the key, a byte-order mark on the first line.
-    return re.compile(rf"^\ufeff?[ \t]*{re.escape(key)}[ \t]*=(.*)$", re.M)
+    # As commentator/dotenv.py reads it: spaces around the key, a byte-order mark on the first line,
+    # and on Windows any case (its environment names aren't case-sensitive).
+    return re.compile(rf"^\ufeff?[ \t]*{re.escape(key)}[ \t]*=(.*)$", re.M | (re.I if os.name == "nt" else 0))
 
 
 def env_value(env_text: str, key: str) -> str:

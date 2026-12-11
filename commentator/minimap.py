@@ -1206,13 +1206,17 @@ class JevMinimap:
             return f"{key} isn't set"
         return None
 
+    @staticmethod
+    def sent_model(via: str, model: str) -> str:
+        """The model a request names: OpenRouter has no jev-preview, so it's sent as jev-latest there."""
+        return "jev-latest" if via == "openrouter" and model == "jev-preview" else model
+
     async def _ask(self, model: str, state: dict, questions: dict):
         started = time.perf_counter()
         extra = {}
+        model = self.sent_model(self.cfg.via, model)
         if self.cfg.via == "openrouter":
             extra = {"extra_body": {"assets": _inline_assets(state)}}
-            if model == "jev-preview":
-                model = "jev-latest"
         resp = await self._client.system_one(state=state, questions=questions, model=model,
                                              extra_headers=IMAGES_HEADER, **extra)
         if self.usage is not None:

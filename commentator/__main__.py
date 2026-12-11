@@ -84,7 +84,9 @@ def _build_engine(cfg: Config):
             if cfg.commentary.enabled:
                 logging.getLogger("commentator").warning(
                     "Commentary is on but its clients can't be built (%s): recording only", exc)
-                return _build_recording_engine(cfg, unavailable=str(exc))
+                from .booth_check import unavailable_reason
+
+                return _build_recording_engine(cfg, unavailable=unavailable_reason(cfg, exc))
             logging.getLogger("commentator").warning(
                 "Commentary clients unavailable (%s): recording only, the ON AIR overlay is off", exc)
             cfg.overlay.enabled = False
@@ -713,19 +715,12 @@ async def cmd_check(cfg: Config, args) -> None:
         print(f"League: {league.name}, {len(league.players)} players ({cfg.league_file})")
     else:
         print("League: none set (fine: every round is practice, players go by their GSPro names)")
+    from .booth_check import model_groups
+
     # Every model the booth can call, each tried once (roles sharing a model share the call).
-    roles = {"live": cfg.llm.live, "segment": cfg.segment_llm, "flight": cfg.flight_llm,
-             "preshot": cfg.preshot_llm, "opener": cfg.opener_llm, "closer": cfg.closer_llm,
-             **({"news": cfg.news_llm} if cfg.asides_on else {}),
-             **({"chat": cfg.llm.chat} if cfg.chat.enabled else {})}
-    by_model: dict[tuple, tuple[list[str], object]] = {}
-    for role, llm_cfg in roles.items():
-        # Effort, tier and OpenRouter routing (which hosts may serve it) can each be refused: test each mix.
-        route = json.dumps(llm_cfg.openrouter, sort_keys=True) if llm_cfg.openrouter else None
-        key = (llm_cfg.provider, llm_cfg.model, llm_cfg.base_url, llm_cfg.effort, llm_cfg.service_tier, route)
-        by_model.setdefault(key, ([], llm_cfg))[0].append(role)
     failed = False
-    for (provider, model, *_), (names, llm_cfg) in by_model.items():
+    for llm_cfg, names in model_groups(cfg):
+        provider, model = llm_cfg.provider, llm_cfg.model
         label = f"{'/'.join(names)}: {provider}:{model}"
         try:
             llm = build_llm(llm_cfg)
@@ -747,6 +742,33 @@ async def cmd_check(cfg: Config, args) -> None:
             print(f"{label} FAILED: {type(e).__name__}: {str(e)[:300]}")
     if failed:
         sys.exit("Some models failed; check the API keys in .env and the model names in config.yaml.")
+
+
+async def cmd_test_booth(cfg: Config, args) -> None:
+    """The tray's Test the booth, in the terminal: keys, each model, then each voice out loud. Paired
+    with Shotcast Cloud, its models and voices are the cloud's: just the speakers, with a chime."""
+    from . import booth_check, cloud
+
+    paired = cloud.startup is not None
+    if booth_check.round_now(cfg.log_dir):
+        sys.exit("A round is in progress: test the booth between rounds, so the test lines don't talk over it.")
+    gaps = [] if paired else booth_check.missing(cfg)
+    for n in gaps:
+        print(f"Missing {n.key} ({n.name}), for {', '.join(n.uses)}"
+              f"{'' if n.required else ' (optional)'}: {booth_check.KEY_URLS.get(n.key, '')}")
+
+    def report(r: booth_check.Result) -> None:
+        mark = {True: "OK  ", False: "FAIL", None: "NOTE"}[r.ok]
+        print(f"{mark} {r.title}: {r.detail}" + (f"\n       {r.url}" if r.url else ""), flush=True)
+    results = await booth_check.test(cfg, report, paired=paired)
+    if any(r.ok is False for r in results):
+        sys.exit("The booth isn't ready: fix the FAIL lines above, then test again.")
+    if any(r.extra.get("interrupted") for r in results):
+        sys.exit("The test stopped for a round: test the booth again between rounds.")
+    if any(r.extra.get("spoke") for r in results):
+        print("The booth is ready. If you didn't hear both commentators: " + booth_check.NOT_HEARD)
+    else:
+        print("The speakers played a chime. If you didn't hear it: " + booth_check.NOT_HEARD)
 
 
 async def cmd_eval(cfg: Config, args) -> None:
@@ -991,7 +1013,7 @@ def _load_env(config: str, profile: bool = False) -> None:
 
     loaded: list[str] = []
     beside_code = dotenv.CODE_ENV
-    beside_config = Path(config).resolve().parent / ".env"
+    beside_config = dotenv.beside_config(config)
     if profile:   # (only the AI and voice keys a profile keeps, whatever else is in the file)
         from .cloud import load_profile_env
 
@@ -1174,6 +1196,8 @@ def main() -> None:
     p.add_argument("--headline", type=int, help="Use the Nth fetched headline (default: random)")
 
     sub.add_parser("check", help="Check the league file and that the models respond")
+    sub.add_parser("test-booth", help="Test the AI booth end to end: the API keys it needs, each model, "
+                   "and both commentators' voices through the speakers")
 
     p = sub.add_parser("eval", help="Measure invented claims over repeated replays")
     p.add_argument("--replay", default="data/sample_shots.jsonl")
@@ -1317,7 +1341,7 @@ def _main(parser, args, prof) -> None:
 
     handlers = {
         "run": cmd_run, "sniff": cmd_sniff, "calibrate": cmd_calibrate, "ocr-test": cmd_ocr_test, "screen-check": cmd_screen_check, "fixture": cmd_fixture, "notify-test": cmd_notify_test,
-        "say": cmd_say, "banter": cmd_banter, "check": cmd_check, "eval": cmd_eval, "stats": cmd_stats,
+        "say": cmd_say, "banter": cmd_banter, "check": cmd_check, "test-booth": cmd_test_booth, "eval": cmd_eval, "stats": cmd_stats,
         "stats-web": cmd_stats_web,
         "publish": cmd_publish, "backup": cmd_backup, "report": cmd_report, "fetch-report": cmd_fetch_report, "restore": cmd_restore, "backfill-log": cmd_backfill_log, "snap-minimap": cmd_snap_minimap,
         "review": cmd_review,

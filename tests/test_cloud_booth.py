@@ -874,7 +874,9 @@ def test_paired_commentary_uses_only_the_profiles_anthropic_key(api, monkeypatch
     made = []
     fake = types.ModuleType("anthropic")
     fake.BadRequestError = type("BadRequestError", (Exception,), {})
-    fake.AsyncAnthropic = lambda **kw: made.append(kw) or object()
+    login = {"credentials": "an ant auth login"}
+    fake.AsyncAnthropic = lambda **kw: made.append(kw) or types.SimpleNamespace(
+        api_key=kw.get("api_key"), auth_token=None, credentials=login["credentials"])
     monkeypatch.setitem(sys.modules, "anthropic", fake)
     monkeypatch.delitem(sys.modules, "commentator.llm.anthropic_client", raising=False)
     client = importlib.import_module("commentator.llm.anthropic_client")
@@ -882,6 +884,12 @@ def test_paired_commentary_uses_only_the_profiles_anthropic_key(api, monkeypatch
         monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
         client.AnthropicClient(LLMConfig())
         assert "api_key" not in made[-1]    # unpaired: the SDK finds the key itself, as before
+        login["credentials"] = None
+        with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY is not set"):
+            client.AnthropicClient(LLMConfig())   # (nothing found: said as the booth starts, not per call)
+        login["credentials"] = "an ant auth login"
+        made.clear()
+        client.AnthropicClient(LLMConfig())
         monkeypatch.setattr(cloud, "startup", paired(api))
         with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY is not set"):
             client.AnthropicClient(LLMConfig())   # (never the SDK's own search: a login on disk)

@@ -7529,8 +7529,10 @@ async def test_a_model_call_cut_off_by_its_deadline_or_failing_is_still_timed(tm
     assert re.search(r"shot call \(.+\): failed after 0\.\ds: boom", caplog.text)
 
 
-async def test_the_closer_skips_prompt_caching_and_other_calls_keep_it(tmp_path):
+async def test_the_closer_skips_prompt_caching_and_other_calls_keep_it(tmp_path, monkeypatch):
     from types import SimpleNamespace
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
 
     from commentator.llm.anthropic_client import AnthropicClient
 

@@ -396,6 +396,20 @@ def check_key(name: str, values: dict[str, str], cfg, paired: bool = False) -> s
     return "There's no check for this one."
 
 
+def uses_note(cfg) -> str:
+    """Which keys the booth's setup (its models and voices in config.yaml) uses, for the API keys tab."""
+    from .booth_check import needs
+
+    try:
+        found = needs(cfg)
+    except Exception:
+        return ""
+    if not found:
+        return "This setup needs no keys: its models and voices run on this PC."
+    return "This setup uses: " + "; ".join(
+        f"{n.name} ({', '.join(n.uses)}{'' if n.required else ', optional'})" for n in found) + "."
+
+
 # ---- the Settings window ---------------------------------------------------------------------
 
 # (tab, label, config keys, kind, note). Kinds: bool, text, int, float, list (comma-separated),
@@ -698,6 +712,11 @@ def apply_changes(config_text: str, env_text: str, config_changes: dict[tuple[st
     return config_text, env_text
 
 
+# Held over each read, change and write of config.yaml/.env, so two savers (Settings, the setup
+# wizard, the live-stream setup's thread) don't each write over what the other just saved.
+SETTINGS_LOCK = threading.RLock()
+
+
 def write_atomic(path: Path, text: str) -> None:
     tmp = path.with_name(path.name + ".saving")
     tmp.write_text(text, encoding="utf-8")
@@ -735,6 +754,7 @@ class SettingsWindow:
         self.rows = {name: 0 for name in self.tabs}
 
         self._gspro_tab()
+        self._booth_buttons()
         for tab_name, label, keys, kind, note in config_fields:
             if self.paired and keys == ("commentary", "enabled"):
                 note = "Uses the account's booth allowance. Off: shots and rounds are still recorded."
@@ -742,6 +762,7 @@ class SettingsWindow:
         if not self.paired:
             self._note("API keys", "Keys stay on this PC, in .env in the Shotcast folder. "
                                    "Check tries one against its service.")
+            self._note("API keys", uses_note(self.cfg))
             for tab_name, label, key, secret, checkable in env_fields:
                 self._env_row(tab_name, label, key, secret, checkable)
             self._link("API keys", "Where to get them", KEYS_HELP)
@@ -889,6 +910,21 @@ class SettingsWindow:
                 self.ui.info(f"{key} works." if key != "NTFY_TOPIC" else "Sent: check your phone.")
         threading.Thread(target=work, daemon=True).start()
 
+    def _booth_buttons(self) -> None:
+        from tkinter import ttk
+
+        from .booth_ui import open_setup, open_test
+
+        f, tab = self.frames["Booth"], "Booth"
+        bar = ttk.Frame(f)
+        bar.grid(row=self._next(tab), column=0, columnspan=4, sticky="w", pady=(0, self._px(8)))
+        ttk.Button(bar, text="Test the booth...", command=lambda: open_test(self.ui, self.tray)).pack(side="left")
+        if not self.paired:
+            ttk.Button(bar, text="Set up the AI booth...", command=lambda: open_setup(self.ui, self.tray)).pack(
+                side="left", padx=(self._px(6), 0))
+            self._note(tab, "Set up chooses the models and voices and takes their keys; Test has each model "
+                            "answer and both commentators speak. (Save or cancel changes here first.)")
+
     def _gspro_tab(self) -> None:
         import tkinter as tk
         from tkinter import filedialog, ttk
@@ -988,25 +1024,25 @@ class SettingsWindow:
     def save(self) -> None:
         from tkinter import messagebox
 
-        try:
-            config_changes, env_changes, gspro = self.changes()
-            if not (config_changes or env_changes or gspro):
-                self.close()
+        with SETTINGS_LOCK:
+            try:
+                config_changes, env_changes, gspro = self.changes()
+                if not (config_changes or env_changes or gspro):
+                    self.close()
+                    return
+                config_path, env_path = self.home / "config.yaml", self.home / ".env"
+                config_text, env_text = apply_changes(config_path.read_text(encoding="utf-8"),
+                                                      env_path.read_text(encoding="utf-8") if env_path.exists() else "",
+                                                      config_changes, env_changes, gspro)
+            except ValueError as e:
+                messagebox.showerror("Shotcast settings", str(e), parent=self.win)
                 return
-            config_path, env_path = self.home / "config.yaml", self.home / ".env"
-            config_text, env_text = apply_changes(config_path.read_text(encoding="utf-8"),
-                                                  env_path.read_text(encoding="utf-8") if env_path.exists() else "",
-                                                  config_changes, env_changes, gspro)
-        except ValueError as e:
-            messagebox.showerror("Shotcast settings", str(e), parent=self.win)
-            return
-        write_atomic(config_path, config_text)
-        write_atomic(env_path, env_text)
+            write_atomic(config_path, config_text)
+            write_atomic(env_path, env_text)
+        from . import dotenv
+
         for key, value in env_changes.items():
-            if value:
-                os.environ[key] = value
-            else:
-                os.environ.pop(key, None)
+            dotenv.set_from_file(key, value)
         if any(k.startswith("AWS_") for k in env_changes):
             try:
                 import boto3

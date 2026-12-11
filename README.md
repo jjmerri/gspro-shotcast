@@ -198,6 +198,7 @@ League file + Squabbit ─────────► standings, handicaps, stor
 - For the self-hosted booth only: speakers, and an **OpenAI API key** and an **Anthropic API key** for the
   default setup ([Cost](docs/booth.md#cost)). An Anthropic key alone works with voices on the PC,
   and fully local models and voices need no keys ([Choosing a setup](docs/booth.md#choosing-a-setup)).
+  The tray's **Set up the AI booth...** walks you through picking one and adding its keys.
 
 ## Tested on, and known limits
 
@@ -247,7 +248,13 @@ beyond that is supported on paper but not yet run live:
    API keys. Click the icon for the **stats page**; right-click it for the menu:
    - **Check the screen read...**: start GSPro, get to a hole, choose this and bring GSPro to the
      front. Every line should say OK (see [Checking the screen read](docs/setup.md#checking-the-screen-read)).
-   - **Turn the AI booth on**: asks for the OpenAI and Anthropic keys the first time.
+   - **Turn the AI booth on**: the first time, opens **Set up the AI booth...**, which asks which
+     models and voices to use (OpenAI + Anthropic, the default; OpenAI or Claude alone; OpenRouter;
+     or ones on the PC), takes just the keys that setup needs (each with a **Check**, and links to
+     make one and add credit), then tests it. A booth that's on but missing a key says which.
+   - **Test the booth...**: tries each model once and has both commentators say a line through
+     the speakers, with what to do about anything that fails (a key turned down, an account with
+     no credit, the wrong sound output). Run it between rounds.
    - **Settings...**: every feature setting. The booth (what it calls, voices, the ON AIR badge),
      asides (news, weather, scores, course trivia), the live chat, API keys (each with a **Check**),
      the GSPro folder and shot source, the league, sharing and backups, the live stream and videos,

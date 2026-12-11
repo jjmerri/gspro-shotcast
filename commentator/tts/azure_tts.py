@@ -11,7 +11,15 @@ PCM_SAMPLE_RATE = 24_000  # raw-24khz-16bit-mono-pcm: 16-bit signed LE mono, no 
 _FORMAT = "raw-24khz-16bit-mono-pcm"
 
 
-class QuotaExhausted(RuntimeError):
+class AzureSpeechError(RuntimeError):
+    """Azure Speech turned a request down; `status_code` is its HTTP status."""
+
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class QuotaExhausted(AzureSpeechError):
     """The provider's free allowance for the month is spent (Azure's free F0 tier stops serving)."""
 
 
@@ -34,8 +42,8 @@ def _check(status: int, body: str) -> None:
     # A spent free (F0) allowance answers 403 ("out of call volume quota"); 429 is normally the
     # 20-requests-a-minute rate limit, worth retrying, unless it says the quota's gone.
     if status == 403 or (status == 429 and "quota" in body.lower()):
-        raise QuotaExhausted(f"Azure Speech {status}: {body[:200]}")
-    raise RuntimeError(f"Azure Speech {status}: {body[:200]}")
+        raise QuotaExhausted(f"Azure Speech {status}: {body[:200]}", status)
+    raise AzureSpeechError(f"Azure Speech {status}: {body[:200]}", status)
 
 
 class AzureTTS(TTS):

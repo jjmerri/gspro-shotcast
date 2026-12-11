@@ -50,6 +50,7 @@ the sim PC.
 
 ```
 python -m commentator check                     # league loads, models answer
+python -m commentator test-booth                # keys, models and voices, end to end
 python -m commentator say "Testing, one two."   # voices work
 python -m commentator run --replay data/sample_shots.jsonl   # whole pipeline, fake shots
 ```
@@ -98,9 +99,11 @@ to an issue; they show player names, so look them over first.
   window is open and not minimized. GSPro must be windowed or borderless, not exclusive fullscreen. The booth reads whichever monitor GSPro is on (with
   `screen.follow_window: false`, or when GSPro's window can't be found, `screen.monitor`). A window
   over the HUD (the booth's own console, a notification, the taskbar) is read as part of it.
-- **Silence, or errors in the log about the model or voice.** Check the keys in `.env`
-  (`check` tries the text models, `say` the voices). A bad key or an outage makes the booth go
-  quiet, but it keeps recording shots.
+- **Silence, or errors in the log about the model or voice.** Run the tray's **Test the booth...**
+  (or `test-booth`): it lists any key the setup needs that's missing, tries each model and voice,
+  and says what's wrong in plain words (a key turned down, an account with no credit, a model the
+  key can't use, Ollama not running, the wrong sound output). A bad key or an outage makes the
+  booth go quiet, but it keeps recording shots.
 - **No shots at all.** The default source follows GSPconnect's `ConnectDebug.txt`; check its path
   (`source.connector_log` in `config.yaml`). If your monitor's shots never show up there, set
   `source.type: gspro_log` (any monitor, ball data only) or `gspro_sniffer` (Npcap, run as
@@ -151,6 +154,7 @@ tray menu → **More → Command prompt**, then `shotcast <cmd>`):
 | `say "<line>"` | Speak a test line in each commentator's voice (`--speaker` for one) |
 | `banter` | Fetch a live golf headline and play the booth's aside about it (as written at round start) |
 | `check` | Verify the league file loads and every configured model responds |
+| `test-booth` | The tray's Test the booth: missing keys, each model, then both commentators out loud |
 | `eval` | Measure invented claims over repeated replays |
 | `review <date>` | A session's log as a timeline plus a per-shot summary |
 | `stats` | Season leaderboard from the shot database |

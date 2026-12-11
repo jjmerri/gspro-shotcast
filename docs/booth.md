@@ -177,7 +177,10 @@ real cost.
 ### Choosing a setup
 
 Four setups, from best to cheapest. Each is a few `provider`/`model` lines in `config.yaml`, so
-you can start with one and switch later.
+you can start with one and switch later. The tray's **Set up the AI booth...** writes them for you
+(the default, OpenAI only, Claude only, OpenRouter or Ollama for the text; OpenAI, Google, Azure
+or, from source, Kokoro for the voices), keeping the old `config.yaml` as `config.before-setup.yaml.bak`,
+and **Test the booth...** checks the result end to end.
 
 | Setup | Keys in `.env` | Per round | Trade-offs |
 |---|---|---|---|

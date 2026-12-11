@@ -271,19 +271,44 @@ def health_issues(log_dir: str | Path, name: str = "health.json") -> list[tuple[
     return sorted(issues, key=lambda i: i[0] != "fail")
 
 
+# A booth's command line: `python -m commentator run`, or pip's launcher (`python ...\shotcast.exe run`),
+# either with options (-c file, -v) before `run` (the word itself, not a file named run.yaml).
+BOOTH_COMMAND = r"(commentator.* |shotcast(\.exe)?.?(\s+-\S+(\s+[^-\s]\S*)?)*\s+)run(?=\s|$)"
+
+
 def other_booths() -> list[int]:
-    """Booths not started by this app (a source checkout, a scheduled task): two would both commentate."""
+    """Running booths (this tray's own among them, if it started one): a source checkout's or a scheduled
+    task's would commentate alongside it."""
+    return [pid for pid, _ in booth_processes() or []]
+
+
+def booth_processes() -> list[tuple[int, int]] | None:
+    """(process id, its parent's) of every running booth; None when Windows couldn't be asked."""
     if os.name != "nt":
         return []
     # Python processes only: this PowerShell's own command line holds the pattern too.
-    script = ("Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" "
-              "| Where-Object { $_.CommandLine -match 'commentator.* run' } | ForEach-Object { $_.ProcessId }")
+    script = ("$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" "
+              f"| Where-Object {{ $_.CommandLine -match '{BOOTH_COMMAND}' }} "
+              "| ForEach-Object { $_.ProcessId; $_.ParentProcessId }")
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True,
-                             timeout=30, creationflags=NO_WINDOW).stdout
+                             timeout=30, creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
-        return []
-    return [int(p) for p in out.split() if p.isdigit()]
+        return None
+    if out.returncode:
+        log.warning("Listing booths failed: %s", out.stderr.strip()[:300])
+        return None
+    ids = [int(p) for p in out.stdout.split() if p.isdigit()]
+    return list(zip(ids[::2], ids[1::2]))
+
+
+def not_started_by(own: int | None, booths: list[tuple[int, int]]) -> list[int]:
+    """The booths that aren't `own` or started from it (a venv's python.exe hands over to the real one,
+    with the same command line)."""
+    mine = {own} if own is not None else set()
+    while grown := {pid for pid, parent in booths if parent in mine} - mine:
+        mine |= grown
+    return [pid for pid, _ in booths if pid not in mine]
 
 
 def open_running_stats(home: Path) -> None:
@@ -338,6 +363,7 @@ class Booth:
         # started after this PC was paired or unpaired stops, saying so, rather than run in the other mode.
         self._expect = {} if expect is None else {EXPECT_ENV: expect}
         self.proc = None
+        self.log_dirs: set[str] = set()   # (every log_dir a booth it started was given)
         self.crashes: deque[float] = deque()
         self.state = "starting"   # starting / running / stopped / crashed / other
         self._lock = threading.RLock()
@@ -347,6 +373,7 @@ class Booth:
         self.note = None          # what a starting booth is doing that takes a while, or why it stopped
         self._told = None         # the note last given by `news`
         self._started_at = 0.0
+        self.launched = 0.0      # (wall clock: what it says of rounds counts from then)
         self._announce = False   # say so when it's ready: started from here, not a crash's restart
 
     def start(self) -> None:
@@ -368,16 +395,31 @@ class Booth:
             self.note = self._told = None
             if self.paired:
                 stale_errors(self.home / "logs")
+            # Self-hosted, the booth loads the same .env files itself, as they are now: a key since taken
+            # out of them isn't handed down. (Paired, it loads only its profile's, so it gets the tray's.)
+            from . import dotenv
+
+            base = os.environ if self.paired else dotenv.without_files(os.environ)
             err = open(self.home / "logs" / "booth-errors.log", "a", encoding="utf-8")
             try:
                 self.proc = self._popen([python_exe(), "-m", "commentator", "run"], cwd=self.home,
                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
-                                        env={**os.environ, "SHOTCAST_FILE_LOG_ONLY": "1",
+                                        env={**base, "SHOTCAST_FILE_LOG_ONLY": "1",
                                              "SHOTCAST_READY_FILE": str(self.ready_file), **self._expect},
                                         creationflags=NO_WINDOW)
             finally:
                 err.close()   # the child has its own handle
             self.state, self._started_at, self._announce = "starting", self._clock(), False
+            self.launched = time.time()
+            # (where a self-hosted one keeps its round status: watched, whatever config.yaml says later;
+            # a paired one's is its profile's, which the tray's config already names)
+            if not self.paired:
+                try:
+                    from .config import load_config
+
+                    self.log_dirs.add(str(load_config(self.home / "config.yaml").log_dir))
+                except Exception:
+                    pass
 
     def stop(self) -> None:
         with self._lock:
@@ -539,6 +581,7 @@ class Tray:
         self.cloud = paired
         self.launch_home = launch_home
         self.home, self.cfg, self.first_run = home, booth_config(cfg, paired), first_run
+        self._log_dirs = {str(self.cfg.log_dir)}   # (round_in_progress: each the booth may write to)
         self.version = current_version()
         self.booth = Booth(home, on_change=self._refresh, expect=expectation(paired) if cloud_enabled() else None,
                            paired=paired is not None)
@@ -627,6 +670,7 @@ class Tray:
 
         try:
             self.cfg = booth_config(load_config(self.home / "config.yaml"), self.cloud)
+            self._log_dirs = getattr(self, "_log_dirs", set()) | {str(self.cfg.log_dir)}
         except Exception:
             log.exception("Reloading config.yaml failed")
         self._refresh()
@@ -651,6 +695,9 @@ class Tray:
             webbrowser.open(self.stats_url)
 
     def restart_booth(self, *_) -> None:
+        if why := self.reread_env():   # (a booth started now couldn't read it either: keep this one)
+            self.info(f"The booth wasn't restarted: {why}")
+            return
         if self.booth.state == "other":
             for pid in other_booths():
                 subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
@@ -664,30 +711,123 @@ class Tray:
             self.info("The AI booth is turned on and off on the website now: in the league's booth settings"
                       + (" (opened)." if url else ".") + " The booth takes the change up between rounds.")
             return
+        from .tray_ui import SETTINGS_LOCK, write_atomic
+
         path = self.home / "config.yaml"
-        on = not self._commentary_on()
-        path.write_text(set_commentary(path.read_text(encoding="utf-8"), on), encoding="utf-8")
+        with SETTINGS_LOCK:
+            on = not self._commentary_on()
+            write_atomic(path, set_commentary(path.read_text(encoding="utf-8"), on))
         self.settings_saved()
         if self.cloud is not None:
             self.restart_booth()
             return
-        env = (self.home / ".env").read_text(encoding="utf-8") if (self.home / ".env").exists() else ""
-        if on and not any(env_value(env, k) for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY")):
-            self.info("The AI booth is on, but it needs API keys to talk: add them in Settings (API keys), "
-                      "save and restart the booth. Until then it records shots as before.")
-            self.settings("API keys")
+        if on and (gaps := self._missing_keys()):
+            # Its keys aren't all there: the setup wizard picks the models and voices and takes them.
+            self._asked_keys = frozenset(n.key for n in gaps)
+            self.setup_booth()
         self.restart_booth()
 
-    def round_in_progress(self) -> bool | None:
-        """Whether the booth is in a round (or still talking after one), from the status it keeps in
-        log_dir/round.json; None when that can't be told (no status, or none written lately)."""
+    def _missing_keys(self) -> list:
+        """The API keys the self-hosted booth's models and voices need that aren't set (booth_check)."""
+        from .booth_check import missing
+
+        self.reread_files()
         try:
-            status = json.loads((Path(self.cfg.log_dir) / ROUND_STATUS).read_text(encoding="utf-8"))
-            if time.time() - float(status["updated"]) > ROUND_STATUS_STALE_S:
-                return None
-            return bool(status["round"])
-        except (OSError, ValueError, KeyError, TypeError):
+            return [n for n in missing(self.cfg) if n.required]
+        except Exception:
+            log.exception("Checking the booth's API keys failed")
+            return []
+
+    def ask_for_keys(self) -> None:
+        """Once the booth is up, self-hosted with commentary on but keys it needs missing: say which,
+        and offer the setup (once for each set of missing keys). Blocks on the answer: not Tk's thread."""
+        if getattr(self, "cloud", None) is not None or self.ui is None or not self.ui.ok \
+                or not self._commentary_on():
+            return
+        gaps = self._missing_keys()
+        asked = frozenset(n.key for n in gaps)
+        if not gaps or asked == getattr(self, "_asked_keys", None):
+            return
+        self._asked_keys = asked
+        from .booth_check import describe
+
+        if self.ui.ask(f"The AI booth is on but can't talk yet: it's missing {describe(gaps)}.\n\n"
+                       "It records shots until then. Set up the AI booth now?"):
+            self.setup_booth()
+
+    def setup_booth(self, *_) -> None:
+        if self.ui is not None and self.ui.ok:
+            from .booth_ui import open_setup
+
+            open_setup(self.ui, self)
+        else:
+            self.settings("API keys")
+
+    def reread_env(self) -> str | None:
+        """The .env files as a booth starting now reads them (__main__._load_env), edited by hand or not,
+        and with a key taken out of them gone here too (the booth started from here inherits this).
+        Why they can't be read, if they can't."""
+        if getattr(self, "cloud", None) is not None:   # (a profile's keys: cloud's, reread by its booth)
             return None
+        from . import dotenv
+        from .booth_check import KEY_NAMES
+
+        try:
+            dotenv.reload_env(dict.fromkeys((dotenv.CODE_ENV, dotenv.beside_config(self.home / "config.yaml"))),
+                              also=KEY_NAMES)
+        except Exception as e:
+            log.exception("Rereading .env failed")
+            return f".env couldn't be read (save it as UTF-8 text, KEY=value lines): {e}"
+        return None
+
+    def reread_files(self) -> str | None:
+        """config.yaml and .env as a booth starting now would read them (either may have been edited by
+        hand since), for the checks and the test run here. Why config.yaml can't be read, if it can't."""
+        if getattr(self, "cloud", None) is not None:
+            return None
+        from .config import load_config
+
+        if why := self.reread_env():
+            return why
+        try:
+            self.cfg = booth_config(load_config(self.home / "config.yaml"), self.cloud)
+            self._log_dirs = getattr(self, "_log_dirs", set()) | {str(self.cfg.log_dir)}
+        except Exception as e:
+            log.exception("Reloading config.yaml failed")
+            return f"config.yaml couldn't be read, so the booth can't start with it: {e}"
+        self._refresh()
+        return None
+
+    def test_booth(self, *_) -> None:
+        if self.round_in_progress():
+            self.info("A round is in progress: test the booth between rounds, so the test lines don't talk over it.")
+            return
+        if self.ui is not None and self.ui.ok:
+            from .booth_ui import open_test
+
+            open_test(self.ui, self)
+        else:
+            self.info("Run  shotcast test-booth  in the Command prompt (More) to test the booth"
+                      + (" (paired: the speakers)." if getattr(self, "cloud", None) is not None else "."))
+
+    def round_in_progress(self, since: float | None = None) -> bool | None:
+        """Whether the booth is in a round (or still talking after one), from the status it keeps in
+        log_dir/round.json; None when that can't be told (no status, or none written lately, or before
+        `since`)."""
+        from .booth_check import round_now
+
+        # (every log_dir the config has named: a booth started before it was changed still writes the old one)
+        self._log_dirs = getattr(self, "_log_dirs", set()) | {str(self.cfg.log_dir)}
+        booth = getattr(self, "booth", None)
+        seen = {round_now(d, since) for d in self._log_dirs | getattr(booth, "log_dirs", set())}
+        return True if True in seen else False if False in seen else None
+
+    def outside_booth(self) -> bool | None:
+        """Whether a booth this tray didn't start is running now (its rounds can't be seen from here);
+        None when that couldn't be checked."""
+        own = getattr(getattr(getattr(self, "booth", None), "proc", None), "pid", None)
+        booths = booth_processes()
+        return None if booths is None else bool(not_started_by(own, booths))
 
     def struck_ago(self) -> float | None:
         """Seconds since the booth last saw a ball struck (anywhere: range, practice, a round; its start
@@ -794,9 +934,9 @@ class Tray:
         self._live_setup.release()
 
     def _setup_live(self) -> None:
-        from . import live_stream, obs_setup
+        from . import dotenv, live_stream, obs_setup
         from .config import load_config
-        from .tray_ui import write_atomic
+        from .tray_ui import SETTINGS_LOCK, write_atomic
 
         try:
             if live_stream.obs_running():
@@ -806,17 +946,18 @@ class Tray:
             if not obs_setup.installed(self.home):
                 self.notify(f"Downloading OBS ({obs_setup.OBS_ZIP_MB} MB): this takes a few minutes.")
                 obs_setup.download(self.home)
-            cfg_path, env_path = self.home / "config.yaml", self.home / ".env"
-            cfg = load_config(cfg_path)
-            env = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
-            password = env_value(env, live_stream.PASSWORD_ENV) or obs_setup.new_password()
-            playlist = self.home / cfg.live.dir / cfg.live.playlist
-            playlist.parent.mkdir(parents=True, exist_ok=True)
-            obs_setup.write_settings(self.home, password, playlist, cfg.live.obs_port)
-            write_atomic(env_path, set_env(env, live_stream.PASSWORD_ENV, password))
-            os.environ[live_stream.PASSWORD_ENV] = password
-            if not cfg.live.enabled:
-                write_atomic(cfg_path, set_yaml(cfg_path.read_text(encoding="utf-8"), ("live", "enabled"), True))
+            with SETTINGS_LOCK:
+                cfg_path, env_path = self.home / "config.yaml", self.home / ".env"
+                cfg = load_config(cfg_path)
+                env = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
+                password = env_value(env, live_stream.PASSWORD_ENV) or obs_setup.new_password()
+                playlist = self.home / cfg.live.dir / cfg.live.playlist
+                playlist.parent.mkdir(parents=True, exist_ok=True)
+                obs_setup.write_settings(self.home, password, playlist, cfg.live.obs_port)
+                write_atomic(env_path, set_env(env, live_stream.PASSWORD_ENV, password))
+                dotenv.set_from_file(live_stream.PASSWORD_ENV, password)
+                if not cfg.live.enabled:
+                    write_atomic(cfg_path, set_yaml(cfg_path.read_text(encoding="utf-8"), ("live", "enabled"), True))
             self.settings_saved()
             obs_setup.launch(self.home)
             obs = live_stream.Obs(cfg.live.obs_host, cfg.live.obs_port, password=password)
@@ -862,8 +1003,11 @@ class Tray:
 
     def command_prompt(self, *_) -> None:
         """A terminal in the home folder where `shotcast <command>` runs this app's Python."""
+        from . import dotenv
+
         py = Path(python_exe()).parent
-        env = {**os.environ, "PATH": os.pathsep.join([str(py), str(py / "Scripts"), os.environ.get("PATH", "")])}
+        # (each command there loads .env itself, as it is then: none inherits a key since taken out of it)
+        env = {**dotenv.without_files(os.environ), "PATH": os.pathsep.join([str(py), str(py / "Scripts"), os.environ.get("PATH", "")])}
         hello = "Shotcast commands: shotcast --help (for example shotcast publish, shotcast backup)"
         subprocess.Popen(["cmd", "/k", "echo", hello], cwd=self.home, env=self._console_env(env),
                          creationflags=NEW_CONSOLE)
@@ -1092,7 +1236,7 @@ class Tray:
                 or updater.auto_tried(self.home / "updates", version):
             return False
         own = getattr(self.booth.proc, "pid", None)
-        return not [pid for pid in other_booths() if pid != own]   # one started since, not from here
+        return not not_started_by(own, booth_processes() or [])   # one started since, not from here
 
     def _after_update(self) -> None:
         from . import updater
@@ -1254,6 +1398,8 @@ class Tray:
                 item("Command prompt (shotcast commands)", safe(self.command_prompt)),
             )),
             item("Check the screen read...", safe(self.screen_check)),
+            item("Test the booth...", safe(self.test_booth)),
+            item("Set up the AI booth...", safe(self.setup_booth), visible=lambda _: self.cloud is None),
             item("Back up now", safe(self.back_up)),
             item("Create a problem report", safe(self.problem_report)),
             sep,
@@ -1352,8 +1498,11 @@ class Tray:
         next_idle = time.monotonic() + GSPRO_CHECK_S
         last = None
         while not self._stop.wait(1 if self.booth.state == "starting" else 3):
+            was = self.booth.state
             if self.booth.poll() and notifies_when_ready():
                 self.notify(self._ready_notice())
+            if was == "starting" and self.booth.state == "running":
+                threading.Thread(target=self._safe(self.ask_for_keys), daemon=True).start()
             if news := self.booth.news():
                 self.notify(news[:250])
             now = (self.booth.state, self._light(), self.status())
