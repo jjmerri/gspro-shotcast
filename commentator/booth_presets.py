@@ -81,9 +81,8 @@ TEXT = [
                    closer=_claude("claude-opus-5-5", "low", max_tokens=2000),
                    chat=_claude("claude-sonnet-5-5", "low", max_tokens=700)), _UNSET),
     Preset("openrouter", "OpenRouter + OpenAI",
-           "Claude, the opener, the sign-off and chat through OpenRouter (one account and bill for those); "
-           "the fast live and flight lines stay on direct OpenAI (through OpenRouter, GPT Luna writes each "
-           "answer twice: about double the cost, and slower).",
+           "Most of the text through OpenRouter, on one bill. The fast live lines still need an OpenAI key: "
+           "GPT Luna through OpenRouter costs about double and is slower.",
            ("OPENROUTER_API_KEY", "OPENAI_API_KEY"),
            _models(live=_gpt("gpt-6-luna", "none", "fast", max_tokens=400),
                    flight=_gpt("gpt-6-luna", "none", "fast", max_tokens=900),
