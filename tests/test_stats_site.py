@@ -410,9 +410,31 @@ def test_a_theme_colours_the_page_and_without_one_it_is_as_shipped(tmp_path, mon
     assert json.loads(cmd[cmd.index("--theme") + 1]) == theme
     assert "--theme" not in stats_site.publish_command(SimpleNamespace(**{**vars(cfg), "publish": PublishConfig(bucket="b")}))
     seen = {}
-    monkeypatch.setattr(stats_site, "publish", lambda *a, theme=None, league_file=None: seen.setdefault("theme", theme) and "v1")
+    monkeypatch.setattr(stats_site, "publish", lambda *a, theme=None, **kw: seen.setdefault("theme", theme) and "v1")
     stats_site.main(cmd[3:])
     assert seen["theme"] == theme
+
+
+def test_the_league_sets_the_pages_units_and_the_page_has_no_menu_for_them(tmp_path, monkeypatch):
+    import pytest
+    from types import SimpleNamespace
+
+    from commentator.config import PublishConfig
+
+    p = PublishConfig(distance_unit="m", speed_unit="kmh")
+    assert p.brand["units"] == "m,kmh" and PublishConfig().brand["units"] == "yd,mph"
+    with pytest.raises(ValueError):
+        PublishConfig(distance_unit="feet")
+    html = stats_site.page(units="m,kmh")
+    assert '<meta name="units" content="m,kmh">' in html and 'id="units"' not in html
+    assert '<meta name="units" content="yd,mph">' in stats_site.page()
+    # The booth's publish carries them to the page it uploads.
+    cfg = SimpleNamespace(publish=p.model_copy(update={"bucket": "b"}), personas={}, db_path="s.db", log_dir=str(tmp_path),
+                          league_file=None)
+    seen = {}
+    monkeypatch.setattr(stats_site, "publish", lambda *a, units=None, **kw: seen.setdefault("units", units) and "v1")
+    stats_site.main(stats_site.publish_command(cfg)[3:])
+    assert seen["units"] == "m,kmh"
 
 
 def test_one_publish_at_a_time_holds_the_sites_lock(tmp_path):

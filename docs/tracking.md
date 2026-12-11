@@ -280,6 +280,8 @@ Back the file up (`logs/season.db`); it's the only copy of your rounds.
 for browsing the database. Its header reads **Shotcast** (`publish.site_name`), with the app's logo. Its tabs are five sections: **Home**, **Rounds** (Rounds, Courses),
 **Players** (Players, Head-to-head, Records), **Watch** (Live, Round replays) and **More** (`publish.more_tab`: Schedule,
 Broadcasts, Booth). A section with more than one view has its own row of tabs at the top of the page.
+Distances show in yards or meters (`publish.distance_unit`: `yd` or `m`) and speeds in mph or km/h
+(`publish.speed_unit`: `mph` or `kmh`), the same for everyone; the database keeps yards, feet and mph.
 
 - **Home**: what's on air, the next booking, the latest rounds with every side's score, and recent
   moments; with a player picked, their numbers and latest round too, and without one the season's

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shotcast</title>
 <meta name="more-tab" content="More">
+<meta name="units" content="yd,mph">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="theme-color" content="#0f1715">
@@ -246,7 +247,6 @@
     <button data-ctx="practice">Practice</button>
   </div>
   <select id="me" data-me title="Show one player's rounds and stats (remembered on this device)"></select>
-  <select id="units" data-units title="Distances and speeds in yards or meters, mph or km/h (remembered on this device)"></select>
   <button id="appbtn" hidden></button>
   <div class="meta" id="meta"></div>
 </header>
@@ -323,10 +323,14 @@ const ordinal = (n) => n + (["th", "st", "nd", "rd"][(n % 100 - 20) % 10] || ["t
 const holeName = (label) => label ? label.replace(/, \d+ yards$/, "") : "";
 
 // ---- units ----
-// The units the viewer picked in the header (remembered on this device): yards or metres, mph or
-// km/h. The data stays in yards, feet and mph whatever GSPro was set to; only what's shown changes.
-// Short distances (putts, how close a ball finished) are feet, or metres to a tenth.
-const units = { m: store.get("shotcast.dist") === "m", kmh: store.get("shotcast.speed") === "kmh" };
+// The units the league set for the page (publish.distance_unit and speed_unit, in its "units" meta):
+// yards or metres, mph or km/h. The data stays in yards, feet and mph whatever GSPro was set to; only
+// what's shown changes. Short distances (putts, how close a ball finished) are feet, or metres to a tenth.
+const units = { m: false, kmh: false };
+function setUnits(key) {
+  const [d, s] = String(key || "").split(",");
+  units.m = d === "m"; units.kmh = s === "kmh";
+}
 const YD_M = 0.9144, FT_M = 0.3048, MPH_KMH = 1.609344;
 const distUnit = () => units.m ? "m" : "yd";
 // Yards in the picked unit, as a number; and back.
@@ -353,17 +357,8 @@ const unitText = s => units.m && s ? s.replace(/(\b(?:from|an?|to|the|one|fairwa
   `${w} ${n === "?" ? "? m" : u === "yd" ? dist(+n, 0) : feet(+n)}`) : s;
 // A speed in mph as shown: "2 mph" or "3 km/h".
 const speed = v => v === null || v === undefined ? "–" : units.kmh ? Math.round(v * MPH_KMH) + " km/h" : Math.round(v) + " mph";
-// The header's menu: both choices in one.
-const UNIT_CHOICES = [["yd,mph", "Yards · mph"], ["m,mph", "Meters · mph"], ["m,kmh", "Meters · km/h"], ["yd,kmh", "Yards · km/h"]];
-const unitsKey = () => `${units.m ? "m" : "yd"},${units.kmh ? "kmh" : "mph"}`;
-function setUnits(key) {
-  const [d, s] = key.split(",");
-  units.m = d === "m"; units.kmh = s === "kmh";
-  store.set("shotcast.dist", units.m ? "m" : null);
-  store.set("shotcast.speed", units.kmh ? "kmh" : null);
-}
 // ---- end units ----
-$("#units").innerHTML = UNIT_CHOICES.map(([k, label]) => `<option value="${k}"${k === unitsKey() ? " selected" : ""}>${label}</option>`).join("");
+setUnits(document.querySelector('meta[name="units"]').content);
 const COLOR_KEYS = new Set(["color"]);
 const KIND_LABEL = { banter: "News banter", chat: "Viewer chat", closer: "Sign-off", flight: "Ball in flight", opener: "Opening", preshot: "Pre-shot",
                      reaction: "Reaction", segment: "Between shots", shot: "Shot call" };
@@ -3065,9 +3060,6 @@ document.addEventListener("change", (e) => {
   const t = e.target;
   if (t.dataset.me !== undefined) {
     setMe(t.value);
-  } else if (t.dataset.units !== undefined) {
-    setUnits(t.value);
-    render();
   } else if (t.dataset.versus !== undefined) {
     state.versus[+t.dataset.versus] = t.value;
     render();

@@ -327,6 +327,9 @@ def test_server_serves_the_page_and_summary(tmp_path):
         page = urllib.request.urlopen(base + "/").read()
         assert b"<title>Ann &amp; Bo&#x27;s</title>" in page and b'content="The Shed"' in page
         assert b'<span id="sitename">Ann &amp; Bo&#x27;s</span>' in page
+        # A change in Settings shows on the next load of the page, before it asks for latest.json.
+        brand["units"] = "m,kmh"
+        assert b'<meta name="units" content="m,kmh">' in urllib.request.urlopen(base + "/").read()
         version = json.loads(urllib.request.urlopen(base + "/latest.json").read())["version"]
         body = json.loads(urllib.request.urlopen(f"{base}/v/{version}/summary-practice.json").read())
         assert body["context"] == "practice"
@@ -710,18 +713,14 @@ def test_the_pages_tee_line_gives_the_whole_course_and_the_nine_played():
     assert got == ["Blue tees · 5,592 m · front 9: 2,899"]
 
 
-def _units_js(page: str, stored: dict | None = None) -> str:
-    """The page's units block, with a stand-in for its localStorage holding `stored`."""
-    import json
+def _units_js(page: str) -> str:
+    """The page's units block."""
     import re
 
-    block = re.search(r"\n// ---- units ----\n.*?\n// ---- end units ----\n", page, re.S).group(0)
-    return (f"const saved = {json.dumps(stored or {})};"
-            "const store = { get: k => saved[k] ?? null, set: (k, v) => { v === null ? delete saved[k] : saved[k] = v; } };"
-            + block)
+    return re.search(r"\n// ---- units ----\n.*?\n// ---- end units ----\n", page, re.S).group(0)
 
 
-def test_the_pages_units_show_yards_or_metres_and_mph_or_kmh_as_the_viewer_picked():
+def test_the_pages_units_show_yards_or_metres_and_mph_or_kmh_as_the_league_set():
     import shutil
     import subprocess
     from pathlib import Path
@@ -732,29 +731,29 @@ def test_the_pages_units_show_yards_or_metres_and_mph_or_kmh_as_the_viewer_picke
     page = (Path(__file__).parent.parent / "commentator" / "stats_web.html").read_text(encoding="utf-8")
     show = """console.log(JSON.stringify([dist(152), dist(12.4), dist(null), dist(245.6, 0), feet(12), feet(40),
       feet(null), feetRange("3-6 ft"), feetRange("20+ ft"), speed(2), speed(101.2), gimme(2.5), gimme(3),
-      unitsKey(), saved, unitText("Bo holes out from 64 yd for par"), unitText("Ann stuffs it to 3 ft from 152 yd"),
+      unitText("Bo holes out from 64 yd for par"), unitText("Ann stuffs it to 3 ft from 152 yd"),
       unitText("Holed out from ? yd (rough, 8i)"), unitText("Eagle 3 on the par-5 4th"),
       unitText("6 ft Under splits the fairway, 250 yd, and 6 ft Under holes a 12 ft putt"),
       unitText("Hole in one! 6 ft Under on 5, 6 ft Under's longest drive yet")]));"""
-    run = lambda stored, then="": json.loads(subprocess.run(
-        [node], input=_units_js(page, stored) + then + show, capture_output=True, encoding="utf-8", check=True).stdout)
-    # Nothing picked: yards, feet and mph, as the stats have them.
-    assert run({}) == ["152 yd", "12.4 yd", "–", "246 yd", "12 ft", "40 ft", "–", "3-6 ft", "20+ ft", "2 mph", "101 mph",
-                       "2.5 ft", "3 ft", "yd,mph", {}, "Bo holes out from 64 yd for par",
-                       "Ann stuffs it to 3 ft from 152 yd", "Holed out from ? yd (rough, 8i)", "Eagle 3 on the par-5 4th",
-                       "6 ft Under splits the fairway, 250 yd, and 6 ft Under holes a 12 ft putt",
-                       "Hole in one! 6 ft Under on 5, 6 ft Under's longest drive yet"]
-    # Remembered on the device: metres and km/h.
-    assert run({"shotcast.dist": "m", "shotcast.speed": "kmh"}) == [
+    run = lambda units: json.loads(subprocess.run(
+        [node], input=_units_js(page) + f"setUnits({json.dumps(units)});" + show, capture_output=True, encoding="utf-8",
+        check=True).stdout)
+    # Yards, feet and mph, as the stats have them (and for a page with no units set).
+    for units in ("yd,mph", ""):
+        assert run(units) == ["152 yd", "12.4 yd", "–", "246 yd", "12 ft", "40 ft", "–", "3-6 ft", "20+ ft", "2 mph", "101 mph",
+                               "2.5 ft", "3 ft", "Bo holes out from 64 yd for par",
+                               "Ann stuffs it to 3 ft from 152 yd", "Holed out from ? yd (rough, 8i)", "Eagle 3 on the par-5 4th",
+                               "6 ft Under splits the fairway, 250 yd, and 6 ft Under holes a 12 ft putt",
+                               "Hole in one! 6 ft Under on 5, 6 ft Under's longest drive yet"]
+    # Metres and km/h.
+    assert run("m,kmh") == [
         "139 m", "11.3 m", "–", "225 m", "3.7 m", "12 m", "–", "0.9-1.8 m", "6.1+ m", "3 km/h", "163 km/h",
-        "0.76 m", "0.91 m", "m,kmh",
-        {"shotcast.dist": "m", "shotcast.speed": "kmh"}, "Bo holes out from 59 m for par",
+        "0.76 m", "0.91 m", "Bo holes out from 59 m for par",
         "Ann stuffs it to 0.9 m from 139 m", "Holed out from ? m (rough, 8i)", "Eagle 3 on the par-5 4th",
         "6 ft Under splits the fairway, 229 m, and 6 ft Under holes a 3.7 m putt",
         "Hole in one! 6 ft Under on 5, 6 ft Under's longest drive yet"]
-    # Picked in the menu: saved for next time, and back to yards forgets it.
-    assert run({}, "setUnits('m,mph');")[13:15] == ["m,mph", {"shotcast.dist": "m"}]
-    assert run({"shotcast.dist": "m"}, "setUnits('yd,kmh');")[13:15] == ["yd,kmh", {"shotcast.speed": "kmh"}]
+    # Each on its own.
+    assert run("m,mph")[0:11:10] == ["139 m", "101 mph"] and run("yd,kmh")[0:11:10] == ["152 yd", "163 km/h"]
 
 
 def test_the_pages_handicap_toggle_swaps_in_the_index_without_mulligans():

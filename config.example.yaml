@@ -312,6 +312,8 @@ publish:
   # recaps: true                         # a narrated recap of each final league week (docs/tracking.md)
   # site_name: Shotcast                  # the page's title and header
   # more_tab: More                       # the tab for Schedule, Broadcasts and Booth
+  # distance_unit: yd                    # the page's distances for everyone: yd (yards) or m (meters)
+  # speed_unit: mph                      # ...and its speeds: mph or kmh
   # season_start: "10-01"                # the league's season starts each Oct 1: Records gets This season
   # theme:                               # the page's colours, as hex; any left out keep Shotcast's own
   #   background: "#3B7C5E"

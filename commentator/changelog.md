@@ -4,6 +4,11 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.196
+
+### Stats page
+- Yards or meters and mph or km/h are now set for the whole league in Shotcast's settings, instead of in a menu at the top of the stats page.
+
 ## 0.1.195
 
 ### Booth

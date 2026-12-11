@@ -53,7 +53,7 @@ from .round_record import frozen
 log = logging.getLogger(__name__)
 
 PAGE = Path(__file__).with_name("stats_web.html")
-SITE_NAME, MORE_TAB = "Shotcast", "More"   # publish.site_name, publish.more_tab
+SITE_NAME, MORE_TAB, UNITS = "Shotcast", "More", "yd,mph"   # publish.site_name, .more_tab, .units
 VENDOR = Path(__file__).with_name("stats_vendor")
 APP = Path(__file__).with_name("stats_app")   # the service worker and icons, at the site's root
 CONTEXTS = {"all": None, "league": "league", "tournament": "tournament", "practice": "practice"}
@@ -369,13 +369,16 @@ def theme_css(theme: dict[str, str]) -> str:
     return ":root { " + " ".join(f"{k}:{v};" for k, v in css.items()) + " }"
 
 
-def page(site_name: str = SITE_NAME, more_tab: str = MORE_TAB, theme: dict[str, str] | None = None) -> str:
-    """The page, with the site's name (title and header), its last section's tab name and its colours
-    (publish.theme). Without a theme, the page exactly as it ships."""
+def page(site_name: str = SITE_NAME, more_tab: str = MORE_TAB, theme: dict[str, str] | None = None,
+         units: str = UNITS) -> str:
+    """The page, with the site's name (title and header), its last section's tab name, its units
+    ("yd,mph", "m,kmh"...: PublishConfig.units) and its colours (publish.theme). Without a theme, the
+    page exactly as it ships."""
     html = PAGE.read_text(encoding="utf-8")
     swaps = [("<title>Shotcast</title>", f"<title>{escape(site_name)}</title>"),
              ('<span id="sitename">Shotcast</span>', f'<span id="sitename">{escape(site_name)}</span>'),
-             ('<meta name="more-tab" content="More">', f'<meta name="more-tab" content="{escape(more_tab)}">')]
+             ('<meta name="more-tab" content="More">', f'<meta name="more-tab" content="{escape(more_tab)}">'),
+             (f'<meta name="units" content="{UNITS}">', f'<meta name="units" content="{escape(units)}">')]
     if css := theme_css(theme or {}):
         swaps += [('<meta name="theme-color" content="#0f1715">',
                    f'<meta name="theme-color" content="{(theme or {}).get("background", "#0f1715")}">'),
@@ -455,7 +458,8 @@ def gc_paused():
 def build(db_path: str | Path, site: str | Path, names: dict[str, str] | None = None,
           records: dict[int, dict] | None = None, site_name: str = SITE_NAME, more_tab: str = MORE_TAB,
           local: bool = False, season_start: str | None = None, reels: dict[int, dict] | None = None,
-          news: bool = True, theme: dict[str, str] | None = None, league_file: str | Path | None = None) -> str:
+          news: bool = True, theme: dict[str, str] | None = None, league_file: str | Path | None = None,
+          units: str = UNITS) -> str:
     """Build (or refresh) the site in `site` from the season database; returns the new version. With
     `records`, it's filled with every shot holding a record (id -> the record), for record_clips; with
     `reels`, with every round's highlight moments (round -> its reel), for highlights.sync.
@@ -463,7 +467,8 @@ def build(db_path: str | Path, site: str | Path, names: dict[str, str] | None = 
     on the PC (stats_web.make_server), which also lists the rounds excluded from the stats.
     `season_start`: publish.season_start (MM-DD), for the records' This season range. `news`: False
     leaves out the page's What's new card (the demo, whose visitors aren't following the releases).
-    `theme`: publish.theme's colours (ThemeConfig.colors()). `league_file`: the league file, whose
+    `theme`: publish.theme's colours (ThemeConfig.colors()). `units`: the page's distance and speed
+    units (PublishConfig.units). `league_file`: the league file, whose
     names for the courses and players the page shows (stats_web.league_names); one that won't load is
     skipped, the page going by the names as stored."""
     records = {} if records is None else records
@@ -500,7 +505,7 @@ def build(db_path: str | Path, site: str | Path, names: dict[str, str] | None = 
         (vdir / "data.json").write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
         if reels is not None:
             reels.update(highlights.rounds(src))
-    (site / "index.html").write_text(page(site_name, more_tab, theme), encoding="utf-8")
+    (site / "index.html").write_text(page(site_name, more_tab, theme, units), encoding="utf-8")
     (site / "manifest.webmanifest").write_text(manifest(site_name, theme), encoding="utf-8")
     shutil.copytree(APP, site, dirs_exist_ok=True)
     for lib in VENDOR.iterdir():
@@ -612,7 +617,7 @@ def _list(client: Any, bucket: str, prefix: str) -> set[str]:
 def publish(db_path: str | Path, site: str | Path, bucket: str, prefix: str = "", region: str | None = None,
             names: dict[str, str] | None = None, site_name: str = SITE_NAME, more_tab: str = MORE_TAB,
             season_start: str | None = None, theme: dict[str, str] | None = None,
-            league_file: str | Path | None = None) -> str:
+            league_file: str | Path | None = None, units: str = UNITS) -> str:
     """Build the site from the database and upload it, then keep the record shots' clips and the
     rounds' highlight reels up to date (record_clips.py, highlights.py). Returns the published version."""
     from . import backend
@@ -620,7 +625,7 @@ def publish(db_path: str | Path, site: str | Path, bucket: str, prefix: str = ""
     records: dict[int, dict] = {}
     reels: dict[int, dict] = {}
     build(db_path, site, names, records, site_name, more_tab, season_start=season_start, reels=reels, theme=theme,
-          league_file=league_file)
+          league_file=league_file, units=units)
     client = backend.s3(region)
     version = upload(site, bucket, prefix, client)
     try:
@@ -652,7 +657,7 @@ def publish_command(cfg: Any) -> list[str] | None:
     names = {key: persona.name for key, persona in cfg.personas.items()}
     return [sys.executable, "-m", "commentator.stats_site", "--db", str(cfg.db_path),
             "--site", str(site_dir(cfg)), "--bucket", p.bucket, "--prefix", p.prefix,
-            "--names", json.dumps(names), "--site-name", p.site_name, "--more-tab", p.more_tab] \
+            "--names", json.dumps(names), "--site-name", p.site_name, "--more-tab", p.more_tab, "--units", p.units] \
         + (["--region", p.region] if p.region else []) \
         + (["--season-start", p.season_start] if p.season_start else []) \
         + (["--theme", json.dumps(theme)] if (theme := p.theme.colors()) else []) \
@@ -702,13 +707,15 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--names", default="{}", help="persona keys to on-air names, as JSON")
     p.add_argument("--site-name", default=SITE_NAME)
     p.add_argument("--more-tab", default=MORE_TAB)
+    p.add_argument("--units", default=UNITS, help="the page's distance and speed units, like m,kmh")
     p.add_argument("--season-start", help="the league's season start, MM-DD")
     p.add_argument("--theme", default="{}", help="publish.theme's colours, as JSON")
     p.add_argument("--league", help="the league file, for its names for the courses and players")
     a = p.parse_args(argv)
     with site_lock(a.site):
         version = publish(a.db, a.site, a.bucket, a.prefix, a.region, json.loads(a.names), a.site_name,
-                          a.more_tab, a.season_start, theme=json.loads(a.theme), league_file=a.league)
+                          a.more_tab, a.season_start, theme=json.loads(a.theme), league_file=a.league,
+                          units=a.units)
     print(f"Published {version} to s3://{a.bucket}/{a.prefix}")
 
 
