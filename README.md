@@ -84,7 +84,7 @@ and a half an hour of uploads plus about 50 cents a month to keep a busy week, a
 within CloudFront's free tier for a league. See [Live stream](docs/tracking.md#live-stream). Viewers
 can chat alongside it, and the booth talks about the chat on air between shots; each round starts
 with an empty chat. See [Live chat](docs/tracking.md#live-chat). Players can add the page to their
-phone's home screen (**📲 Get the app**) and get alerts when the booth goes live, a round is posted, a
+phone's home screen (**📲 Get the app**) and get alerts when the booth goes live, a league or tournament round is posted, a
 league record falls, someone makes an eagle or ace, or the league recap is up. See
 [Alerts](docs/tracking.md#alerts). With
 SuperSaaS bookings on, a **Schedule** tab shows who has the sim booked for the next two weeks.
@@ -97,11 +97,11 @@ needs no setup. Publishing it puts the same page online and adds the rest:
 | Home; Rounds, Courses; Players, Head-to-head, Records; Broadcasts, Booth; round and player pages | ✅ | ✅ |
 | Hole replays, round summaries, Share card | ✅ | ✅ |
 | Exclude, delete or re-tag a round (league, tournament, practice) | ✅ | |
-| Updated | whenever the database changes | after every round |
+| Updated | whenever the database changes | after every round, and a minute after an edit on the local page or a change to its settings |
 | Open from a phone or anywhere, behind a password | | ✅ |
 | Share links other people can open | | ✅ |
 | **Live** tab and its chat (needs the [live stream](docs/tracking.md#live-stream)) | | ✅ |
-| **Round replays** tab and **▶ Watch** buttons (needs the live stream) | | ✅ |
+| **Round replays** tab and **▶ Watch** buttons (needs the live stream; on the PC, its videos kept there) | ✅ | ✅ |
 | Home-screen app and phone alerts (needs the [chat](docs/tracking.md#live-chat)) | | ✅ |
 | **Schedule** tab (needs SuperSaaS bookings) | | ✅ |
 
@@ -259,8 +259,8 @@ beyond that is supported on paper but not yet run live:
      about OBS Studio, choose **Cancel**: nothing needs it reachable from other machines.
      Once it's on, **Start/Stop the live stream** works it by hand, and the setup is under **More →
      Set up the live stream again (OBS)...**.
-   - **More**: open the Shotcast folder or the logs, edit `config.yaml` or `.env` by hand, and the
-     command prompt.
+   - **More**: open the Shotcast folder, the logs or (with round videos kept on the PC) the
+     recordings folder, edit `config.yaml` or `.env` by hand, and the command prompt.
    - **Create a problem report**: zips the booth's and GSPro's logs, the prompts the booth sent the
      AI models and what they answered, the perf log (every 5 s: how much CPU, memory and GPU the
      booth, GSPro and OBS used, and what the booth was busy with; `perf_log: false` turns it off),
@@ -274,7 +274,7 @@ beyond that is supported on paper but not yet run live:
    - **Warnings** (when there are any), **Restart the booth**, **Back up now** (the menu shows the
      last backup),
      **Check for updates** / **Restart to update**, **Check for updates automatically**,
-     **Install updates automatically**, **Start with Windows**, **Notify when the booth is ready**, **What's new**, **Quit** (it asks first).
+     **Install updates automatically**, **Start with Windows**, **Notify when the booth is ready**, **What's new**, **About Shotcast**, **Quit** (it asks first).
 
    The icon's light is grey while the booth starts (a few seconds; a notification says when it's
    ready, with any warnings, unless you untick **Notify when the booth is ready** in the menu), then green when everything's fine, orange with warnings, red when
