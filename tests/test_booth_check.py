@@ -1,4 +1,5 @@
 import asyncio
+import io
 import json
 import os
 import time
@@ -267,6 +268,9 @@ def test_jev_is_tested_when_it_reads_the_minimap_and_a_failure_doesnt_fail_the_b
     jev = FakeJev()
     ok = next(r for r in run(jev) if r.title.startswith("Jev"))
     assert ok.ok is True and {a["model"] for a in jev.asked} == {cfg.minimap.model, cfg.minimap.box_model}
+    from PIL import Image
+    from commentator.minimap import MIN_SIDE
+    assert min(Image.open(io.BytesIO(jev.asked[0]["state"]["map"].data)).size) >= MIN_SIDE   # (Jev's smallest)
     class BoxlessJev(FakeJev):
         async def system_one(self, **kw):
             if kw["model"] == cfg.minimap.box_model:

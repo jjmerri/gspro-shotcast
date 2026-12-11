@@ -336,13 +336,13 @@ TEST_SYSTEM = "You are checking a golf broadcast booth's connection. Reply with 
 TEST_USER = "Say a short hello as the play-by-play commentator, under ten words."
 
 
-def _tiny_jpeg() -> bytes:
+def _tiny_jpeg(size: tuple[int, int] = (64, 36)) -> bytes:
     """A small green picture, for a model that's sent screenshots to show it takes one."""
     try:
         from PIL import Image
 
         buf = io.BytesIO()
-        Image.new("RGB", (64, 36), (58, 124, 94)).save(buf, format="JPEG")
+        Image.new("RGB", size, (58, 124, 94)).save(buf, format="JPEG")
         return buf.getvalue()
     except Exception:
         return b""
@@ -424,10 +424,10 @@ def _test_line(speaker: str, name: str, first: bool) -> str:
 
 
 async def test_jev(cfg: Config, client=None) -> Result:
-    """The Jev minimap reader (minimap.provider: jev) asked about a tiny picture: a question and a box,
+    """The Jev minimap reader (minimap.provider: jev) asked about a small picture: a question and a box,
     one to each of the two models a read uses. It isn't the commentary's: without it the booth reads
     hazards with its preshot vision model instead."""
-    from .minimap import JevMinimap, _key_env
+    from .minimap import MIN_SIDE, JevMinimap, _key_env
 
     title = "Jev (the minimap read)"
     key = _key_env(cfg.minimap.via)
@@ -443,7 +443,7 @@ async def test_jev(cfg: Config, client=None) -> Result:
 
         jev = JevMinimap(cfg.minimap, client=client)
         made = jev if client is None else None
-        state = {"map": JevImage(_tiny_jpeg())}
+        state = {"map": JevImage(_tiny_jpeg((MIN_SIDE, MIN_SIDE)))}   # (smaller: "Invalid image dimensions")
 
         async def ask(name: str, questions: dict) -> tuple[str, BaseException | None]:
             try:
