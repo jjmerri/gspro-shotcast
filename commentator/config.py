@@ -911,6 +911,10 @@ class PublishConfig(BaseModel):
     # Broadcasts, Booth), here and on the booth's own copy of the page.
     site_name: str = "Shotcast"
     more_tab: str = "More"
+    # The units the page shows distances and speeds in, for everyone who opens it: yards ("yd") or
+    # meters ("m"), mph or km/h ("kmh"). The stats stay in yards, feet and mph whatever GSPro is set to.
+    distance_unit: Literal["yd", "m"] = "yd"
+    speed_unit: Literal["mph", "kmh"] = "mph"
     # The day the league's season starts each year (MM-DD, like "10-01"): the page's records get a
     # This season range, from the latest such day. Empty: the ranges only go back months.
     season_start: str | None = None
@@ -930,9 +934,14 @@ class PublishConfig(BaseModel):
 
     @property
     def brand(self) -> dict[str, Any]:
-        """build()'s options for the page: its name, last tab's name, season start and colours."""
-        return {"site_name": self.site_name, "more_tab": self.more_tab, "season_start": self.season_start,
-                "theme": self.theme.colors()}
+        """build()'s options for the page: its name, last tab's name, units, season start and colours."""
+        return {"site_name": self.site_name, "more_tab": self.more_tab, "units": self.units,
+                "season_start": self.season_start, "theme": self.theme.colors()}
+
+    @property
+    def units(self) -> str:
+        """The page's units, as its "units" meta has them: "yd,mph", "m,kmh"..."""
+        return f"{self.distance_unit},{self.speed_unit}"
 
 
 class LiveConfig(BaseModel):

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shotcast</title>
 <meta name="more-tab" content="More">
+<meta name="units" content="yd,mph">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="theme-color" content="#0f1715">
@@ -190,7 +191,9 @@
   .moment { display:flex; gap:12px; padding:8px 0; border-bottom:1px solid var(--line); }
   .moment .kind { min-width:90px; color:var(--eagle); font-weight:600; text-transform:capitalize; }
   .versus td.win { color:var(--accent); font-weight:600; }
-  #me { border-color:var(--accent); }
+  #onlyme { background:none; border:1px solid var(--accent); color:var(--text); padding:5px 10px; border-radius:999px;
+            cursor:pointer; font:inherit; white-space:nowrap; }
+  #onlyme b { color:var(--dim); font-weight:400; margin-left:6px; }
   .tag.new { border-color:var(--eagle); color:var(--eagle); }
   .meta button.link { font-size:12px; margin-left:10px; }
   .acts { white-space:nowrap; } .acts > * + * { margin-left:8px; }
@@ -245,8 +248,7 @@
     <button data-ctx="tournament">Tournament</button>
     <button data-ctx="practice">Practice</button>
   </div>
-  <select id="me" data-me title="Show one player's rounds and stats (remembered on this device)"></select>
-  <select id="units" data-units title="Distances and speeds in yards or meters, mph or km/h (remembered on this device)"></select>
+  <button id="onlyme" data-onlyme="" hidden></button>
   <button id="appbtn" hidden></button>
   <div class="meta" id="meta"></div>
 </header>
@@ -282,7 +284,7 @@ function applyHash() {
   const q = new URLSearchParams(query || "");
   const num = k => Number(q.get(k)) || null;
   const was = [state.me, state.ctx];
-  state.me = q.get("player") ?? store.get("shotcast.me") ?? "";
+  state.me = q.get("player") ?? "";
   state.ctx = ["league", "tournament", "practice"].includes(q.get("ctx")) ? q.get("ctx") : "";
   state.tab = VIEWS[view] ? view : "home";
   state.scrollTo = null;
@@ -323,10 +325,14 @@ const ordinal = (n) => n + (["th", "st", "nd", "rd"][(n % 100 - 20) % 10] || ["t
 const holeName = (label) => label ? label.replace(/, \d+ yards$/, "") : "";
 
 // ---- units ----
-// The units the viewer picked in the header (remembered on this device): yards or metres, mph or
-// km/h. The data stays in yards, feet and mph whatever GSPro was set to; only what's shown changes.
-// Short distances (putts, how close a ball finished) are feet, or metres to a tenth.
-const units = { m: store.get("shotcast.dist") === "m", kmh: store.get("shotcast.speed") === "kmh" };
+// The units the league set for the page (publish.distance_unit and speed_unit, in its "units" meta):
+// yards or metres, mph or km/h. The data stays in yards, feet and mph whatever GSPro was set to; only
+// what's shown changes. Short distances (putts, how close a ball finished) are feet, or metres to a tenth.
+const units = { m: false, kmh: false };
+function setUnits(key) {
+  const [d, s] = String(key || "").split(",");
+  units.m = d === "m"; units.kmh = s === "kmh";
+}
 const YD_M = 0.9144, FT_M = 0.3048, MPH_KMH = 1.609344;
 const distUnit = () => units.m ? "m" : "yd";
 // Yards in the picked unit, as a number; and back.
@@ -353,17 +359,8 @@ const unitText = s => units.m && s ? s.replace(/(\b(?:from|an?|to|the|one|fairwa
   `${w} ${n === "?" ? "? m" : u === "yd" ? dist(+n, 0) : feet(+n)}`) : s;
 // A speed in mph as shown: "2 mph" or "3 km/h".
 const speed = v => v === null || v === undefined ? "–" : units.kmh ? Math.round(v * MPH_KMH) + " km/h" : Math.round(v) + " mph";
-// The header's menu: both choices in one.
-const UNIT_CHOICES = [["yd,mph", "Yards · mph"], ["m,mph", "Meters · mph"], ["m,kmh", "Meters · km/h"], ["yd,kmh", "Yards · km/h"]];
-const unitsKey = () => `${units.m ? "m" : "yd"},${units.kmh ? "kmh" : "mph"}`;
-function setUnits(key) {
-  const [d, s] = key.split(",");
-  units.m = d === "m"; units.kmh = s === "kmh";
-  store.set("shotcast.dist", units.m ? "m" : null);
-  store.set("shotcast.speed", units.kmh ? "kmh" : null);
-}
 // ---- end units ----
-$("#units").innerHTML = UNIT_CHOICES.map(([k, label]) => `<option value="${k}"${k === unitsKey() ? " selected" : ""}>${label}</option>`).join("");
+setUnits(document.querySelector('meta[name="units"]').content);
 const COLOR_KEYS = new Set(["color"]);
 const KIND_LABEL = { banter: "News banter", chat: "Viewer chat", closer: "Sign-off", flight: "Ball in flight", opener: "Opening", preshot: "Pre-shot",
                      reaction: "Reaction", segment: "Between shots", shot: "Shot call" };
@@ -570,7 +567,6 @@ async function load() {
     if (!tabs().includes(state.tab) && !EXTRA_TABS.includes(state.tab)) state.tab = "home";
     showTabs();
     document.querySelectorAll("#ctx button").forEach(b => b.classList.toggle("on", b.dataset.ctx === state.ctx));
-    showMe();
     markSeen();
     const mod = new Date(body.db.modified * 1000).toLocaleString();
     const fresh = state.seen ? body.rounds.filter(r => r.ended > state.seen && (!state.me || r.players.includes(state.me))).length : 0;
@@ -583,18 +579,17 @@ async function load() {
   }
 }
 
-// The picked player ("me"): every tab narrows to them. Remembered on this device.
-function showMe() {
-  const names = state.data.players.map(p => p.name);
-  // Broadcasts are every session's, whatever the context: anyone heard in one can be picked there.
-  if (state.tab === "broadcasts") for (const b of state.data.broadcasts) for (const n of b.players) if (!names.includes(n)) names.push(n);
-  if (state.me && !names.includes(state.me)) names.push(state.me);
-  $("#me").innerHTML = `<option value="">Everyone</option>` + names.map(n => `<option${n === state.me ? " selected" : ""}>${esc(n)}</option>`).join("");
+// One player ("me"): every tab narrows to them, from a link's player= (a player's page's "Show only",
+// or a bookmark) for as long as it's followed; the header's chip says so and its × goes back to everyone.
+function showMe(on) {
+  const b = $("#onlyme");
+  b.hidden = !(on && state.me);
+  b.innerHTML = `${esc(state.me)} only<b aria-hidden="true">×</b>`;
+  b.title = `Showing only ${state.me}'s rounds and stats: tap for everyone's`;
 }
 
 function setMe(name) {
   state.me = name;
-  store.set("shotcast.me", name || null);
   state.session = null;
   if (name) { state.player = name; state.versus[0] = name; if (state.versus[1] === name) state.versus[1] = null; }
   load();
@@ -635,10 +630,10 @@ const meTitle = (t) => state.me ? `${t} · ${esc(state.me)}` : t;
 // The link to a view: the current one, or (with `v`, the tab's own keys) a round, hole, shot… on `tab`.
 function hashFor(tab = state.tab, v = null) {
   const q = new URLSearchParams();
-  q.set("player", state.me);   // empty = Everyone, so the link doesn't fall back to the recipient's pick
+  if (state.me) q.set("player", state.me);   // (none: everyone)
   if (state.ctx) q.set("ctx", state.ctx);
   const set = (k, x) => { if (x !== null && x !== undefined && x !== "") q.set(k, String(x)); };
-  if (v) for (const [k, x] of Object.entries(v)) k === "player" ? q.set(k, x) : set(k, x);
+  if (v) for (const [k, x] of Object.entries(v)) k === "player" ? (x ? q.set(k, x) : q.delete(k)) : set(k, x);
   else if (tab === "round") { set("id", state.round); set("r", state.roundGroup); set("hole", state.replayHole); }
   else if (tab === "courses") set("course", state.course);
   else if (tab === "versus") { set("a", state.versus[0]); set("b", state.versus[1]); }
@@ -1261,7 +1256,7 @@ function renderHome() {
   const moments = ms.length ? ms.map(m => `<div class="moment"><div class="kind">${esc(m.kind)}</div><div><b>${esc(m.player)}</b> · ${esc(unitText(m.text))}
     <div class="sub">${esc(m.date)} · ${esc(m.course)}${m.hole ? ` · hole ${m.hole}` : ""}${shotActions(m)}</div></div></div>`).join("")
     + `<p class="sub"><button class="link" data-tab="highlights">All records and moments →</button></p>` : "";
-  const pickHint = me ? "" : `<p class="sub">Pick yourself in the “Everyone” menu at the top to see your own numbers here and on every tab.</p>`;
+  const pickHint = me ? "" : `<p class="sub">For just your own numbers here and on every tab, find yourself on <button class="link" data-tab="players">Players</button> and choose <b>Show only</b>.</p>`;
   const lg = state.league, at = lg ? leagueDate(lg) : null;
   const league = lg ? at.weeks.map(weekCard).join("") + ctpCard(at.weeks) + standingsCard(lg.standings) : "";
   const recap = weekRecaps(at);
@@ -1345,7 +1340,7 @@ function renderPlayerPage() {
 function renderPlayer(p) {
   if (state.histFor !== p.name) { state.histFor = p.name; delete state.more.hist; }   // each player's rounds start at a page
   const pa = p.par_avg;
-  const only = state.me ? "" : `<button class="link" data-onlyme="${esc(p.name)}" title="Narrow every tab to ${esc(p.name)} (the picker at the top; remembered on this device)">Show only ${esc(p.name)} on every tab</button>`;
+  const only = state.me ? "" : `<button class="link" data-onlyme="${esc(p.name)}" title="Narrow every tab to ${esc(p.name)} (the × at the top goes back to everyone)">Show only ${esc(p.name)} on every tab</button>`;
   const others = state.data.players.filter(x => x.name !== p.name);
   const links = [only,
     others.length ? `<a class="link" href="${esc(hashFor("versus", { a: p.name, b: state.versus[1] && state.versus[1] !== p.name ? state.versus[1] : others[0].name }))}">Head-to-head</a>` : ""].filter(Boolean).join(" · ");
@@ -2863,8 +2858,8 @@ function subTabs() {
     + `${v === "live" && state.live && state.live.live ? '<span class="livedot"></span>' : ""}${VIEWS[v]}</button>`).join("")}</nav>`;
 }
 
-// The header's All/League/Tournament/Practice and player picker, on the views they narrow: the booth's are about
-// every session (Broadcasts can still pick a player's); the video and the schedule are the sim's. A
+// The header's All/League/Tournament/Practice and one-player chip, on the views they narrow: the booth's are about
+// every session (Broadcasts can still narrow to a player's); the video and the schedule are the sim's. A
 // round is the round whatever's picked; a player's page is theirs (in the context picked).
 const CTX_TABS = ["home", "players", "player", "versus", "rounds", "courses", "highlights"];
 const ME_TABS = ["home", "players", "versus", "rounds", "courses", "highlights", "broadcasts"];
@@ -2874,8 +2869,7 @@ function showScope() {
   // Only the kinds there are rounds of (and whichever is picked, so it can be seen and left).
   if (d) for (const k of ["league", "tournament"])
     $(`#ctx button[data-ctx="${k}"]`).style.display = d[`has_${k}`] || state.ctx === k ? "" : "none";
-  $("#me").style.display = ME_TABS.includes(state.tab) ? "" : "none";
-  if (state.data) showMe();
+  showMe(ME_TABS.includes(state.tab));
 }
 
 function showTabs() {
@@ -2953,7 +2947,7 @@ document.addEventListener("click", (e) => {
     render();
     return;
   }
-  if (t.dataset.onlyme) {
+  if ("onlyme" in t.dataset) {
     setMe(t.dataset.onlyme);
     window.scrollTo({ top: 0, behavior: "smooth" });
     return;
@@ -3063,12 +3057,7 @@ document.addEventListener("click", (e) => {
 
 document.addEventListener("change", (e) => {
   const t = e.target;
-  if (t.dataset.me !== undefined) {
-    setMe(t.value);
-  } else if (t.dataset.units !== undefined) {
-    setUnits(t.value);
-    render();
-  } else if (t.dataset.versus !== undefined) {
+  if (t.dataset.versus !== undefined) {
     state.versus[+t.dataset.versus] = t.value;
     render();
   } else if (t.dataset.session !== undefined) {

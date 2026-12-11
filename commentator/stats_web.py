@@ -1837,7 +1837,8 @@ def make_server(db_path: str | Path, port: int = 8765, names: dict[str, str] | N
                     return self._send(404, b"not found", "text/plain", head)
                 return self._range(*got, head)
             ready.wait()   # (not a half-built page, nor the last version's)
-            if rel == "latest.json" or built["key"] is None:   # (a first build that failed: again)
+            # (the page too: its name, colours and units are in it, read before it asks for latest.json)
+            if rel in ("latest.json", "index.html") or built["key"] is None:   # (a first build that failed: again)
                 try:
                     refresh()
                 except (OSError, sqlite3.Error) as e:

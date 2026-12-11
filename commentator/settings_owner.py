@@ -64,6 +64,8 @@ FIELDS: dict[str, Owner] = {
     "tts.kokoro_voices": "pc",
     "publish.site_name": "web",
     "publish.more_tab": "web",
+    "publish.distance_unit": "web",
+    "publish.speed_unit": "web",
     "publish.season_start": "web",
     "publish.theme": "web",
     "publish.recaps": "web",
