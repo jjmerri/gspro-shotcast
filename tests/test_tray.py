@@ -325,8 +325,8 @@ def test_a_downloaded_update_installs_itself_once_gspro_has_been_closed_a_while(
     app._clear_to_install = lambda v: tray.Tray._clear_to_install(app, v)
     monkeypatch.setattr(tray, "installs_updates", lambda: True)
     monkeypatch.setattr(tray, "gspro_running", lambda: running[0])
-    others = [7]                                             # its own booth, which doesn't count
-    monkeypatch.setattr(tray, "other_booths", lambda: others)
+    others = [(7, 1)]                                        # its own booth, which doesn't count
+    monkeypatch.setattr(tray, "booth_processes", lambda: others)
     idle = lambda t: (clock.__setitem__(0, t), tray.Tray.install_when_idle(app))[1]   # noqa: E731
     assert not idle(100.0)                                   # GSPro's open, and someone's playing
     running[0] = False
@@ -337,9 +337,9 @@ def test_a_downloaded_update_installs_itself_once_gspro_has_been_closed_a_while(
     assert not idle(100.0 + tray.IDLE_INSTALL_S)             # on air, or can't tell
     app.surely_off_air, app.booth.state = (lambda: True), "other"
     assert not idle(100.0 + tray.IDLE_INSTALL_S)             # a booth this tray didn't start
-    app.booth.state, others[:] = "running", [7, 9]
+    app.booth.state, others[:] = "running", [(7, 1), (9, 2)]
     assert not idle(100.0 + tray.IDLE_INSTALL_S)             # one started since, not from here
-    others[:] = [7]
+    others[:] = [(7, 1), (8, 7)]                             # (a venv's python.exe hands over to the real one)
     assert idle(100.0 + tray.IDLE_INSTALL_S) and applied == [1]
     assert not idle(200.0 + tray.IDLE_INSTALL_S) and applied == [1]   # tried once
 
@@ -362,7 +362,7 @@ def test_an_update_installs_with_gspro_open_after_a_countdown_once_nobodys_playe
     app._clear_to_install = lambda v: tray.Tray._clear_to_install(app, v)
     monkeypatch.setattr(tray, "installs_updates", lambda: True)
     monkeypatch.setattr(tray, "gspro_running", lambda: True)
-    monkeypatch.setattr(tray, "other_booths", lambda: [7])
+    monkeypatch.setattr(tray, "booth_processes", lambda: [(7, 1)])
     idle = lambda t: (clock.__setitem__(0, t), tray.Tray.install_when_idle(app))[1]   # noqa: E731
     struck[0] = tray.IDLE_INSTALL_S - 1
     assert not idle(100.0) and not shown                     # a shot under half an hour ago

@@ -4,7 +4,7 @@ import pytest
 import yaml
 
 from commentator import gspro_dir
-from commentator.settings_files import set_yaml
+from commentator.settings_files import remove_yaml, set_yaml
 from commentator.tray_ui import apply_changes
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -135,3 +135,32 @@ def test_a_commentator_config_yaml_leaves_out_shows_as_their_default():
     cfg = Config(personas={"pbp": {"name": "Jim", "style": "Dry."}})
     assert config_value(cfg, ("personas", "pbp", "name")) == "Jim"
     assert config_value(cfg, ("personas", "color", "name")) == "Duke"
+
+
+def test_a_model_is_written_on_one_line_over_its_commented_example():
+    text = "llm:\n  live: { provider: openai }   # fast\n  # chat:    { provider: openai }\n"
+    out = set_yaml(text, ("llm", "chat"), {"provider": "openrouter", "model": "openai/gpt-6.2-sol",
+                                           "openrouter": {"order": ["openai"], "require_parameters": True}})
+    assert "  chat: {provider: openrouter, model: openai/gpt-6.2-sol, openrouter: {order: [openai], " \
+           "require_parameters: true}}" in out and "# fast" in out
+
+
+def test_removing_a_key_keeps_the_comments_and_the_rest():
+    text = "llm:\n  # the live model\n  live: {provider: openai}\n  segment:\n    provider: openai\n    model: x\n" \
+           "  # news: {}\ntts:\n  provider: openai\n"
+    out = remove_yaml(text, ("llm", "segment"))
+    assert yaml.safe_load(out) == {"llm": {"live": {"provider": "openai"}}, "tts": {"provider": "openai"}}
+    assert "# the live model" in out and "# news: {}" in out
+    assert remove_yaml(out, ("llm", "segment")) == out
+    only = remove_yaml("llm:\n  segment: {model: x}\ntts: {}\n", ("llm", "segment"))
+    assert yaml.safe_load(only)["llm"] is None   # (a block left empty)
+
+
+def test_removing_a_key_it_cant_find_but_the_file_has_refuses():
+    import pytest
+
+    from commentator.settings_files import remove_yaml
+
+    with pytest.raises(ValueError, match="edit it by hand"):
+        remove_yaml('llm:\n  "segment": {provider: anthropic, model: x}\n', ("llm", "segment"))
+    assert remove_yaml("llm:\n  live: {model: x}\n", ("llm", "segment")) == "llm:\n  live: {model: x}\n"

@@ -30,8 +30,13 @@ class AnthropicClient(LLMClient):
                 raise RuntimeError("ANTHROPIC_API_KEY is not set (in this PC's Shotcast Cloud profile: Settings, API keys)")
             self._client = AsyncAnthropic(api_key=key, timeout=cfg.timeout_seconds, max_retries=1)
         else:
-            # Reads ANTHROPIC_API_KEY (or an `ant auth login` profile).
+            # Reads ANTHROPIC_API_KEY (or an `ant auth login` profile). With neither it would build fine
+            # and fail every call, so a booth missing the key says so as it starts.
             self._client = AsyncAnthropic(timeout=cfg.timeout_seconds, max_retries=1)
+            from ..booth_check import has_credentials
+
+            if not has_credentials(self._client):
+                raise RuntimeError("ANTHROPIC_API_KEY is not set")
         # How this model turns thinking off; None when it can't, so the lowest effort stands in.
         self._thinking_off: dict[str, str] | None = {"type": "disabled"}
 

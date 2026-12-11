@@ -17,7 +17,7 @@ the league file, `logs\` with season.db, backups and the booth, tray and `booth-
 lives in `%LOCALAPPDATA%\Shotcast`.
 
 **Updating.** The tray offers new releases (**Check for updates** / **Restart to update**). With
-**Install updates automatically** ticked in the menu (the default), a downloaded update also
+**Options → Install updates automatically** ticked in the menu (the default), a downloaded update also
 installs by itself as Shotcast starts, or once GSPro's been closed for 30 minutes, or open with
 nobody hitting a shot for 30 minutes (after an on-screen countdown you can postpone), never with a
 round on or the stream on air. Untick it to install only from **Restart to update**. An update

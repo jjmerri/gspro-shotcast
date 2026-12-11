@@ -305,6 +305,15 @@ def localized_voice(voice: str, language: str) -> str:
 CloudVoice = Literal["openai", "google", "azure"]
 
 
+
+def azure_region_name(text: str) -> str:
+    """An Azure region as its URL takes it ("East US" -> eastus). Only letters and digits: it's the
+    host the Speech key is sent to. Blank is the default, eastus."""
+    name = re.sub(r"\s+", "", text).lower() or "eastus"
+    if not re.fullmatch(r"[a-z0-9]+", name):
+        raise ValueError(f"{text!r} isn't an Azure region: one like eastus or westeurope")
+    return name
+
 class TTSConfig(BaseModel):
     # Cloud voices by default (OPENAI_API_KEY); `google` for Google's Chirp 3 HD voices
     # (GOOGLE_TTS_API_KEY); `azure` for Microsoft's neural voices (AZURE_SPEECH_KEY); `kokoro` voices
@@ -340,6 +349,11 @@ class TTSConfig(BaseModel):
     azure_voices: dict[str, str] = Field(default_factory=lambda: {
         "pbp": "en-GB-RyanNeural", "color": "en-US-AndrewNeural"})
     azure_region: str = "eastus"
+
+    @field_validator("azure_region", mode="before")
+    @classmethod
+    def _azure_region(cls, v: Any) -> Any:
+        return azure_region_name(v) if isinstance(v, str) else "eastus" if v is None else v
     # Persona key -> the speaking style for a big moment (the voice must support it; Andrew has
     # none). styledegree runs 0.01-2.
     azure_styles: dict[str, str] = Field(default_factory=lambda: {"pbp": "cheerful"})

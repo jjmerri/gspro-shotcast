@@ -20,7 +20,7 @@ backups and screenshots. The stats page is served on this PC only (`127.0.0.1`).
 if there is. The request carries your IP address and the app's name, as any web request does, and
 nothing about your rounds. GitHub's privacy statement applies:
 https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement. Untick
-"Check for updates automatically" in the installer, or in the tray menu, to turn it off; "Check
+"Check for updates automatically" in the installer, or under Options in the tray menu, to turn it off; "Check
 for updates" in the menu still works when you ask.
 
 **Things you switch on.** These are off until you turn them on and give them your own account or
