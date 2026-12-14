@@ -29,9 +29,11 @@ Copy `matrix.py`, `qa.py` and `render.py` plus `WORK/en-<persona>/text/` to the 
 and a `voices.json` (see the `render.py` docstring) to the work folder, then in the Chatterbox venv:
 
 ```bat
-python render.py C:\ShotcastTools\packs\en-roast --workers 4
+python render.py C:\ShotcastTools\packs\en-roast --workers 2
 python render.py C:\ShotcastTools\packs\en-roast status
 ```
+
+Two workers fit a 16 GB card (about 20 lines a minute); a third spills out of VRAM and crawls.
 
 Create `STOP` in the work folder to stop after the running lines (the run deletes it as it exits); rerun to
 resume. `--retry-failed` gives

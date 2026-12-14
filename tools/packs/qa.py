@@ -121,6 +121,12 @@ def ordinal_words(n: int) -> str:
 # "isnt" etc. once the apostrophe is gone, and the word before the "not" when spelt out.
 _CONTRACTED = {w: w for w in ("is", "was", "do", "does", "did", "are", "were", "could", "would", "should", "has",
                               "have", "had", "must", "need")} | {"wo": "will", "ca": "can"}
+# How the recogniser writes a golf call word it heard correctly (checked by ear: George's "Par is the result"
+# comes back "Power", "Holed from a long way out" as "Hold"). Only a transcript word that aligns with the
+# script's call word is respelt, so "Pure power" heard as "Pure par" is still wrong, and a stray "power"
+# can't stand in for a dropped "par".
+_SOUNDALIKE = {"parr": "par", "pah": "par", "power": "par", "hold": "holed", "birdy": "birdie", "bogie": "bogey",
+               "bogy": "bogey"}
 
 
 def normalize(text: str, expand: bool = True) -> list[str]:
@@ -144,9 +150,23 @@ def normalize(text: str, expand: bool = True) -> list[str]:
     return out
 
 
+def _respell(script: list[str], heard: list[str]) -> list[str]:
+    """The transcript with a lookalike respelt where it stands in for the script's call word, word for word."""
+    if len(script) == len(heard) and all(h == w or _SOUNDALIKE.get(h) == w for w, h in zip(script, heard)):
+        return list(script)   # word for word already ("Birdie! Birdie!" heard "Birdy! Birdie!")
+    out = list(heard)
+    for tag, i1, i2, j1, j2 in SequenceMatcher(None, script, heard, autojunk=False).get_opcodes():
+        if tag == "replace" and i2 - i1 == j2 - j1:   # word for word; a span that grew or shrank can't be paired
+            for i, j in zip(range(i1, i2), range(j1, j2)):
+                if _SOUNDALIKE.get(heard[j]) == script[i]:
+                    out[j] = script[i]
+    return out
+
+
 def word_errors(script: str, heard: str) -> int:
     """Word edit distance: substituted, dropped and added words (a babbled tail counts)."""
-    a, b = normalize(script), normalize(heard)
+    a = normalize(script)
+    b = _respell(a, normalize(heard))
     row = list(range(len(b) + 1))
     for i, x in enumerate(a, 1):
         prev, row[0] = row[0], i
@@ -177,13 +197,15 @@ def says(script: str, heard: str) -> tuple[bool, int, float]:
     n = len(normalize(script, expand=False))   # "It didn't drop" is a three-word call however it's spelt
     # A short call has no room for a wrong word: "For birdie" heard as "For bogey" is a different call.
     allowed = 0 if n <= 3 else max(1, int(0.15 * n + 0.5))
-    a, b = "".join(normalize(script)), "".join(normalize(heard))
+    said = normalize(script)
+    got = _respell(said, normalize(heard))
+    a, b = "".join(said), "".join(got)
     if not b:
         return False, errs, 0.0
     sim = SequenceMatcher(None, a, b).ratio() if a and b else 0.0
     if n <= 3:  # too short to forgive a lookalike: "playable" heard as "unplayable" scores 0.94
         return errs == 0, errs, round(sim, 3)
-    if _call(normalize(script)) != _call(normalize(heard)):
+    if _call(said) != _call(got):
         return False, errs, round(sim, 3)
     return errs <= allowed or sim >= 0.93, errs, round(sim, 3)
 

@@ -1,7 +1,7 @@
 """Voice a pack's lines with Chatterbox, checking every clip: Whisper must hear the script, and the audio must
 not be empty, clipped, stalled or rushed. A failed take is re-rolled with a new seed, up to --attempts.
 
-    python render.py WORK [--workers 4] [--whisper-device cuda]   # render (resumes where it stopped)
+    python render.py WORK [--workers 2] [--whisper-device cuda]   # render (resumes where it stopped)
     python render.py WORK status                                  # progress, without loading any model
 
 WORK holds text/<cell>.json (from write_text), voices.json and the reference clips it names, e.g.
@@ -319,7 +319,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("work", type=Path)
     ap.add_argument("command", nargs="?", default="render", choices=("render", "status"))
-    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--whisper-device", default="cuda")
     ap.add_argument("--attempts", type=int, default=4, choices=range(1, 21), metavar="1-20")
     ap.add_argument("--retry-failed", action="store_true")

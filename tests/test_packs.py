@@ -29,6 +29,20 @@ def test_says_forgives_number_spelling_and_a_slip_but_not_a_wrong_line():
     assert not qa.says("That putt is not going in.", "That putt is going in.")[0]
     assert not qa.says("That one breaks left, softly.", "That one breaks right, softly.")[0]
     assert qa.says("That putt isn't going in today.", "That putt is not going in today.")[0]
+    # the recogniser's spellings of a call word it heard right, all confirmed by ear on George's takes
+    assert qa.says("Steady golf. Par is the result, and there's not much more to say.",
+                   "Steady golf. Power is the result, and there's not much more to say.")[0]
+    assert qa.says("Rolling, rolling, and it drops! Holed from a long way out.",
+                   "Rolling, rolling, and it drops. Hold from a long way out.")[0]
+    assert qa.says("Par was there for the taking, and the hole spat it out.",
+                   "Parr was there for the taking and the holes spat it out.")[0]
+    assert not qa.says("Par is the result, and that is all.", "Bogey is the result, and that is all.")[0]
+    assert not qa.says("Pure power.", "Pure par.")[0]
+    assert not qa.says("That is pure power off the tee today.", "That is pure par off the tee today.")[0]
+    assert not qa.says("Par. That swing had enough speed to carry the trees today.",
+                       "That swing had enough power to carry the trees today.")[0]
+    assert not qa.says("Par. Strength off the tee saved the day.", "Power off the tee saved the day.")[0]
+    assert qa.says("Birdie! Birdie!", "Birdy! Birdie!")[0]
     assert not qa.says("It started left but came back right toward the cup.",
                        "It started right but came back left toward the cup.")[0]
     assert qa.says("Cannot miss.", "Can not miss.")[0] and qa.says("It didn't drop.", "It did not drop.")[0]
