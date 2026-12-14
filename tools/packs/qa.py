@@ -31,6 +31,16 @@ def words(text: str) -> int:
     return len(text.split())
 
 
+_BUNKER = re.compile(r"\b(bunkers?|traps?|rakes?|raked|raking)\b", re.I)
+
+
+def cell_problem(cell_id: str, text: str, voiced: str) -> str | None:
+    """A fact the line can't know in this scenario: a sand lie may be a waste area, not a bunker."""
+    if cell_id.startswith("lie/") and cell_id.endswith("/sand") and (_BUNKER.search(text) or _BUNKER.search(voiced)):
+        return "calls the sand a bunker"
+    return None
+
+
 def line_problem(text: str, voiced: str, slots: tuple[str, ...], max_words: int) -> str | None:
     """Why a written line can't go in the pack, or None. `voiced` is the placeholder-free form the voice says."""
     used = SLOT.findall(text)

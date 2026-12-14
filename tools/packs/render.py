@@ -33,7 +33,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from matrix import KINDS, cells  # noqa: E402
-from qa import AUDIO_QA, audio_problem, line_problem, says, tidy, trim  # noqa: E402
+from qa import AUDIO_QA, audio_problem, cell_problem, line_problem, says, tidy, trim  # noqa: E402
 
 ENGINE = "chatterbox-1"
 
@@ -85,7 +85,8 @@ def jobs(work: Path, text: dict[str, dict] | None = None) -> list[Job]:
         for i, item in enumerate(d["items"]):
             # A rule tightened since the text was written drops the whole exchange here too, not only in the
             # writer, so a render or build resumed without rewriting never voices or packs it.
-            if any(line_problem(x["text"], x["voiced"], c.slots, c.max_words) for x in item):
+            if any(line_problem(x["text"], x["voiced"], c.slots, c.max_words) or cell_problem(c.id, x["text"], x["voiced"])
+                   for x in item):
                 continue
             for j, line in enumerate(item):
                 # A clip is its speaker and words: editing or dropping another line or item never orphans it.

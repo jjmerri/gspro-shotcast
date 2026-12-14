@@ -68,6 +68,13 @@ def test_clean_keeps_placeholders_in_text_only_and_rejects_bad_lines():
                                    "voiced": "Sinks it."}]}) == "names a distance"
     assert clean(PUTT, {"lines": [{"speaker": "pbp", "text": "That three wood is perfect.", "voiced": "x"}]}) \
         == "a club or yardage"
+    sand = next(c for c in cells() if c.id == "lie/approach/sand")
+    assert clean(sand, {"lines": [{"speaker": "pbp", "text": "Plugged in the bunker.", "voiced": "x"}]}) \
+        == "calls the sand a bunker"
+    assert clean(sand, {"lines": [{"speaker": "pbp", "text": "{name} finds the sand.", "voiced": "Finds the bunker."}]}) \
+        == "calls the sand a bunker"
+    assert not isinstance(clean(sand, {"lines": [{"speaker": "pbp", "text": "Into the sand it goes.", "voiced": "x"}]}),
+                          str)
 
 
 def test_load_drops_saved_items_that_fail_todays_checks(tmp_path):

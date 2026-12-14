@@ -69,7 +69,8 @@ LIES = {
     "deep_rough": "buried in thick grass, real trouble",
     "pine_straw": "in the trees on pine straw, blocked or having to scramble",
     "leaves": "in a bed of fallen leaves, hard to find and hard to judge",
-    "sand": "in a bunker",
+    # The booth's sand lie is a bunker, a waste area or desert alike, so the line can only know it's sand.
+    "sand": "in the sand (a bunker, a waste area or desert, so say sand and never bunker, trap or rake)",
     "bare_ground": "on bare dirt, a tight lie with no grass under the ball",
     "rocks": "on stone or among rocks, an awkward lie that could damage the club",
     "cart_path": "on the cart path, relief or a flyer",

@@ -23,7 +23,7 @@ from commentator.prompts import BOOTH_TONES, TONE_EXAMPLES, TONE_REMINDER
 
 from .copilot_llm import ClaudeCodeLLM, CopilotLLM, extract_json
 from .matrix import COLOR, PBP, Cell, cells
-from .qa import SLOT, is_repeat, line_problem, tidy
+from .qa import SLOT, cell_problem, is_repeat, line_problem, tidy
 
 PRICES = {"gpt-6.2-sol": (2.0, 10.0), "gpt-6-luna": (0.10, 0.50), "claude-opus-5-5": (4.0, 20.0),
           "claude-fable-5-2": (8.0, 40.0), "gpt-6.3-astra": (8.0, 40.0)}
@@ -147,7 +147,7 @@ def clean(cell: Cell, raw: dict) -> list[dict] | str:
         text, voiced = tidy(line.get("text", "")).strip('"'), tidy(line.get("voiced", "")).strip('"')
         if not SLOT.search(text):
             voiced = text
-        if problem := line_problem(text, voiced, cell.slots, cell.max_words):
+        if problem := line_problem(text, voiced, cell.slots, cell.max_words) or cell_problem(cell.id, text, voiced):
             return problem
         out.append({"speaker": want, "text": text, "voiced": voiced})
     return out
