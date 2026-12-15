@@ -20,7 +20,8 @@ class RecapMixin:
         after it."""
         p = self.cfg.publish
         if not (p.enabled and p.bucket and p.recaps and self._league_page_on and self.commentary_on
-                and self.speech is not None) or self.cfg.source.type == "replay":
+                and self.speech is not None) or self.cfg.source.type == "replay" \
+                or self.cfg.canned.model_free:   # (every line canned: no model writes the recap either)
             return
         if self._recap_task and not self._recap_task.done():
             self._recap_again = True

@@ -291,6 +291,34 @@ Dutch. The models still get English instructions and facts and answer in that la
   still catches wrong digits, but lets most other mistakes through, so expect more of them on air.
 - The stats page, the tray and the logs stay in English.
 
+### Canned lines
+
+`canned` in `config.yaml` (the tray's Settings > Booth > Canned lines) takes lines from a pack of
+pre-written commentary instead of the model: no model cost per line, and a personality of its own.
+The booth picks a line written for the moment (a long birdie putt that drops, a drive into the
+rough, a bogey with a par five next) and doesn't repeat it until most of that moment's lines have aired
+(`packs/played.json` remembers across sessions).
+
+- **Presets:** `best` writes every line live (the default). `cheaper` takes the busiest, most formulaic
+  lines from the pack: the calls in the air, the instant results, the between-holes wraps and the
+  asides (filler talk in place of news and trivia). `cheapest` takes everything from the pack and
+  makes no model calls at all: no news, trivia, live score or chat takes either. `custom` takes the
+  line types listed in `canned.custom`: `flight`, `reactions`, `preshot`, `shot`, `segment`,
+  `opener`, `closer`, `banter`.
+- **Packs:** `broadcast`, `roast` or `adult` (an adults-only booth: swearing welcome). A pack is one
+  zip per line type, `packs/en-<pack>-<type>.zip`; a line type whose zip is missing stays live.
+  Packs are English only: with another `commentary.language`, every line stays live.
+- **Voices:** `voice: pack` plays the pack's own recordings, which cost nothing but never say a name,
+  a club or a distance ("the player", "that putt"). `voice: live` has the booth's voices (`tts`) read
+  the pack's words with the names, distances and course filled in, at the usual voice cost. The pack's
+  voices are its own two commentators, not the booth's, so a mixed booth (some lines live) switches
+  voices between them; with `voice: live`, it doesn't. A few stock lines (a ball into the trees)
+  are always in the booth's voices.
+- **What's lost:** a canned line knows the moment, not the round: no streaks, no league standings,
+  no callbacks to an earlier hole, no course knowledge. A notable shot the pack has nothing for goes
+  quiet rather than calling the model. The opener and closer name the players and course only with
+  `voice: live`.
+
 ## Cost
 
 With the default cloud setup, expect roughly (measured on real rounds):
@@ -311,6 +339,9 @@ Keeping spend in check:
   A bug or a booth left running then can't run up a surprise bill.
 - **Click the ON AIR badge** (or `run --no-commentary`) when you don't want commentary: off air
   makes no model or voice calls, and shots are still recorded.
+- **Canned lines** (see [Canned lines](#canned-lines)): `canned.preset: cheaper` takes the busiest
+  lines from a pack, and `cheapest` makes no model calls at all; with `canned.voice: pack`, those
+  lines cost nothing to voice either.
 - **Voice on the PC**: Kokoro voices cost nothing per line, which removes most of the bill
   (see [Choosing a setup](#choosing-a-setup)); Ollama for the text too makes it $0.
 - **See what you actually spent.** `logs/usage.jsonl` gets a row for every model call (Jev's minimap

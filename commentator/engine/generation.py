@@ -34,9 +34,10 @@ class GenerationMixin:
         # `system` lets the opener/closer force their round's variant (league/practice): they compose
         # before (opener) or around the edge of (closer) `self.round` being the live round, so the
         # property can't be trusted to pick the right stakes framing for them.
-        if not self.commentary_on:
+        if not self.commentary_on or self.cfg.canned.model_free:
             # Every model call funnels through here; with commentary off it answers "nothing to say",
             # so the opener, plans, reactions, wraps and closer all come out empty and are skipped.
+            # So too with every line canned: a moment the packs have nothing for (one missing) is quiet.
             return "{}"
         started = time.monotonic()
         system, schema = system or self.system, schema or self.schema
@@ -216,7 +217,7 @@ class GenerationMixin:
         if not lines:
             return
         self.state.record_lines(lines)
-        self.speech.say(lines)
+        self.speech.say(lines)   # (a canned line's `_clip` plays as is: Speech.say)
         self._write_transcript(lines, kind, shot_id)
 
     async def _speak(

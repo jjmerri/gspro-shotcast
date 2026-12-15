@@ -6,7 +6,7 @@ import re
 import time
 
 from .common import PendingOpening, REST_WAIT_SECONDS, _gspro_name, log
-from .. import perf_log
+from .. import canned, perf_log
 from ..facts import course_listing_facts
 from ..health import RoundCounters
 from ..hud import Hud, Scorecard
@@ -193,6 +193,44 @@ class RoundStartMixin:
         return opener_prompt(facts=facts, recent_lines=self.state.recent_lines, max_words=c.opener_max_words,
                              max_lines=c.opener_max_lines, league=r.is_league,
                              course_notes=course_listing_facts(r.course_card), after_drive=not self._opener_at_tee)
+
+    def _canned_opener(self, r: Round, first: str | None = None, preround: bool = False) -> list:
+        """The opener from the pack (canned.py), and before the first swing, the send to the first tee."""
+        from datetime import datetime
+
+        who = canned.names([self._display(p) for s in r.sides for p in s.players] if r.teams_guessed()   # (no teams yet)
+                           else [self._display(s.players[0]) if len(s.players) == 1 else s.label for s in r.sides])
+        # (the pack's openers are league, practice or casual: a tournament gets only the send to the tee)
+        got = [] if r.is_tournament else self._canned_pick(
+            "opener", canned.opener_cells(r.is_league, len(r.sides), datetime.now().hour),
+            {"name": who, "course": r.course}, about=r) or []
+        # (the card's or the opening banner's alone: r.par can hold the last round's par for a hole the
+        # card lacks)
+        if preround:
+            card = r.course_card
+            par = card.par.get(r.start_hole) if card and r.start_hole and not r.start_hole_assumed else None
+        else:
+            label, card = self.state.current_hole, r.course_card
+            shown = re.match(r"Hole (\d+)", label or "")
+            known = r.start_hole and not r.start_hole_assumed
+            other = shown and known and int(shown.group(1)) != r.start_hole
+            # (the card's for a known start too, the banner's number unread; none where they disagree)
+            carded = card.par.get(r.start_hole) if known and card and card.par else None
+            par = None if other else self._canned_hole_par(label, r, also=(carded,),
+                                                           hole=r.start_hole if known else None)
+        tee = []
+        if (preround or self._opener_at_tee) and par in (3, 4, 5):
+            tee = self._canned_pick("opener", f"first_tee/par{par}", {"name": self._display(first) if first else None},
+                             about=r) or []
+        # Capped like a written opener (it plays over a load that can be quick), the send to the tee kept.
+        cap = self.cfg.commentary.opener_max_lines
+        lines = ([line for line, _ in got][:max(0, cap - len(tee))] + [line for line, _ in tee])[:cap]
+        for line, _ in got:   # (an introduction a held opener drops if the round turns out a tournament)
+            line._opener_intro = True
+        for line, _ in tee:   # (and a send to the tee it drops for another starter, or opening par, than it named)
+            line._starter, line._tee_par = first, par
+        log.info("Canned opener: %r", [line.text for line in lines])
+        return lines
 
     def _same_course(self, x: str | None, y: str | None) -> bool:
         a, b = self._canonical_course(x), self._canonical_course(y)
@@ -777,8 +815,20 @@ class RoundStartMixin:
             else:
                 log.info("Round %s started on %s (%s); prepared opener aired, no tee-time model call",
                          pending.round.id, pending.round.course, "league" if is_league else "practice")
-                if c.opener:
-                    self._air_lines("opener", pending.lines)
+                # (a canned introduction held from before SGT's status was known: not for a tournament; nor
+                # its send to the tee naming another starter than the one up)
+                # (or another par than the opening hole's as confirmed now: the start can have moved since)
+                p = pending.round
+                known = p.start_hole and not p.start_hole_assumed
+                shown = re.match(r"Hole (\d+)", self.state.current_hole or "")
+                label = self.state.current_hole if shown and known and int(shown.group(1)) == p.start_hole else None
+                opening_par = self._canned_hole_par(label, p, hole=p.start_hole) if known else None
+                lines = [line for line in pending.lines
+                         if not (p.is_tournament and getattr(line, "_opener_intro", False))
+                         and getattr(line, "_starter", None) in (None, first)
+                         and getattr(line, "_tee_par", opening_par) == opening_par]
+                if c.opener and lines:
+                    self._air_lines("opener", lines)
             return
         if is_league:
             await self._apply_live_handicaps(self._round_players(names))
@@ -810,6 +860,9 @@ class RoundStartMixin:
         if aired_players is not None and tee_players <= aired_players:
             log.info("An opener already aired over the load for %s; the tee read %s (a subset) - not "
                      "airing a second", sorted(aired_players), sorted(tee_players))
+            return
+        if self.packs.on("opener"):
+            self._air_lines("opener", self._canned_opener(r, first))
             return
         await self._history_ready(names)
         user, facts_text = self._opener_io(r, first)

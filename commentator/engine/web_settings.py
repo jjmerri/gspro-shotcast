@@ -72,6 +72,7 @@ class WebSettingsMixin:
         self._opener_gen += 1   # (one still composing is dropped as it finishes)
         self._opener_prepared_for = frozenset()
         self.speakers = list(cfg.personas)
+        self.packs.speakers = self.speakers
         self._persona_names = [p.name for p in cfg.personas.values()]
         self.schema = output_schema(self.speakers)
         self._use_league(self.league)   # (the prompts: the personas, the language)
@@ -89,12 +90,13 @@ class WebSettingsMixin:
             else:
                 self.set_commentary(cfg.commentary.enabled)
         on = self.commentary_on
+        live_asides = on and not self.cfg.canned.model_free   # (every line canned: no aside reads them)
         if "news" in sections:
             if self._news_task is not None:
                 self._news_task.cancel()
                 self._news_task = None
             self.news = GolfNews(cfg.news.feeds, cfg.news.limit, max_age_days=cfg.news.max_age_days) \
-                if cfg.news.enabled and on else None
+                if cfg.news.enabled and live_asides else None
             if self.news is not None:
                 self._news_task = asyncio.create_task(self._news_loop(), name="news")
         if "weather" in sections:
@@ -107,9 +109,9 @@ class WebSettingsMixin:
             if self.weather is not None:
                 self._weather_task = asyncio.create_task(self._weather_loop(), name="weather")
         if "scores" in sections:
-            self.scores = LiveScores(cfg.scores.tours, cfg.scores.teams) if cfg.scores.enabled and on else None
+            self.scores = LiveScores(cfg.scores.tours, cfg.scores.teams) if cfg.scores.enabled and live_asides else None
         if "trivia" in sections:
-            self.trivia = CourseTrivia(cfg.trivia.pages) if cfg.trivia.enabled and on else None
+            self.trivia = CourseTrivia(cfg.trivia.pages) if cfg.trivia.enabled and live_asides else None
         if cfg.asides_on and cfg.llm.news and self.news_llm is self.closer_llm:
             # Asides turned on since the start: their own model, as the start builds it (llm.news).
             try:

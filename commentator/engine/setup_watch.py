@@ -690,11 +690,14 @@ class SetupWatchMixin:
         # opening hole is still unknown until the tee, so _opener_io leaves the hole out too.
         first = None if r.format == "alternate" else (
             (self.league.match_player(names[0]) or names[0]) if names else None)
-        await self._history_ready(names)   # (paired: the players' histories, a moment at most)
-        user, facts_text = self._opener_io(r, first=first, preround=True)
-        lines = await self._compose("opener", self.opener_llm, user, facts_text, [], mode="round",
-                                    system=self._system_league if is_league else self._system_practice,
-                                    max_words=self.cfg.commentary.opener_max_words, about=r)
+        if self.packs.on("opener"):
+            lines = self._canned_opener(r, first, preround=True)
+        else:
+            await self._history_ready(names)   # (paired: the players' histories, a moment at most)
+            user, facts_text = self._opener_io(r, first=first, preround=True)
+            lines = await self._compose("opener", self.opener_llm, user, facts_text, [], mode="round",
+                                        system=self._system_league if is_league else self._system_practice,
+                                        max_words=self.cfg.commentary.opener_max_words, about=r)
         if not lines:
             log.info("Early opener for %r produced no lines; it'll be made at the tee", r.course)
             if gen is not None and gen == self._opener_gen:

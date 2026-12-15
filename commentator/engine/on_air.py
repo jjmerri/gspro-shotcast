@@ -67,6 +67,16 @@ class OnAirMixin:
                                              self.league.plain_full_names()))
         return self._on_air_cache[1]
 
+    def _canned_pick(self, kind: str, cells: str | list[str], fill: dict | None = None, about: Round | None = None):
+        """A pack item (Packs.pick), its names as said on air (nicknames) when the booth voices it. Off
+        air, none, as a model call then answers nothing (_complete): an opener isn't taken as aired."""
+        if not self.commentary_on:
+            return None
+        return self.packs.pick(kind, cells, fill, spoken=self._canned_spoken(about))
+
+    def _canned_spoken(self, about: Round | None = None):
+        return self._on_air(about).spoken if self.cfg.canned.voice == "live" else None
+
     def _display(self, player: str | None) -> str | None:
         """How the booth refers to whoever hit: the team, when the hitter can't be known."""
         if self._anonymous(player):
@@ -413,7 +423,8 @@ class OnAirMixin:
         r = self.round
         par = self.current_par
         side = next((s for s in (r.sides if r else []) if s.key == side_key), None)
-        if not r or r.ended or par is None or side is None or self.segment_llm is None or not scores:
+        if not r or r.ended or par is None or side is None or self.segment_llm is None or not scores \
+                or self.packs.on("segment"):
             return
         finished = self.state.current_hole
         recap = self.state.hole_recap(finished, name=lambda p: self._display(p) or p)

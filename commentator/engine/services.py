@@ -54,17 +54,18 @@ class ServicesMixin:
             self.speech.muted = True
             return
         self.speech.muted = False
-        asyncio.create_task(self.speech.prepare(Line(self.speakers[0], "Warming up.")))
-        if self.news is None and self.cfg.news.enabled:
+        if not self._pack_voiced_only:
+            asyncio.create_task(self.speech.prepare(Line(self.speakers[0], "Warming up.")))
+        if self.news is None and self.cfg.news.enabled and not self.cfg.canned.model_free:
             self.news = GolfNews(self.cfg.news.feeds, self.cfg.news.limit, max_age_days=self.cfg.news.max_age_days)
             self._news_task = asyncio.create_task(self._news_loop(), name="news")
         w = self.cfg.weather
         if self.weather is None and w.enabled and (w.location or (w.latitude is not None and w.longitude is not None)):
             self.weather = Weather(w.latitude, w.longitude, w.place, location=w.location, country=w.country)
             self._weather_task = asyncio.create_task(self._weather_loop(), name="weather")
-        if self.scores is None and self.cfg.scores.enabled:
+        if self.scores is None and self.cfg.scores.enabled and not self.cfg.canned.model_free:
             self.scores = LiveScores(self.cfg.scores.tours, self.cfg.scores.teams)
-        if self.trivia is None and self.cfg.trivia.enabled:
+        if self.trivia is None and self.cfg.trivia.enabled and not self.cfg.canned.model_free:
             self.trivia = CourseTrivia(self.cfg.trivia.pages)
 
     def _cancel_preshot(self) -> None:

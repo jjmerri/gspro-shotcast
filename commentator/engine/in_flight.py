@@ -127,11 +127,13 @@ class InFlightMixin:
         self._write_transcript([line], "flight", impact_seq=seq)
 
     async def handle_hole_change(self, event: HoleChangeEvent) -> None:
+        self._hole_changes += 1   # (a wrap waiting on speech is for no hole changed or corrected since)
         if event.correction:
             await self._correct_hole(event)
             return
         previous = self.state.current_hole
         previous_course = self.current_course
+        shot_seq = self._shot_seq   # (a wrap played later is for no shot struck since the hole changed)
         self.state.current_hole = event.current
         self._last_hud_shot = {}  # stroke counts start over on a new hole
         self._setup_screen_lies.clear()
@@ -190,6 +192,10 @@ class InFlightMixin:
             # interrupt doesn't cut a big exchange off mid-sentence.
             await self._drain_speech(self.cfg.commentary.wrap_wait_seconds + 10)
             await self._wait_out_held_banter()
+        if self.packs.on("segment"):
+            self._wrap_branches = None
+            self._canned_wrap(previous, event.current, after_speech=True, shot_seq=shot_seq)
+            return
         if self.round and self._play_prepared_wrap(previous, self.round.seq - 1):
             self._wrapped_hole = None
             await self._tee_up(event.current)  # pre-made recap is recap-only; introduce the new hole

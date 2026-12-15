@@ -311,7 +311,7 @@ class PreparedNews:
     audio: list
     tie: Line | None = None        # replaces lines[0] when it airs on its trigger
     tie_audio: object = None
-    kind: str = "news"             # "news", "trivia" (the course's history) or "score" (a live score)
+    kind: str = "news"             # "news", "trivia" (the course's history), "score" (a live score) or "banter" (canned)
     hole: int | None = None        # a course hole number a trivia aside waits for
     expires: float | None = None   # monotonic time a score aside goes stale and is dropped
     topic: str = ""                # the course, or the score's event key

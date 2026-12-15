@@ -98,19 +98,12 @@ def _build_recording_engine(cfg: Config, unavailable: str | None = None):
     these (see Engine._complete); they only fill the slots."""
     from .engine import Engine
     from .league import League
-    from .llm.base import LLMClient
     from .screen import Screen
     from .sources import build_source
     from .speech import SpeechQueue
     from .tts.console_tts import ConsoleTTS
 
-    class _Off(LLMClient):
-        provider = "off"
-
-        async def complete_json(self, system, user, schema, images=None):
-            raise RuntimeError("commentary is off")
-
-    off = _Off(cfg.llm.live.model_copy(update={"vision": False}))
+    off = _off_llm(cfg.llm.live, "commentary is off")
     return Engine(
         cfg=cfg, league=League.load(cfg.league_file), source=build_source(cfg),
         live_llm=off, segment_llm=off, speech=SpeechQueue(cfg, ConsoleTTS()),
@@ -139,14 +132,38 @@ def _build_paired_engine(cfg: Config, ai):
     )
 
 
+def _off_llm(llm_cfg, why: str):
+    """A model client that never calls out (it fails each call with `why`), for a slot nothing uses."""
+    from .llm.base import LLMClient
+
+    class _Off(LLMClient):
+        provider = "off"
+
+        async def complete_json(self, system, user, schema, images=None):
+            raise RuntimeError(why)
+
+    return _Off(llm_cfg.model_copy(update={"vision": False}))
+
+
 def _build_live_engine(cfg: Config):
     from .engine import Engine
     from .league import League
-    from .llm import build_llm
+    from .llm import build_llm as _build
     from .screen import Screen
     from .sources import build_source
     from .speech import SpeechQueue
-    from .tts import build_tts
+
+    def build_llm(llm_cfg):
+        if not cfg.canned.model_free:
+            return _build(llm_cfg)
+        # Every line canned: no model is called, so one that can't be built (no key) mustn't take
+        # the booth off air. A pack that's missing leaves its lines quiet (the call fails).
+        try:
+            return _build(llm_cfg)
+        except Exception as exc:
+            logging.getLogger("commentator").info("Every line is canned; the %s model is off (%s)",
+                                                  llm_cfg.model, exc)
+            return _off_llm(llm_cfg, "every line is canned")
 
     live = build_llm(cfg.llm.live)
     needs_screen = cfg.source.type != "replay" and (cfg.screen.ocr or cfg.screen.send_images)
@@ -165,7 +182,7 @@ def _build_live_engine(cfg: Config):
         # and an unused model's missing key can't take the booth offline.
         news_llm=build_llm(cfg.llm.news) if cfg.llm.news and cfg.asides_on else None,
         chat_llm=_chat_llm(cfg),
-        speech=SpeechQueue(cfg, build_tts(cfg.tts)),
+        speech=SpeechQueue(cfg, _tts(cfg)),
         screen=Screen(cfg.screen) if needs_screen else None,
         await_preshot=cfg.source.type == "replay",
         # Replays are made-up shots; only live play goes into the season.
@@ -174,11 +191,27 @@ def _build_live_engine(cfg: Config):
     )
 
 
+def _tts(cfg: Config):
+    """The booth's voice. With every line canned in the pack's voices, one that can't be built (no key)
+    leaves just the few stock lines unvoiced, not the booth off air."""
+    from .tts import build_tts
+
+    if not (cfg.canned.model_free and cfg.canned.voice == "pack"):
+        return build_tts(cfg.tts)
+    try:
+        return build_tts(cfg.tts)
+    except Exception as exc:
+        from .tts.console_tts import NoVoiceTTS
+
+        logging.getLogger("commentator").info("Every line is canned; the %s voice is off (%s)", cfg.tts.provider, exc)
+        return NoVoiceTTS(str(exc))
+
+
 def _chat_llm(cfg: Config):
     """The chat's model, when the chat's on. A paired booth's chat (the cloud's, on with its stream,
     not something its owner turned on) is built only if it can be: a missing key turns the chat off
     rather than taking the booth's commentary offline. Unpaired, as before."""
-    if not cfg.chat.enabled:
+    if not cfg.chat.enabled or cfg.canned.model_free:   # (every line canned: the booth takes no chat)
         return None
     from . import cloud
     from .llm import build_llm
@@ -539,6 +572,8 @@ async def cmd_banter(cfg: Config, args) -> None:
     from .speech import SpeechQueue
     from .tts import build_tts
 
+    if cfg.canned.model_free:
+        sys.exit("Every line is canned (canned.preset: cheapest): the booth writes no headline banter.")
     news = GolfNews(cfg.news.feeds, cfg.news.limit, max_age_days=cfg.news.max_age_days)
     await news.refresh()
     if not news.headlines:
@@ -789,13 +824,15 @@ async def cmd_eval(cfg: Config, args) -> None:
         cfg.llm.segment = cfg.llm.flight = cfg.llm.preshot = None
     if args.vision:
         cfg.llm.live.vision = True
-    cfg.tts.console_simulate_duration = False
+    cfg.tts.provider, cfg.tts.console_simulate_duration = "console", False   # (printed: a pack's clips too)
     cfg.commentary.routine_comment_rate = 1.0
     cfg.commentary.preshot_rate = 1.0
     cfg.commentary.min_seconds_between_comments = 0
     cfg.commentary.max_speech_backlog = 1000
     cfg.log_dir = tempfile.mkdtemp(prefix="commentator-eval-")
     cfg.source.type = "replay"
+    if cfg.canned.model_free:   # (every line canned: no model, so no key needed)
+        build_llm = lambda llm_cfg: _off_llm(llm_cfg, "every line is canned")  # noqa: E731
     live = build_llm(cfg.llm.live)
     totals: Counter[str] = Counter()
     rejections = []
@@ -814,9 +851,11 @@ async def cmd_eval(cfg: Config, args) -> None:
         rejections += engine.rejections
         flight_times += engine.flight_latencies
     checked = totals["lines_ok"] + totals["lines_rejected"]
-    latencies = [json.loads(l)["latency_s"] for l in (Path(cfg.log_dir) / "usage.jsonl").read_text().splitlines()]
+    usage = Path(cfg.log_dir) / "usage.jsonl"
+    rows = [json.loads(l) for l in usage.read_text().splitlines() if l.strip()] if usage.exists() else []
+    latencies = sorted(row["latency_s"] for row in rows if "latency_s" in row)
     print(f"\n=== {cfg.llm.live.provider}:{cfg.llm.live.model}, {args.runs} runs, "
-          f"median call {sorted(latencies)[len(latencies) // 2]:.1f}s")
+          + (f"median call {latencies[len(latencies) // 2]:.1f}s" if latencies else "no model calls"))
     print(f"lines checked: {checked}, rejected: {totals['lines_rejected']} "
           f"({totals['lines_rejected'] / max(checked, 1):.0%}), retries: {totals['retries']}, "
           f"still bad after retry (silenced): {totals['dropped_after_retry']}")

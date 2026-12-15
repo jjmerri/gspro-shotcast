@@ -4,15 +4,16 @@ Part of Engine (commentator/engine/core.py), which is these parts together."""
 import asyncio
 import contextlib
 import math
+import re
 import sqlite3
 import time
 from dataclasses import replace
 
 from .common import (
     BANTER_WAIT_SECONDS, FLIGHT_CALL_LATE_SECONDS, SHORT_GAME_YARDS, _CUP_FACTS, _conceded_hole_fact, _feet_text,
-    _great_shot_fact, _hole_key, _short_miss_fact, _tile_yards, file_putt_outcome, log,
+    _great_shot_fact, _hole_key, _lie_family, _short_miss_fact, _tile_yards, file_putt_outcome, log,
 )
-from .. import carry_estimate, club_fields, round_file
+from .. import canned, carry_estimate, club_fields, round_file
 from ..facts import (
     SCORE_NAMES, WRONG_GREEN_YARDS, club_delivery_facts, club_delivery_notable, club_name, gimme_edge,
     green_chip_fact, history_facts, is_chip, lie_cost_fact, moment_facts, shot_facts, to_yards, wrong_green_fact,
@@ -26,9 +27,42 @@ from ..interest import (
 )
 from ..models import Line, ShotEvent
 from ..prompts import ANGLES, PRACTICE_ANGLES, shot_prompt
+from ..round import TEAM_BALL
 from ..state import ShotRecord
 from ..store import is_drive
 from ..sources.gspro_log import MATERIAL_TO_LIE, M_TO_YD
+
+
+def _canned_stale(plan, before: Hud, par: int | None, putt: bool, feet_said: bool = False) -> bool:
+    """A canned plan's result calls were picked for another stroke or par than this shot (`before`, the
+    impact's read) turned out to be; for a putt, another length (its band, or the feet it says); for a
+    full shot, another kind (a re-tee found out)."""
+    if plan is None or not plan.canned:
+        return False
+    stroke = before.shot_number
+    if plan.canned_stroke != stroke or plan.canned_par != par:
+        return True
+    yards = to_yards(before.to_pin)
+    if not putt:
+        return plan.canned_shot is not None and canned.shot_type(stroke, par, yards, before.lie) != plan.canned_shot
+    was = to_yards(plan.to_pin)
+    if was is None or yards is None:
+        return True
+    if canned.putt_band(was * 3) != canned.putt_band(yards * 3):
+        return True
+    # (the booth saying the feet filled in at setup: whole feet, as said)
+    return round(was * 3) != round(yards * 3) if feet_said else abs(was * 3 - yards * 3) > 1.99
+
+
+def _lie_agrees(read: str | None, record: str | None) -> bool:
+    """A lie the handler read and the one GSPro's round file has since put on the record are the same
+    place, as near as a read goes (rough and deep rough, the fringe and the green or fairway either side
+    of it, a waste area the file calls sand); either unknown, no telling otherwise."""
+    a, b = canned.lie(read), canned.lie(record)
+    if not a or not b or {a, b} == {"waste", "sand"}:
+        return True
+    fa, fb = _lie_family(a), _lie_family(b)
+    return fa == fb or "fringe" in (a, b) and {fa, fb} <= {"green", "fairway"}
 
 
 class ShotMixin:
@@ -174,6 +208,9 @@ class ShotMixin:
         # The reaction runs in the background and may finish after the hole has changed; pin the
         # hole and par to this shot so a late reaction still talks about the right hole.
         shot_hole, shot_par, shot_round, round_hole = held[1:] if held else self._impact_hole()
+        canned_label = shot_hole   # (the banner a pack's par is read from: never one the booth made up)
+        banner_par = None   # (an unnumbered banner's par, its label replaced by the hole GSPro's file names)
+        canned_par = self._canned_hole_par(shot_hole, shot_round)   # (a pack's: never a par kept from another hole)
         if self._practice and self.screen is not None and self.cfg.screen.ocr and event.hud_hint is None:
             # This swing's own impact read has the last word: a round's player box ends practice. Taken
             # after the impact state above (a slow read mustn't age it), and kept on the event, so the
@@ -271,6 +308,7 @@ class ShotMixin:
                 outcome, text = picked
                 self.stats["flight_planned"] += 1
                 line = Line(speaker=self.speakers[0], text=text)
+                line._from_plan = plan.canned_flights   # (a pack's words: its pick credited on air)
                 self.state.record_lines([line])
                 if outcome in plan.audio:
                     self.speech.say_prepared(line, plan.audio[outcome], deadline=line_deadline)
@@ -375,6 +413,7 @@ class ShotMixin:
                 log.info("%s mid-flight call (%s) from the plan, audio %s, %.2fs after detection: %r", tag, outcome,
                          "ready" if outcome in plan.audio else "voiced now", time.monotonic() - impact, text)
                 line = Line(speaker=self.speakers[0], text=text)
+                line._from_plan = plan.canned_flights   # (a pack's words: its pick credited on air)
                 self.state.record_lines([line])
                 if outcome in plan.audio:
                     self.speech.say_prepared(line, plan.audio[outcome], deadline=line_deadline)
@@ -382,7 +421,8 @@ class ShotMixin:
                     self.speech.say([line], interrupt=True, deadline=line_deadline)
                 self._write_transcript([line], "flight", impact_seq=my_seq)
                 self.flight_latencies.append(time.monotonic() - impact)
-            elif self._shot_seq == my_seq:
+            elif self._shot_seq == my_seq and not self.packs.on("flight") \
+                    and not self.cfg.canned.model_free:   # (canned: no call, no word)
                 flight_task = asyncio.create_task(
                     self._in_flight(projected, before, player, impact_image, impact, factor, my_seq, fires0,
                                     stymie=self._stymie_seq == my_seq - 1))
@@ -394,13 +434,17 @@ class ShotMixin:
         # the reaction section. Falls through to the reaction-path water check if not wet yet here.
         splash_said = False
         if c.pre_reactions and not banter and not shot.is_putt and shot_plan and shot_plan.reactions.get("water") \
+                and not _canned_stale(shot_plan, before, canned_par, False) \
                 and time.monotonic() - shot_plan_made_at < 180 and shot_plan.player in (None, player) \
                 and self._shot_seq == my_seq and self._shot_wet(player, since=impact):
             text = shot_plan.reactions["water"]
             line = Line(speaker=self.speakers[0], text=text)
+            line._from_plan = shot_plan.canned   # (a pack's words: its pick credited on air)
             self.state.record_lines([line])
             audio = shot_plan.reaction_audio.get("water")
             if flight_played:
+                if audio is not None:
+                    line._clip = audio   # (voiced ahead, a canned pack's included: played as is)
                 self.speech.say([line], interrupt=False)  # let the just-played flight line finish first
             elif audio is not None:
                 self.speech.say_prepared(line, audio)
@@ -482,6 +526,8 @@ class ShotMixin:
             shot_round, round_hole = cur, cur.seq
             if _hole_key(shot_hole) == _hole_key(self.state.current_hole):
                 shot_hole = self.state.current_hole   # the opening hole's label once the round numbered it
+            canned_label = shot_hole
+            canned_par = self._canned_hole_par(shot_hole, shot_round)   # (the round's card can have it now)
             log.info("%s struck just before round %s started: it's the round's opening tee shot", tag, cur.id)
         unit = "metres" if (hud.to_pin or before.to_pin or "").endswith("metres") else "yards"
 
@@ -644,6 +690,9 @@ class ShotMixin:
             if file_track.penalty and not shot.is_putt:   # where it stopped isn't where play goes on
                 hud = self._file_after(hud, file_track, unit)
         penalty_facts, penalty_tag = await self._penalty_shot_facts(fire, shot, tags, track=file_track)
+        read_penalty = file_track is not None and file_track.penalty   # (what the facts went by)
+        penalty_fire = fire
+        read_logged = bool(self.gspro.fire_info(fire).get("penalty_strokes"))   # (and the log's)
         if penalty_tag and penalty_tag not in tags:
             tags = [*tags, penalty_tag]
         r = shot_round
@@ -809,14 +858,30 @@ class ShotMixin:
             self._round_file_kick = True   # the store takes GSPro's stroke now, not at the next look
             self._file_nudge.set()
             moved = None
+            # (a banner with no hole number GSPro's file names, the round's hole unmoved: its par still counts)
+            unnumbered = not re.match(r"Hole \d+", canned_label or "") and round_hole is not None \
+                and self._file_seq(file_track) == round_hole
+            shown_par = int(m.group(1)) if unnumbered and (
+                m := re.search(r"par (\d)", canned_label or "", re.IGNORECASE)) else None
             try:
                 moved = self._file_hole_check(rec, file_track, shot_round, round_hole, shot_hole, tag)
             except sqlite3.Error as e:
                 log.warning("%s couldn't move the shot to GSPro's hole: %s", tag, e)
+            refiled = moved is not None and moved[0] != shot_hole
             if moved is not None:   # it's called on GSPro's hole and stroke
                 shot_hole, shot_par = moved[0], moved[1] or shot_par
                 if moved[2] and moved[2] != before.shot_number:
                     before = replace(before, shot_number=moved[2])
+            # (a pack's par: the hole's banner's and card's, and GSPro's own; none, and the hole's in doubt,
+            # where they disagree)
+            card = getattr(shot_round, "course_card", None)
+            # (a refiled label is the booth's own, its par maybe the hole before's: only the hole's number counts)
+            if refiled:
+                canned_label, banner_par = f"Hole {file_track.hole}", shown_par
+            canned_par = self._canned_hole_par(canned_label, shot_round, also=(
+                file_track.par, card.par.get(file_track.hole) if refiled and card and card.par else None,
+                banner_par), doubt=file_track.par is not None, hole=file_track.hole)
+        filed = (rec.hole_seq, rec.par)   # (the hole and par its calls are for: a later refile makes them another's)
         # The carry check reads the shot's record (its lie, hole, stroke and game carry) when it's made, so
         # what GSPro's round file or a late read corrects on it since counts.
         check = None
@@ -916,6 +981,9 @@ class ShotMixin:
             and file_track.shot_id == event.round_shot_id else None
         roll_yards = file_roll if file_roll is not None else tile_yards("total length")
         outcome = full_result = None
+        putt_picked = False   # (a putt short with the hole picked up at the maximum: no stroke to come)
+        end_track = None   # (the round file's stroke a putt's outcome was read from, where none was matched)
+        credited_slot = None   # (and GSPro's slot the log credited a putt to, one it can't name)
         wrong_green = None
         # A putt the feed took from GSPro's round file, which has the hole ended on it: a definitive drop.
         log_drop = False   # the putt's result from the log's score line for its fire (no name for the slot)
@@ -927,6 +995,7 @@ class ShotMixin:
             if file_drop:   # GSPro's file has it: no waiting on the log
                 outcome = file_putt_outcome(file_track)
                 self._record_result(shot_id, outcome, tag, putt=True, rec=rec, left_yards=file_track.finish_yards)
+                putt_picked = file_track.picked_up
                 holed = outcome == "holed"
                 log.info("%s putt outcome from GSPro's round file: %s", tag, outcome)
                 if holed:
@@ -990,6 +1059,7 @@ class ShotMixin:
                 if putt_track is None and (credit := await self._log_shooter(fires0, impact, window)):
                     # GSPro's log credited this stroke to a slot it can't name: its score line, not the banner.
                     shooter, fire = credit
+                    credited_slot = shooter
                     outcome = await self._wait_putt_result(
                         shooter, impact_snap[2].get(shooter, 0), impact_snap[3].get(shooter, 0),
                         impact_snap[6].get(shooter, self.gspro.shot_number(shooter)),
@@ -1017,6 +1087,12 @@ class ShotMixin:
                 if putt_track is not None:
                     file_drop = True
                     outcome = file_putt_outcome(putt_track)
+                    putt_picked = putt_track.picked_up
+                    end_track = putt_track
+                    # (GSPro's par for the hole with the banner's and card's: at odds, it's in doubt, the wrap's quiet)
+                    if self._file_ours(putt_track, shot_round, tag, shot_course):
+                        canned_par = self._canned_hole_par(canned_label, shot_round, also=(putt_track.par, canned_par, banner_par),
+                                                            doubt=putt_track.par is not None, hole=putt_track.hole)
                     self._record_result(shot_id, outcome, tag, putt=True, rec=rec,
                                         left_yards=putt_track.finish_yards)
                     holed = outcome == "holed"
@@ -1178,6 +1254,94 @@ class ShotMixin:
                     log.info("%s reaction skipped: the chat take held the air past the wait", tag)
                     return
 
+        def file_now() -> round_file.Track | None:
+            """The stroke as GSPro's round file has it now: it can confirm a pick-up or a penalty after
+            this handler read it. One it had none for, the file's watcher may have matched since."""
+            if file_track is not None:
+                return self._file_track_of(player, None, impact, file_track.shot_id) or file_track
+            gid = (tr := self.store._track(rec.shot_id)) is not None and tr["gspro_shot_id"]
+            if not gid and end_track is not None:
+                gid = end_track.shot_id
+            return gid and self._file_track_of(player, None, impact, gid) or end_track
+
+        def file_picked() -> bool:
+            """The hole picked up at the maximum where this stroke left it."""
+            return (t := file_now()) is not None and t.picked_up \
+                or fire is not None and self._picked(fire, rec.shot_id)   # (GSPro's log gave it first)
+
+        def rest_lie() -> str | None:
+            """Where it came to rest: the HUD's read, else GSPro's (its round file, or the record synced
+            from it) for one the HUD didn't read. A putt's HUD is the one it was struck from, and its
+            record's lie can be that HUD's too: its round file stroke's only."""
+            if hud.lie and not shot.is_putt:
+                return hud.lie
+            return (t.lie_after if (t := file_now()) is not None else None) \
+                or (rec.rest_lie if rec.synced and not shot.is_putt else None)
+
+        def file_ending_read(t: round_file.Track) -> bool:
+            """The way GSPro's round file has the hole ending on this stroke is the way it was read (a
+            full shot's pick-up not yet read is file_picked's)."""
+            if shot.is_putt:
+                return file_putt_outcome(t) == outcome
+            if t.picked_up:
+                return full_result not in ("holed", "conceded")
+            return full_result == ("holed" if t.in_cup else "conceded")
+
+        def putt_penalty() -> bool:
+            # (a putt off the green into water or out of bounds: the pack's putt calls are all about the
+            # cup, none for it, whether the log, GSPro's file or the lie it came to rest in told it)
+            return shot.is_putt and (bool(set(tags) & canned.PENALTY_TAGS)
+                                     or bool(self.gspro.fire_info(fire).get("penalty_strokes"))
+                                     or (self.gspro.wet(slot, since=impact) if (slot := credited_slot if credited_slot
+                                         is not None else self.gspro.fire_info(fire).get("player")) is not None
+                                         else self._shot_wet(player, since=impact))   # (the splash, before its count)
+                                     or (ft := file_now()) is not None and bool(ft.penalty)
+                                     or canned.lie(rest_lie()) in ("water", "out of bounds"))
+
+        def reconciled() -> bool:
+            """GSPro's log or round file has since made the stroke another than this handler read: another
+            player's, the other kind (a chip-in first read as a putt), another stroke number, another
+            result (a putt's watch voided for a player it was wrongly given; a full shot conceded or holed
+            late), from or to another lie, or on another par. A pack's calls are for what was read, so none."""
+            nonlocal canned_par
+            # (the hole's par again, GSPro's file now in: this stroke's matched one, and any other's on the
+            # hole; at odds, the hole's in doubt)
+            # (only GSPro's file puts a hole in doubt: the resolver's own file look, or this match, if it's
+            # this round's stroke; another round's or course's says nothing of this hole)
+            t = file_now()
+            t = t if t is not None and self._file_ours(t, shot_round, tag, shot_course) else None
+            # (the hole's number as the shot's record has it now: one put on an unnumbered banner since is
+            # checked too; another than the banner's, and the calls are for another hole)
+            number = lambda label: int(m.group(1)) if (m := re.match(r"Hole (\d+)", label or "")) else None
+            recorded, shown = number(rec.hole), number(canned_label)
+            if recorded and shown and recorded != shown:
+                return True
+            # (from what's known now alone: the par picked with only tells whether it changed)
+            par = self._canned_hole_par(canned_label, shot_round, also=(t.par if t else None, banner_par),
+                                        doubt=t is not None and t.par is not None,
+                                        hole=t.hole if t else recorded)
+            if canned_par is not None and par != canned_par:
+                return True
+            canned_par = par   # (one unread till now: the calls picked from here on have it)
+            return (rec.mulligan   # (GSPro took it back: its result isn't the round's)
+                    or rec.player != (player or "unknown") or rec.shot.is_putt != shot.is_putt
+                    or rec.shot_number != before.shot_number
+                    or (rec.hole_seq, rec.par) != filed   # (refiled to another hole since)
+                    or shot.is_putt and outcome in ("holed", "missed", "conceded") and rec.outcome != outcome
+                    or not shot.is_putt and {rec.outcome, full_result} & {"holed", "conceded"}
+                    and rec.outcome != full_result   # (late, or the result's watch voided)
+                    or (t := file_now()) is not None and (
+                        not read_penalty and t.penalty   # (its call unmade)
+                        or (t.dropped or t.picked_up) and not file_ending_read(t)
+                        or not shot.is_putt and not set(tags) & canned.PENALTY_TAGS   # (the HUD's is the drop's)
+                        and not _lie_agrees(hud.lie, t.lie_after))
+                    or not shot.is_putt and not read_logged and not set(tags) & canned.PENALTY_TAGS
+                    and bool(self.gspro.fire_info(penalty_fire).get("penalty_strokes"))   # (logged late: its call unmade,
+                    and not self._shot_wet(player, since=impact)   # but a splash's: the water's call is it)
+                    or not _lie_agrees(before.lie, rec.lie_before)
+                    or rec.synced and not shot.is_putt and not set(tags) & canned.PENALTY_TAGS   # (the HUD's is the drop's)
+                    and not _lie_agrees(hud.lie, rec.rest_lie))
+
         # A ball in the water gets its splash reaction instantly, from the plan, off the GSPro log's
         # Hit_water (logged at the splash, unlike the penalty score which only lands after the drop).
         # The ball never rests in the hazard, so this takes precedence over the lie-based pick below
@@ -1186,9 +1350,11 @@ class ShotMixin:
         # This is the fallback for a shot not yet seen wet at the early (pre-follow) check.
         if c.pre_reactions and not shot.is_putt and shot_plan and self._shot_wet(player, since=impact) \
                 and shot_plan.reactions.get("water") and time.monotonic() - shot_plan_made_at < 180 \
-                and shot_plan.player in (None, player):
+                and shot_plan.player in (None, player) and not (shot_plan.canned and reconciled()) \
+                and not _canned_stale(shot_plan, before, canned_par, False):   # (the par reconciled() may fill)
             text = shot_plan.reactions["water"]
             line = Line(speaker=self.speakers[0], text=text)
+            line._from_plan = shot_plan.canned   # (a pack's words: its pick credited on air)
             self.state.record_lines([line])
             audio = shot_plan.reaction_audio.get("water")
             if audio is not None:
@@ -1231,12 +1397,26 @@ class ShotMixin:
         # the worst thing to react to late or miss, and a live call here can lag or drop.
         # An "unknown" putt (no log signal in the window) must NOT take the pre-written line: with no
         # result we can't say short vs holed, so fall through to the grounded live reaction instead.
-        if c.pre_reactions and outcome != "unknown" \
+        # (a canned plan's: only for a known putt result, the stroke it was picked for, and play to come)
+        if shot.is_putt and not putt_picked and shot_plan is not None and shot_plan.canned and file_picked():
+            putt_picked = True   # (a putt the log called missed, the hole since picked up: none to come)
+        canned_off = shot_plan is not None and shot_plan.canned and (
+            reconciled() or _canned_stale(shot_plan, before, canned_par, shot.is_putt,
+                                          feet_said=self.cfg.canned.voice == "live")
+            or shot.is_putt and (outcome not in ("holed", "missed", "conceded") or putt_picked or putt_penalty())
+            or not shot.is_putt and file_picked()
+            or not shot.is_putt and bool(set(tags) & canned.PENALTY_TAGS)   # (where it's replayed from isn't a lie)
+            or not shot.is_putt and self._shot_wet(player, since=impact)   # (a splash since: the water's call, below)
+            or not shot.is_putt and canned.lie(hud.lie) == "waste"   # (the pack's sand line isn't a waste area's)
+            or not shot.is_putt and canned.lie(rest_lie()) == "green" and (ft := file_now()) is not None
+            and ft.finish_yards is not None and ft.finish_yards > WRONG_GREEN_YARDS   # (another hole's green)
+            or must == "mulligan" and self.packs.on("shot") and self.packs.has("shot/event/mulligan"))   # (it's called)
+        if c.pre_reactions and outcome != "unknown" and not canned_off \
                 and (not notable or (shot.is_putt and holed) or lag_gimme or cup_putt) \
                 and shot_plan \
                 and time.monotonic() - shot_plan_made_at < 180 \
                 and shot_plan.player in (None, player) and shot_plan.is_putt == shot.is_putt:
-            picked = pick_reaction(shot_plan, after_lie=hud.lie, start_yards=to_yards(before.to_pin),
+            picked = pick_reaction(shot_plan, after_lie=rest_lie() if shot_plan.canned else hud.lie, start_yards=to_yards(before.to_pin),
                                    roll_yards=roll_yards, holed=holed, conceded=outcome == "conceded", cup=cup)
             if picked and (why := self._reaction_uncalled(shot_plan, *picked)):
                 # Written at setup, before anyone knew whether the call it leans on would be heard.
@@ -1249,6 +1429,106 @@ class ShotMixin:
                 log.info("%s result call (%s) from the plan, audio %s, %.1fs after impact: %r", tag, outcome,
                          "ready" if audio is not None else "voiced now", time.monotonic() - impact, text)
                 return
+
+        if self.packs.on("shot"):
+            # The call from the pack: the shot's moment as a cell, else the plan's result line, else quiet.
+            # Where a full shot stopped (just off the green, or not) is GSPro's, never the setup's distance.
+            finish = None
+            # (a lag's finish, not one picked up: "an easy one left" isn't for a hole that's over, nor, below,
+            # for a scramble ball the team lifted)
+            lag = shot.is_putt and outcome == "missed" and not putt_picked and (to_yards(before.to_pin) or 0) * 3 > 25
+            after_lie = canned.lie(rest_lie())
+            picked_up = not shot.is_putt and file_picked()
+            # (not for a full shot that ended the hole: a distance read late can be the next tee's)
+            ended = full_result in ("holed", "conceded") or picked_up
+            if lag or not shot.is_putt and not ended and close_feet is None and (
+                    "rough" in after_lie or after_lie in ("green", "sand")
+                    or after_lie == "fairway" and (to_yards(before.to_pin) or 0) > 260):   # (a lay-up's)
+                if (ft := file_now()) is not None and ft.finish_yards is not None:
+                    finish = ft.finish_yards
+                elif idx is not None and self._log_truth:
+                    finish = await self._wait_finish_yards(idx, impact_snap[0].get(idx), 1.0)
+                    if self._shot_seq != my_seq:
+                        return   # (another swing while it waited: this shot's call is stale)
+                if (ft := file_now()) is not None and ft.finish_yards is not None:
+                    finish = ft.finish_yards   # (GSPro's, matched since: over the log's)
+            if not shot.is_putt and not ended and finish is None and (ft := file_now()) is not None:
+                finish = ft.finish_yards   # (GSPro's, where it has one: over an earlier read's proximity)
+            if not shot.is_putt and not ended and finish is not None and finish > WRONG_GREEN_YARDS \
+                    and canned.lie(rest_lie()) == "green" and "wrong_green" not in tags:
+                tags.append("wrong_green")   # (the distance came too late for the check above)
+            if not shot.is_putt and not ended and "wrong_green" in tags and (ft := file_now()) is not None \
+                    and ft.finish_yards is not None and ft.finish_yards <= WRONG_GREEN_YARDS:
+                tags = [x for x in tags if x != "wrong_green"]   # (GSPro's finish: it's this hole's green)
+            close = close_feet
+            if finish is not None and not shot.is_putt:
+                close = finish * 3   # (GSPro's, or a chip's or pitch's from the log, on the green or off it)
+            if reconciled() or not (putt_picked if shot.is_putt else picked_up) and file_picked():   # (after the last wait: a correction can land in it)
+                log.info("%s no canned shot call: GSPro has since made it another stroke than was read", tag)
+                return
+            cell_tags = tags if attributed else [   # (one player's records: not for a shared or unread ball)
+                t for t in tags if t not in ("season_best_drive", "league_best_drive")
+                and t != "first_shot_of_night" and not (t.startswith("longest_") and t.endswith("_tonight"))]
+            if not shot.is_putt and "in_water" not in cell_tags and (
+                    (rest_lie() or "").lower().strip() == "water" or (ft := file_now()) is not None and ft.penalty_kind == "water"
+                    or self._shot_wet(player, since=impact)):
+                cell_tags = [*cell_tags, "in_water"]   # (GSPro's word for it, where the log's splash wasn't seen)
+            # (which putt on the hole: the player's own ball's, every stroke before it on record; one from
+            # the green, as the card counts them, not a putter from the fringe)
+            putt_number = self._putt_number(player, rec.hole_seq, before.shot_number, rec) \
+                if shot.is_putt and (rec.lie_before or "").lower().strip() == "green" and attributed and shot_round is not None \
+                and shot_round.player_format(player) not in TEAM_BALL \
+                and rec.picked is None else None
+            cells = canned.shot_cells(
+                putt=shot.is_putt, stroke=before.shot_number, par=canned_par, start_yards=to_yards(before.to_pin),
+                before_lie=before.lie, after_lie=rest_lie(), tags=cell_tags,
+                result=outcome if shot.is_putt else "picked_up" if picked_up else full_result,
+                close_feet=close, roll_yards=roll_yards, cup=cup, finish_yards=finish, putt_number=putt_number)
+            if putt_penalty():   # (the pack has no call for it, nor a mulligan's over it; nor the plan's miss)
+                log.info("%s no canned shot call: a putt with a penalty", tag)
+                return
+            if must == "mulligan" and not set(cell_tags) & canned.PENALTY_TAGS:
+                # (taken back only now GSPro's log has it: the pack's mulligan call first, but a penalty's
+                # call, which the booth has to tell, before it)
+                cells = ["shot/event/mulligan", *cells]
+            if cells and self._banter_held():
+                await self.speech.wait_banter(BANTER_WAIT_SECONDS)
+                if self._shot_seq != my_seq or self._banter_held():
+                    log.info("%s canned shot call dropped: the chat take held the air", tag)
+                    return
+            if shot.is_putt and (rec.picked is False or self.gspro.fire_info(fire).get("picked") is False):
+                cells = [x for x in cells if x != "shot/putt/lag_close"]   # (lifted while it waited: none to come)
+            if got := self._canned_pick("shot", cells, self._canned_fill(player)):
+                if self._banter_on():
+                    self.speech.interrupt()
+                lines = [line for line, _ in got]
+                if penalty_facts and set(tags) & canned.PENALTY_TAGS:
+                    # (the pack's penalty call, whatever its words: told once it airs, as a written one)
+                    self._hook_penalty_call(lines, self.gspro.fire_info(fire), said=lines[0])
+                if score >= c.big_moment_threshold:
+                    for line in lines:
+                        line._excited = True   # (a live voice's big-moment style, as a written call's)
+                self._air_lines("shot", lines, shot_id)
+                log.info("%s canned shot call (%s): %r", tag, " | ".join(cells), [l.text for l, _ in got])
+                return
+            # (a pack's plan only, which canned_off has checked is for this stroke, par and length: a
+            # written one's lines weren't; and not after a stroke that ended the hole, or found another
+            # hole's green: the lie's or miss's line would call a stroke to come)
+            if c.pre_reactions and outcome != "unknown" and shot_plan and shot_plan.canned and not canned_off \
+                    and (shot.is_putt and outcome in ("holed", "missed", "conceded") and not putt_picked
+                         or not shot.is_putt and full_result not in ("holed", "conceded") and not picked_up
+                         and "wrong_green" not in tags and not set(cell_tags) & canned.PENALTY_TAGS) \
+                    and time.monotonic() - shot_plan_made_at < 180 \
+                    and shot_plan.player in (None, player) and shot_plan.is_putt == shot.is_putt \
+                    and (picked := pick_reaction(shot_plan, after_lie=rest_lie(), start_yards=to_yards(before.to_pin),
+                                                 roll_yards=roll_yards, holed=holed,
+                                                 conceded=outcome == "conceded", cup=cup)) \
+                    and not self._reaction_uncalled(shot_plan, *picked):
+                self._play_reaction(shot_plan, *picked, impact_seq=my_seq)
+                log.info("%s no canned shot call for %s: the result call (%s) instead", tag, cells or "it", picked[0])
+            else:
+                log.info("%s no canned shot call for %s", tag, cells or "it")
+            return
 
         units = " metres" if (hud.to_pin or "").endswith("metres") else " yards"
         lead = [f"Before this shot the pin was {hud.to_pin} away."] if hud.to_pin else []

@@ -238,6 +238,20 @@ commentary:
   # round_format: best ball      # overrides the league file's schedule for tonight
   round_end_idle_seconds: 60
 
+# Canned lines: pre-written lines from a downloaded pack (packs/ in the home folder) in place of
+# the model, per line type. No model cost, a choice of personality, English only; a moment the pack
+# has no line for goes quiet, and a line type whose pack isn't installed stays live. See
+# docs/booth.md#canned-lines.
+canned:
+  preset: best        # best (all live), cheaper (flight calls, results, wraps, asides), cheapest
+                      # (everything: no model calls, and no news, trivia, score or chat takes), custom
+  # custom: [flight, reactions]   # with preset custom: flight, reactions, preshot, shot, segment,
+                                  # opener, closer, banter
+  pack: broadcast     # broadcast, roast or adult
+  voice: pack         # pack: the pack's recorded voices (free, but no names or distances said);
+                      # live: the booth's own voices (tts) say them, paid per line as usual
+  # dir: packs
+
 # Real weather outside, from Open-Meteo (free, no key). The booth gets it in the opener and the
 # closer, and now and then between holes ("pouring outside, dry in the shed").
 weather:

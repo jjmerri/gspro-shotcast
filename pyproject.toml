@@ -16,6 +16,7 @@ dependencies = [
     "psutil>=5.9",        # the perf log (perf_log.py): what the booth, GSPro and OBS cost the PC
     "cryptography>=42",   # the stats page's phone alerts (push.py)
     "sounddevice>=0.4",   # speaker playback, whichever voice provider
+    "soundfile>=0.12",    # the canned packs' Ogg Opus clips (canned.py)
     # Part-of-speech tagging, so the booth hears which descriptive words it keeps reusing (wordwatch.py).
     # The English model isn't on PyPI: it's pinned to spaCy's release wheel.
     "spacy>=3.8,<3.9",

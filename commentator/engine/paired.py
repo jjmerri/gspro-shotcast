@@ -166,12 +166,15 @@ class PairedEngine(Engine):
         def current() -> bool:
             return self.commentary_on and self.round is r and not r.ended and not r.closing and self.ai.hole == (r.uuid, 1)
 
-        await self._history_ready(list(r.roster))
-        if not current():
-            return
-        user, facts = self._opener_io(r)
-        lines = await self._compose("opener", self.opener_llm, user, facts, [], mode="round",
-                                    max_words=self.cfg.commentary.opener_max_words)
+        if self.packs.on("opener"):
+            lines = self._canned_opener(r)
+        else:
+            await self._history_ready(list(r.roster))
+            if not current():
+                return
+            user, facts = self._opener_io(r)
+            lines = await self._compose("opener", self.opener_llm, user, facts, [], mode="round",
+                                        max_words=self.cfg.commentary.opener_max_words)
         if current():
             self._air_lines("opener", lines)
 

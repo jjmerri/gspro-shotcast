@@ -74,7 +74,9 @@ class Need:
 def model_groups(cfg: Config) -> list[tuple[LLMConfig, list[str]]]:
     """Every model the booth builds, each once with the kinds of call (ROLE_NAMES keys) that use it.
     Any setting can matter (effort, tier or routing refused, a token limit or timeout too small for a
-    whole answer), so a model set up any other way is its own entry."""
+    whole answer), so a model set up any other way is its own entry. None with every line canned."""
+    if cfg.canned.model_free:
+        return []
     roles = {"live": cfg.llm.live, "segment": cfg.segment_llm, "flight": cfg.flight_llm,
              "preshot": cfg.preshot_llm, "round": cfg.round_llm, "opener": cfg.opener_llm, "closer": cfg.closer_llm,
              **({"news": cfg.news_llm} if cfg.asides_on else {}),
@@ -114,8 +116,10 @@ def needs(cfg: Config) -> list[Need]:
     for llm, roles in model_groups(cfg):
         for role in roles:
             add(MODEL_KEYS.get(llm.provider), ROLE_NAMES[role])
+    # Every line canned in the pack's voices: the voice is left for the few stock lines, and without it they go unsaid.
+    voiced = not (cfg.canned.model_free and cfg.canned.voice == "pack")
     for provider in voice_providers(cfg):
-        add(VOICE_KEYS.get(provider), "voices" if provider == cfg.tts.provider else f"{provider} fallback voices")
+        add(VOICE_KEYS.get(provider), "voices" if provider == cfg.tts.provider else f"{provider} fallback voices", voiced)
     if cfg.minimap.provider == "jev":
         add("OPENROUTER_API_KEY" if cfg.minimap.via == "openrouter" else "TYPESAFE_API_KEY",
             "the Jev minimap read", must=False)

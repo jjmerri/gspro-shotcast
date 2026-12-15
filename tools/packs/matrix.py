@@ -111,7 +111,7 @@ STAKES = {"scoring": "a real birdie chance (or better) if it comes off",
           "regulation": "a routine one, playing for par",
           "scramble": "the hole has gone wrong, and this is about saving bogey or limiting the damage"}
 SHOT = {
-    "tee/bomb": ("a huge drive, the player's best, finding the fairway", (PBP, COLOR)),
+    "tee/bomb": ("a huge drive finding the fairway (never claim it's their best, longest or a record)", (PBP, COLOR)),
     "tee/fairway": ("a solid drive into the fairway", (PBP, COLOR)),
     "tee/rough": ("a drive that misses the fairway into the rough", (PBP, COLOR)),
     "tee/bunker": ("a drive that finds a fairway bunker", (PBP, COLOR)),

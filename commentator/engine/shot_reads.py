@@ -19,11 +19,12 @@ from ..sources.gspro_log import MATERIAL_TO_LIE, M_TO_YD
 class ShotReadsMixin:
     """What's read around a shot: carry, the finish, trees, the lie, and which hole it was on."""
 
-    def _hook_penalty_call(self, lines: list[Line], info: dict) -> None:
+    def _hook_penalty_call(self, lines: list[Line], info: dict, said: Line | None = None) -> None:
         """The shot's penalty (_penalty_shot_facts) counts as told once a reaction line saying it is on
-        air: one dropped or never voiced leaves it for the next setup's line."""
+        air (`said`, else the first naming it): one dropped or never voiced leaves it for the next
+        setup's line."""
         idx, hole = info.get("player"), info.get("hole")
-        said = next((l for l in lines if re.search(r"penalt|out of bounds|\bOB\b|lost ball|\bdrop", l.text, re.I)), None)
+        said = said or next((l for l in lines if re.search(r"penalt|out of bounds|\bOB\b|lost ball|\bdrop", l.text, re.I)), None)
         if idx is None or hole is None or said is None:
             return
 
@@ -203,13 +204,14 @@ class ShotReadsMixin:
     # one. Semi-rough is left out: GSPro often doesn't log it.
     _PENALIZING_LIES = ("rough", "deep rough", "sand", "bunker")
 
-    async def _air_setup_when_idle(self, good: list, seq: int, limit: float, aired) -> None:
+    async def _air_setup_when_idle(self, good: list, seq: int, limit: float, aired, prepared: list | None = None) -> None:
         """Air a setup line once the booth stops talking. The last shot's reaction is often still
         playing when a putt is set up (an eagle putt went unmentioned that way). The line is voiced
         while that plays, so it goes the moment the booth is quiet; it's dropped if the ball is struck
         first or the wait runs out."""
         deadline = time.monotonic() + limit
-        voicing = asyncio.create_task(self.speech.prepare_exchange(good))
+        voicing = asyncio.create_task(self._done_exchange(prepared) if prepared  # (a canned line has its clips)
+                                      else self.speech.prepare_exchange(good))
         while not self.speech.is_idle() and time.monotonic() < deadline and self._shot_seq == seq:
             await asyncio.sleep(0.1)
         if not (self.speech.is_idle() and self._shot_seq == seq):
@@ -224,6 +226,10 @@ class ShotReadsMixin:
         if kept and self.speech.is_idle() and self._shot_seq == seq:
             self.speech.say_prepared_sequence(list(zip(kept, audio)))
             aired(kept)
+
+    @staticmethod
+    async def _done_exchange(pairs: list) -> tuple[list, list]:
+        return [line for line, _ in pairs], [audio for _, audio in pairs]
 
     async def _kick_facts(self, fire: int | None, lie: str | None, is_putt: bool, wait: float = 0.5,
                           wood_tree: bool = False, track: round_file.Track | None = None) -> list[str]:

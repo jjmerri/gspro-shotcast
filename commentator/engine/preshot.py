@@ -4,6 +4,7 @@ Part of Engine (commentator/engine/core.py), which is these parts together."""
 import asyncio
 import json
 import re
+import sqlite3
 import time
 from typing import Any
 
@@ -13,6 +14,7 @@ from ..facts import (
     preshot_facts, putt_elevation_inches, to_yards, wrong_conceded_score, wrong_green_yards, wrong_holed_putt,
     wrong_putt_score,
 )
+from .. import canned
 from ..flight_pick import FlightPlan, Hazard
 from ..grounding import repeats, wrong_round_score
 from ..hud import Hud
@@ -20,7 +22,7 @@ from ..interest import REPLY_PUTT_LEVEL, holed_putt_level, putt_to_par
 from ..minimap import MinimapRead
 from ..models import Line, PreShotEvent, if_dropped, when_aired
 from ..prompts import (
-    FLIGHT_OUTCOMES, parse_lines, preshot_branch_prompt, preshot_branch_schema, preshot_hazard_prompt,
+    FLIGHT_OUTCOMES, RESULT_OUTCOMES, parse_lines, preshot_branch_prompt, preshot_branch_schema, preshot_hazard_prompt,
     preshot_hazard_schema, preshot_line_prompt, preshot_line_schema, reaction_outcomes,
 )
 from ..putt_read import PuttRead
@@ -52,6 +54,8 @@ def _said_call(lines: list[Line], speaker: str, make: bool, english: bool = True
     return next((l for l in lines if l.speaker == speaker and said.search(l.text) and not opposite.search(l.text)
                  and not _NOT_A_CALL.search(l.text)), None)
 
+
+_LIVE = object()   # (_canned_hole_par: the banner up now)
 
 class PreshotMixin:
     """The pre-shot: the setup line, the plan for the shot's flight, and the reactions prepared for it."""
@@ -189,18 +193,24 @@ class PreshotMixin:
         # branches are always written (impact needs them whether or not a setup line is spoken).
         hud._line_turn = self.rng.random() <= self._setup_line_rate(hud, is_putt)
         calls: dict[str, Any] = {}
-        if hud._line_turn and self.cfg.commentary.preshot:
+        if hud._line_turn and self.cfg.commentary.preshot and not self.packs.on("preshot"):
             calls["line"] = self._complete("preshot-line", self.live_llm, line_user, [],
                                            preshot_line_schema(self.speakers))
-        calls["branches"] = self._complete("preshot-branches", self.flight_llm, branch_user, [],
-                                           preshot_branch_schema(self.speakers, is_putt, lag, reply))
+        # A set the pack supplies (_canned_plan) isn't asked for; with neither left, no call at all.
+        flights, reacts = not self.packs.on("flight"), not self.packs.on("reactions")
+        if reacts and self.cfg.commentary.pre_reactions or (flights and not is_putt):   # (none to air: no call)
+            calls["branches"] = self._complete("preshot-branches", self.flight_llm, branch_user, [],
+                                               preshot_branch_schema(self.speakers, is_putt, lag, reply,
+                                                                     flights=flights, reacts=reacts))
+        else:
+            calls["branches"] = self._done(json.dumps({"flight_lines": {}, "reaction_lines": {}}))
         if minimap is not None:
             calls["hazards"] = self._done(json.dumps({"hazards": [
                 {"kind": h.kind, "side": h.side, "from_yards": h.from_yards, "to_yards": h.to_yards,
                  "edge": [list(e) for e in h.edge], "off_yards": h.off_yards,
                  "wide_yards": h.wide_yards}
                 for h in minimap.hazards(to_yards(hud.to_pin))], "named": minimap.named(to_yards(hud.to_pin))}))
-        elif images and not is_putt:
+        elif images and not is_putt and not self.cfg.canned.model_free:
             haz_facts = [f for f in (f"Lie: {hud.lie}." if hud.lie else None,
                                      f"To the pin: {hud.to_pin}." if hud.to_pin else None) if f]
             haz_user, _ = preshot_hazard_prompt(player=who, hole=self.state.current_hole,
@@ -236,6 +246,10 @@ class PreshotMixin:
         pin_yd = to_yards(hud.to_pin)
         if is_putt or (pin_yd is not None and pin_yd <= 40):
             rate = max(rate, 0.9)
+        if self.packs.on("preshot"):
+            # (a pack's setups say none of the moments below, but a mulligan, which it has a call for)
+            return 1.0 if getattr(hud, "_mulligan", False) and not getattr(hud, "_misread", False) \
+                and self.packs.on("shot") and self.packs.has("shot/event/mulligan") else rate
         if any(getattr(hud, flag, False) for flag in ("_mulligan", "_lie_correction", "_stymie", "_wrong_green")) \
                 or (getattr(hud, "_penalty", None) or (0, 0, False))[2]:
             # A mulligan, a wrong call to set straight, a tree in the way, the wrong green or a penalty
@@ -326,7 +340,7 @@ class PreshotMixin:
                 data.update(obj)
             else:
                 log.warning("Pre-shot %s reply wasn't a JSON object: %r", label, raw[:120])
-        if not data:
+        if not data and not any(self.packs.on(k) for k in ("flight", "reactions", "preshot")):
             self.plan = None  # every call failed; don't let the previous shot's plan air for this one
             return
         is_putt = (event.hud.lie or "").lower() == "green" and not getattr(event.hud, "_wrong_green", False)
@@ -334,11 +348,16 @@ class PreshotMixin:
         # them as unseen: a flight line may only name scenery/hazards present in the facts, not invent
         # them. Only the separate hazard call sees the image, and its output isn't line-grounded.
         plan = self._build_plan(data, player, event.hud.to_pin, facts_text, seen_image=False, is_putt=is_putt)
+        if self.packs.on("flight") or self.packs.on("reactions"):
+            await self._canned_plan(plan, event.hud, is_putt, player)
         plan.elevation_yards, plan.lie = event.hud.elevation_yards, event.hud.lie
         plan.predicted = getattr(event.hud, "_prediction", None) is not None   # (the branches were told of it)
         # A tee shot on a par 4 or 5 is rarely played at the pin: a 3-wood laid back on a 273-yard
         # par 4 got "needs a little more carry". Off the tee only the line is called.
         plan.lengthless = event.hud.shot_number == 1 and (self.current_par or 3) >= 4
+        if self.packs.on("flight"):   # (a pack's re-tee is a drive too: its tee lines have no length call)
+            plan.lengthless = canned.shot_type(event.hud.shot_number, self._canned_hole_par(), None,
+                                               event.hud.lie) == "tee"
         self.plan, self._plan_made_at = plan, time.monotonic()
 
         # Solo fallback: branches are normally built when the ball first reaches the green. On a putt
@@ -360,7 +379,14 @@ class PreshotMixin:
         # first shot's calls are ready at impact like every other shot's.
         skip_setup_line = self._skip_opening_preshot
         self._skip_opening_preshot = False
+        canned_setup: list | None = None
+
         def setup_lines() -> list:
+            nonlocal canned_setup
+            if self.packs.on("preshot"):
+                got = self._canned_setup(event.hud, player, is_putt) or []
+                canned_setup = got if got and all(clip is not None for _, clip in got) else None
+                return [line for line, _ in got]
             lines = parse_lines(json.dumps({"lines": data.get("lines") or []}), self.speakers, c.max_words_per_line, self._persona_names)
             # No retry: a setup line that needs a second attempt has usually missed its moment.
             good, problems = self._grounded(lines, facts_text, mode="preshot", seen_image=False)  # the line call is text-only
@@ -408,11 +434,12 @@ class PreshotMixin:
             log.info("Setup line skipped: not this shot's turn (rate %.0f%%)", rate * 100)
         elif spoken and (good := setup_lines()):
             if self.speech.is_idle():
-                self.speech.say(good)
+                self.speech.say(good)   # (a pack's lines carry their clips: played as is, in one exchange)
                 aired(good)
-            elif is_putt or correction or stymie or (pin_yd is not None and pin_yd <= 40) \
-                    or (getattr(event.hud, "_penalty", None) or (0, 0, False))[2]:
-                task = asyncio.create_task(self._air_setup_when_idle(good, self._shot_seq, PRESHOT_IDLE_WAIT_SECONDS, aired))
+            elif is_putt or (pin_yd is not None and pin_yd <= 40) or not self.packs.on("preshot") and (
+                    correction or stymie or (getattr(event.hud, "_penalty", None) or (0, 0, False))[2]):
+                task = asyncio.create_task(self._air_setup_when_idle(good, self._shot_seq, PRESHOT_IDLE_WAIT_SECONDS, aired,
+                                                                     prepared=canned_setup))
                 task.add_done_callback(lambda t: t.cancelled() or t.exception())
             else:
                 log.info("Setup line dropped: the booth was talking")
@@ -422,7 +449,8 @@ class PreshotMixin:
         # whatever isn't ready at impact is voiced then instead.
         order = ("on_target", "left", "right", "short", "long", "coming_back", "layup", "left_trouble", "right_trouble")
         voicing = time.monotonic()
-        outcomes = sorted(plan.lines, key=lambda o: order.index(o) if o in order else len(order))
+        outcomes = sorted((o for o in plan.lines if o not in plan.audio),   # (a canned call has its clip)
+                          key=lambda o: order.index(o) if o in order else len(order))
         concurrent = getattr(self.speech.tts, "concurrent", False)
         if not self._prevoicing():
             return   # cloud voice with tts.prevoice off: the call that airs is voiced at impact/result
@@ -442,7 +470,7 @@ class PreshotMixin:
             await asyncio.gather(
                 *(voice_into(plan.audio, o, plan.lines[o], self.speakers[0]) for o in outcomes),
                 *(voice_into(plan.reaction_audio, o, plan.reactions[o], self._reaction_speaker(o))
-                  for o in plan.reactions),
+                  for o in plan.reactions if o not in plan.reaction_audio),
             )
         else:
             # Local CPU (Kokoro): one at a time, likeliest first, so concurrent synths don't starve OCR.
@@ -504,11 +532,13 @@ class PreshotMixin:
         """Air a pre-written result line, with the colour reply after it on a long holed putt. Returns
         the main line's audio (None when it's voiced now)."""
         line = Line(speaker=self.speakers[0], text=text)
+        line._from_plan = plan.canned   # (a pack's words: its pick credited on air)
         lines = [line]
         audio = plan.reaction_audio.get(outcome)
         reply = plan.reactions.get("holed_reply") if outcome in ("holed", "lip_in") else None
         if reply:
             lines.append(Line(speaker=self._reaction_speaker("holed_reply"), text=reply))
+            lines[1]._from_plan = plan.canned
             reply_audio = plan.reaction_audio.get("holed_reply")
             # A sequence skips a clip with no audio, so voice both now unless both are ready.
             if audio is not None and reply_audio is not None:
@@ -602,3 +632,206 @@ class PreshotMixin:
                 continue
             out[outcome] = body
         return out
+
+    # --- canned lines (canned.py): the plan's calls and the setup line from the pack ---
+
+    def _canned_fill(self, player: str | None, feet: float | None = None) -> dict:
+        return {"name": self._display(player) if player else None,
+                "feet": (f"{n} foot" if (n := round(feet)) == 1 else f"{n} feet") if feet and feet >= 1 else None}
+
+    def _canned_hole_par(self, label: str | None | object = _LIVE, r=None, also: tuple = (),
+                         doubt: bool = False, hole: int | None = None) -> int | None:
+        """The hole's par for a pack's calls: the banner's own (`label`, by default the one up now), else
+        the course card's for its hole number, else unknown (never the last hole's, kept over a banner
+        read without its par), and the pars `also` given (GSPro's own, or the card's for a known start hole;
+        `doubt`: GSPro's, so a disagreement puts the hole in doubt; `hole`, GSPro's number for it, where
+        the banner has none), and GSPro's round file's for the live round's hole.
+        Unknown too where any two disagree: a card can mismatch the holes being played, and a banner's
+        par can be misread, and either way a par could be called a bogey."""
+        if not self.cfg.canned.kinds():
+            return None   # (no pack in use: nothing to call with it, and no file to read for it)
+        if label is _LIVE:
+            label, r = self.state.current_hole, self.round
+        n, card = re.match(r"Hole (\d+)", label or ""), getattr(r, "course_card", None)
+        number = int(n.group(1)) if n else hole
+        if number and r is not None and (getattr(r, "id", None), number) in self._par_doubts:
+            return None   # (its pars seen at odds before: by a matched GSPro file)
+        carded = card.par.get(number) if number and card and card.par else None
+        if number and r is not None and r is self.round and self._file_live():
+            # (GSPro's round file's own par for the hole, from any stroke of this round on it: a disagreement
+            # puts the hole in doubt, whichever handler saw it, the wrap's included)
+            try:
+                ours = self._file_round_test(r)
+                filed = {t.par for t in self._file_tracks if t.hole == number and t.par and ours(t)}
+            except sqlite3.Error as e:
+                log.warning("Couldn't check GSPro's round file pars are this round's: %s", e)
+                filed = set()
+            if filed:
+                also, doubt = (*also, *filed), True
+        m = re.search(r"par (\d)", label or "", re.IGNORECASE)
+        banner = int(m.group(1)) if m else None
+        pars = {p for p in (banner, carded, *also) if p}
+        if len(pars) > 1 and doubt and number:   # (GSPro's file among them: the hole's in doubt from now on)
+            log.info("Hole %s's pars are at odds (%s): no canned score calls on it", number, sorted(pars))
+            self._par_doubts.add((getattr(r, "id", None), number))
+        return pars.pop() if len(pars) == 1 else None
+
+    async def _canned_plan(self, plan: FlightPlan, hud: Hud, is_putt: bool, player: str | None) -> None:
+        """The flight and result calls from the pack, voice and all, in place of the written ones: read
+        and decoded off the loop, two dozen clips being a lot to hold an impact up for."""
+        spoken = self._canned_spoken()
+        current_par = self._canned_hole_par()
+        fill = self._canned_fill(player)
+        feet = (to_yards(hud.to_pin) or 0) * 3
+        putt_fill = self._canned_fill(player, feet)
+        with_reply = len(self.speakers) > 1
+        if not self.commentary_on:   # (off air: no calls, as the branch call would give none)
+            fill = putt_fill = None
+
+        def load() -> None:
+            with self.packs.batch():
+                self._canned_plan_load(plan, hud, is_putt, current_par, fill, putt_fill, spoken, with_reply)
+
+        await asyncio.to_thread(load)
+
+    def _canned_plan_load(self, plan: FlightPlan, hud: Hud, is_putt: bool, par: int | None, fill: dict | None,
+                          putt_fill: dict | None, spoken, with_reply: bool) -> None:
+        yards = to_yards(hud.to_pin)
+        flights, reactions = self.packs.on("flight"), self.packs.on("reactions")
+        if flights:
+            plan.lines.clear()
+            plan.audio.clear()
+        if reactions:
+            plan.reactions.clear()
+            plan.reaction_audio.clear()
+        if fill is None:
+            return
+        # (none loaded, nor voiced, for calls the booth won't play)
+        flights = flights and self.cfg.commentary.in_flight
+        reactions = reactions and self.cfg.commentary.pre_reactions
+        if reactions:   # (its result calls are this stroke's and par's: a corrected count isn't theirs)
+            plan.canned, plan.canned_stroke, plan.canned_par = True, hud.shot_number, par
+        if not is_putt:
+            st = canned.shot_type(hud.shot_number, par, yards, hud.lie)
+            if st is None:   # (a tee shot on a hole of unread par: drive or approach, no telling)
+                return
+            if reactions:
+                plan.canned_shot = st
+            plan.canned_flights = flights
+            for outcome in FLIGHT_OUTCOMES if flights else ():
+                if got := self.packs.pick("flight", f"flight/{st}/{outcome}", fill, spoken):
+                    self._canned_put(plan.lines, plan.audio, outcome, got)
+            for outcome in RESULT_OUTCOMES if reactions else ():
+                if got := self.packs.pick("reactions", f"lie/{st}/{outcome.replace(' ', '_')}", fill, spoken):
+                    self._canned_put(plan.reactions, plan.reaction_audio, outcome, got)
+            return
+        feet = (yards or 0) * 3
+        band, made = canned.putt_band(feet), canned.putt_for(putt_to_par(hud.shot_number, par))
+        if not (reactions and band and made):
+            return
+        lag = self.cfg.commentary.gimme_lag_feet > 0 and feet >= self.cfg.commentary.gimme_lag_feet
+        for outcome in reaction_outcomes(True, lag=lag):
+            if got := self.packs.pick("reactions", f"putt/{band}/{made}/{outcome}", putt_fill, spoken):
+                self._canned_put(plan.reactions, plan.reaction_audio, outcome, got)
+        if (holed_putt_level(feet, putt_to_par(hud.shot_number, par)) or 0) >= REPLY_PUTT_LEVEL \
+                and with_reply \
+                and (got := self.packs.pick("reactions", f"holed_reply/{band}/{made}", putt_fill, spoken)):
+            self._canned_put(plan.reactions, plan.reaction_audio, "holed_reply", got)
+
+    @staticmethod
+    def _canned_put(texts: dict, clips: dict, key: str, got: list) -> None:
+        texts[key] = got[0][0].text
+        if got[0][1] is not None:   # (the booth's own voice: pre-voiced below like a written call)
+            clips[key] = got[0][1]
+
+    def _canned_setup(self, hud: Hud, player: str | None, is_putt: bool) -> list | None:
+        """A setup line (or exchange) from the pack: [(line, clip)], or None for none."""
+        yards, par, stroke = to_yards(hud.to_pin), self._canned_hole_par(), hud.shot_number
+        if getattr(hud, "_mulligan", False) and not getattr(hud, "_misread", False) and self.packs.on("shot") \
+                and (got := self._canned_pick("shot", "shot/event/mulligan", self._canned_fill(player))):
+            return got   # (the mulligan is called here, so the re-hit's own call won't be)
+        if is_putt:
+            feet = (yards or 0) * 3
+            band, made = canned.putt_band(feet), canned.putt_for(putt_to_par(stroke, par))
+            cell = f"preshot/putt/{band}/{made}" if band and made else None
+            fill = self._canned_fill(player, feet)
+        else:
+            fill = self._canned_fill(player)
+            if stroke == 1 and par in (3, 4, 5):
+                r = self.round
+                when = ("opening" if r and r.seq == 1
+                        else "final" if r and r.holes_confirmed and r.seq == r.holes else "middle")
+                cell = f"preshot/tee/par{par}/{when}"
+            elif not stroke or not par or yards is None:   # (chip, approach or lay-up: no telling)
+                cell = None
+            else:
+                # A lie read is needed (none, or a re-tee after a penalty, gets no line).
+                lie = canned.lie(hud.lie)
+                spot = (None if lie == "sand" and yards is None   # (which bunker, there's no telling)
+                        else "greenside_bunker" if lie == "sand" and yards <= 50
+                        else "fairway_bunker" if lie == "sand"
+                        else "chip" if lie in canned.PLAYABLE + canned.TROUBLE and yards is not None
+                        and yards <= CHIP_YARDS
+                        else "recovery" if lie in canned.TROUBLE
+                        else "layup" if lie in ("fairway", "semi rough", "rough") and yards is not None and yards > 260
+                        else "fairway" if lie == "fairway" else "rough" if lie in ("rough", "semi rough")
+                        else None)
+                stake = ("scoring" if stroke < par - 2 or (stroke == par - 2 and (yards or 999) <= 150)
+                         else "regulation" if stroke <= par - 1 else "scramble")
+                cell = f"preshot/{spot}/{stake}" if spot else None
+        return self._canned_pick("preshot", cell, fill) if cell else None
+
+    def _canned_wrap(self, finished_hole: str | None, next_hole: str | None, after_speech: bool = False,
+                     shot_seq: int | None = None) -> bool:
+        """The between-holes wrap from the pack, for the side that scored best on the hole just
+        finished. False (quiet) when the scorecard hasn't the score yet or the pack has no item.
+        `after_speech`: aired once what's on air finishes (bounded), off the caller's hands, and only
+        if no shot or hole has come since."""
+        r = self.round
+        if not r or r.ended or r.seq <= 1:
+            return False
+        # The par and the score must both be the hole the card has as just finished (seq - 1): the
+        # banner's hole must be it (one from before a missed hole change is another's), and its par the
+        # banner's or the card's (r.par can hold one carried over from the hole before).
+        seq = r.seq - 1
+        shown = re.match(r"Hole (\d+)", finished_hole or "")
+        if not shown or r.hole_number(seq) != int(shown.group(1)):
+            return False
+        if (par := self._canned_hole_par(finished_hole, r)) is None:
+            return False
+        self._apply_log_corrections()
+        scored = [(s - par, i, side) for i, side in enumerate(r.sides)
+                  if (s := r.card_score(side, seq)) is not None]
+        if not scored:
+            return False
+        to_par, _, side = min(scored, key=lambda x: x[:2])
+        # (the last hole, or the turn, only on a known hole count: a guessed nine can run on to eighteen)
+        cells = canned.segment_cells(to_par, self._canned_hole_par(next_hole, r), r.seq,
+                                     r.holes if r.holes_confirmed else 0)
+        name = self._display(side.players[0]) if len(side.players) == 1 else side.label
+        got = self._canned_pick("segment", cells, {"name": name})
+        if not got:
+            log.info("Wrap: no canned wrap for %s", cells or finished_hole)
+            return False
+        lines = [line for line, _ in got]
+        if after_speech:
+            self._bg(self._air_canned_wrap(lines, cells, r, r.seq, self._shot_seq if shot_seq is None else shot_seq,
+                                           next_hole, self._hole_changes))
+            return True
+        self._air_lines("segment", lines)
+        log.info("Wrap: canned (%s): %r", " | ".join(cells), [line.text for line in lines])
+        return True
+
+    async def _air_canned_wrap(self, lines: list, cells: list[str], r, seq: int, shot_seq: int,
+                               next_hole: str | None = None, changes: int | None = None) -> None:
+        # (the hole's last reaction let finish, so the wrap doesn't cut it off mid-sentence)
+        await self._drain_speech(self.cfg.commentary.wrap_wait_seconds + 10)
+        await self._wait_out_held_banter()
+        number = lambda label: (m := re.match(r"Hole (\d+)", label or "")) and m.group(1)
+        if self.round is not r or r.ended or getattr(r, "closing", False) or r.seq != seq \
+                or self._shot_seq != shot_seq or changes is not None and self._hole_changes != changes \
+                or number(self.state.current_hole) != number(next_hole):   # (a hole correction under way)   # (closing: quit, its end still being written)
+            log.info("Wrap: canned (%s) dropped: play moved on before it aired", " | ".join(cells))
+            return
+        self._air_lines("segment", lines)
+        log.info("Wrap: canned (%s): %r", " | ".join(cells), [line.text for line in lines])
