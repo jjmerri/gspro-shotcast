@@ -78,6 +78,8 @@ def build(work: Path, out: Path, pack: str, version: int, thin: int = 30) -> dic
                 written.add(name)
             item.append({"speaker": j.speaker, "text": src["text"], "voiced": src["voiced"], "audio": name,
                          "seconds": m["seconds"]})
+            if src.get("needs"):   # (Packs.pick's reach: only for a shot that finished there)
+                item[-1]["needs"] = src["needs"]
         entry["items"].append(item)
         kept[c.id] = kept.get(c.id, 0) + 1
     if not zips:

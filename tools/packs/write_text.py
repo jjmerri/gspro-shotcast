@@ -68,6 +68,11 @@ def system_prompt(persona: str) -> str:
         "metaphors, or jokes about the booth, the walls or the screen. Short and natural beats clever.\n"
         "- Never invent a fact: no number of yards or strokes, no club, no course or hole name, no real pro, no "
         "hazard you aren't told about, no score total, nothing that happened earlier in the round.\n"
+        "- Every line must hold for every shot that fits the scenario, so say only what it tells you. Unless it "
+        "says so: no swing or stroke fault (no wrists, head, grip, tempo, deceleration, 'pulled it'), no strike "
+        "(fat, thin, bladed), no pace (too firm, died), no side (left, right), no short or long, no curve or "
+        "flight, no reactions you can't see, and nothing about before ('again', 'at last', 'this time'). Judge "
+        "the result instead: opinion, a joke, the card, what's next.\n"
         "- Never use he, she, him, his or her: you don't know the player's pronouns. Say the name (where a "
         "placeholder is allowed), 'they', or phrase it around the player.\n"
         "- Spoken English: no digits (write numbers as words), no emojis, symbols, stage directions or quotes.\n"
@@ -161,6 +166,10 @@ def clean(cell: Cell, raw: dict) -> list[dict] | str:
         if problem := line_problem(text, voiced, cell.slots, cell.max_words) or cell_problem(cell.id, text, voiced):
             return problem
         out.append({"speaker": want, "text": text, "voiced": voiced})
+    if (reach := lines[0].get("needs")) is not None:   # (judge.py apply: where the ball must have finished)
+        if reach not in ("short", "past") or not cell.id.startswith("shot/"):
+            return "needs a finish the app can't check here"
+        out[0]["needs"] = reach
     return out
 
 

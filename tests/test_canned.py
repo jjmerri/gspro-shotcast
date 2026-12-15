@@ -24,8 +24,8 @@ def _clip() -> bytes:
     return buf.getvalue()
 
 
-def make_pack(root, ptype: str, cells: dict[str, list[list[tuple[str, str, str]]]], pack: str = "broadcast"):
-    """A pack zip for `ptype`: each cell's items are lists of (speaker, text, voiced)."""
+def make_pack(root, ptype: str, cells: dict[str, list[list[tuple]]], pack: str = "broadcast"):
+    """A pack zip for `ptype`: each cell's items are lists of (speaker, text, voiced[, needs])."""
     root.mkdir(parents=True, exist_ok=True)
     man = {"pack": pack, "kind": ptype, "version": 1, "cells": {}}
     with zipfile.ZipFile(root / f"en-{pack}-{ptype}.zip", "w") as z:
@@ -34,10 +34,12 @@ def make_pack(root, ptype: str, cells: dict[str, list[list[tuple[str, str, str]]
             out = []
             for item in items:
                 lines = []
-                for speaker, text, voiced in item:
+                for speaker, text, voiced, *needs in item:
                     n += 1
                     z.writestr(f"audio/{n}.ogg", _clip())
                     lines.append({"speaker": speaker, "text": text, "voiced": voiced, "audio": f"audio/{n}.ogg"})
+                    if needs:
+                        lines[-1]["needs"] = needs[0]
                 out.append(lines)
             man["cells"][cell] = {"items": out}
         z.writestr("manifest.json", json.dumps(man))
@@ -72,6 +74,43 @@ def test_pick_rests_an_item_until_most_of_its_cell_has_aired_and_remembers_acros
     before = (tmp_path / "played.json").read_text()
     replay.pick("flight", "flight/tee/on_target")
     assert (tmp_path / "played.json").read_text() == before
+
+
+def test_an_item_that_says_where_the_ball_finished_is_picked_only_for_such_a_shot(tmp_path):
+    cfg = CannedConfig(dir=str(tmp_path), preset="cheapest")
+    make_pack(tmp_path, "shot", {
+        "shot/short/poor": [_one("Ugly."), _one("Ugly again."), [("pbp", "Never got there.", "Never got there.", "short")],
+                            [("pbp", "Raced through.", "Raced through.", "past")]],
+        "shot/short/green": [[("pbp", "Through the back.", "Through the back.", "past")]],
+        "shot/short/any": [_one("On it.")],
+    })
+    packs = Packs(cfg, rng=random.Random(1), remember=False)
+    said = lambda cells, reach: packs.pick("shot", cells, reach=reach)[0][0].text  # noqa: E731
+    assert {said("shot/short/poor", "short") for _ in range(20)} == {"Ugly.", "Ugly again.", "Never got there."}
+    assert {said("shot/short/poor", None) for _ in range(20)} == {"Ugly.", "Ugly again."}   # (unread: neither)
+    assert packs.has("shot/short/poor") and not packs.has("shot/short/green")   # (one that plays for any shot)
+    # A cell with nothing for the shot gives way to the next.
+    assert said(["shot/short/green", "shot/short/any"], "short") == "On it."
+    assert said(["shot/short/green", "shot/short/any"], "past") == "Through the back."
+    # Each reach's items rest among themselves, however many of the cell's others aired since.
+    rests = Packs(cfg, rng=random.Random(2), remember=False)
+    make_pack(tmp_path, "shot", {"shot/short/poor": [
+        [("pbp", f"Short {i}.", f"Short {i}.", "short")] for i in range(2)] + [_one(f"Any {i}.") for i in range(8)]})
+    first = rests.pick("shot", "shot/short/poor", reach="short")[0][0].text
+    for _ in range(8):
+        rests.pick("shot", "shot/short/poor")
+    assert rests.pick("shot", "shot/short/poor", reach="short")[0][0].text != first
+
+
+def test_finish_reach_is_where_the_ball_stopped_along_the_line_to_the_hole():
+    assert canned.finish_reach(30, 40, 10) == "past"
+    assert canned.finish_reach(30, 20, 10) == "short"
+    assert canned.finish_reach(100, 100, 20) is None   # (level with the hole, well wide of it)
+    assert canned.finish_reach(3, 2.6, 0.5) == "short"   # (a putt left a foot and a half short)
+    assert canned.finish_reach(30, 40, 0) is None
+    assert canned.finish_reach(2, 4, 1.2) is None   # (no one shot's: went further than start and finish allow)   # (in the hole: a finish read before the roll's end)
+    assert canned.finish_reach(None, 20, 10) is None and canned.finish_reach(30, None, 10) is None \
+        and canned.finish_reach(30, 20, None) is None
 
 
 def test_with_a_speech_queue_only_a_heard_pick_counts_as_played(tmp_path):

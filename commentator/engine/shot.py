@@ -1498,7 +1498,13 @@ class ShotMixin:
                     return
             if shot.is_putt and (rec.picked is False or self.gspro.fire_info(fire).get("picked") is False):
                 cells = [x for x in cells if x != "shot/putt/lag_close"]   # (lifted while it waited: none to come)
-            if got := self._canned_pick("shot", cells, self._canned_fill(player)):
+            # (short of the hole or past it, for a line that says which: only from GSPro's round file, whose
+            # travel and finish are one stroke's and both straight-line, never a HUD tile that can still
+            # show the last one's)
+            ft = file_now()
+            reach = None if ended or ft is None else canned.finish_reach(
+                to_yards(before.to_pin), ft.straight_yards, ft.finish_yards)
+            if got := self._canned_pick("shot", cells, self._canned_fill(player), reach=reach):
                 if self._banter_on():
                     self.speech.interrupt()
                 lines = [line for line, _ in got]

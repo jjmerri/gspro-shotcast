@@ -122,8 +122,9 @@ class Packs:
         return man
 
     def has(self, cell: str) -> bool:
+        """The pack has an item for `cell` that plays whatever the shot's finish (no "needs")."""
         man = self._manifest(cell.split("/")[0])
-        return bool(man and man["cells"].get(cell, {}).get("items"))
+        return bool(man and any(needs(x) is None for x in man["cells"].get(cell, {}).get("items") or []))
 
     def _history(self) -> dict[str, list[int]]:
         if self._played is None and not self._remember:
@@ -135,16 +136,16 @@ class Packs:
                 self._played = {}
         return self._played
 
-    @staticmethod
-    def _recent(played: dict[str, list[int]], key: str, count: int) -> list[int]:
-        recent = [i for i in played.get(key, []) if i < count]
-        rest = min(count - 1, int(count * REST))
-        return recent[-rest:] if rest else []
-
-    def _choose(self, key: str, count: int) -> int:
+    def _choose(self, key: str, count: int, pool: list[int] | None = None) -> int:
+        """An index of the cell's `count` items, out of `pool` (those that fit the shot; all by default),
+        avoiding the pool's recently played ones as the whole cell's are."""
         with self._lock:
-            recent = set(self._recent(self._history(), key, count))
-            fresh = [i for i in range(count) if i not in recent]
+            pool = list(range(count)) if pool is None else pool
+            ok = set(pool)
+            mine = [i for i in self._history().get(key, []) if i in ok]
+            rest = min(len(pool) - 1, int(len(pool) * REST))
+            recent = set(mine[-rest:]) if rest else set()
+            fresh = [i for i in pool if i not in recent]
             now = time.monotonic()
             self._held = {k: t for k, t in self._held.items() if now - t < HOLD_SECONDS}
             free = [i for i in fresh if (key, i) not in self._held]
@@ -157,7 +158,8 @@ class Packs:
         with self._lock:
             self._held.pop((key, i), None)
             played = self._history()
-            played[key] = [x for x in self._recent(played, key, count) if x != i] + [i]
+            # (every item's last play, oldest first: a pool's rest is drawn from it, whichever others aired since)
+            played[key] = [x for x in played.get(key, []) if x < count and x != i] + [i]
             if not self._remember:
                 return
             try:
@@ -184,12 +186,14 @@ class Packs:
             self._commit(*token)
 
     def pick(self, kind: str, cells: str | list[str], fill: dict[str, object] | None = None,
-             spoken: Callable[[str], str] | None = None) -> list[tuple[Line, Audio | None]] | None:
+             spoken: Callable[[str], str] | None = None,
+             reach: str | None = None) -> list[tuple[Line, Audio | None]] | None:
         """An item for the first of `cells` the pack has, as (line, clip) pairs; None when it has none.
         With the pack's voice, each line is its recorded words and carries its clip (also as `line._clip`,
         for Engine._air_lines); with the booth's (canned.voice "live"), it's the words with the
         placeholders filled (then put through `spoken`, the booth's on-air names) and no clip, for the
-        booth to voice."""
+        booth to voice. An item that says the ball finished short of the hole, or past it, names that as
+        its first line's "needs", and is only picked when `reach` (finish_reach) is the same."""
         if not self.on(kind):
             return None
         for cell in [cells] if isinstance(cells, str) else cells:
@@ -198,10 +202,11 @@ class Packs:
                 raise ValueError(f"{cell} isn't a {kind} cell")
             man = self._manifest(ptype)
             items = (man or {"cells": {}})["cells"].get(cell, {}).get("items") or []
-            if not items:
+            pool = [i for i, item in enumerate(items) if needs(item) in (None, reach)]
+            if not pool:
                 continue
             key = f"{man.get('pack')}/{man.get('version')}/{cell}"
-            i = self._choose(key, len(items))
+            i = self._choose(key, len(items), pool)
             try:
                 got = self._load(ptype, items[i], fill or {}, spoken)
             except (OSError, KeyError, ValueError, TypeError, AttributeError, RuntimeError, zipfile.BadZipFile) as e:
@@ -289,6 +294,34 @@ def putt_for(to_par: int | None) -> str | None:
 
 
 PENALTY_TAGS = frozenset({"in_water", "out_of_bounds", "in_out_of_bounds", "in_hazard"})
+
+REACHES = ("short", "past")
+
+
+def needs(item: list[dict]) -> str | None:
+    """Where an item says the ball finished, short of the hole or past it (its first line's "needs"); None
+    for one that fits either. One that names anything else fits no shot."""
+    if not isinstance(item, list) or not item or not isinstance(item[0], dict):
+        return "?"   # (not an item of lines: never picked)
+    got = item[0].get("needs")
+    return got if got is None or got in REACHES else "?"
+
+
+def finish_reach(start_yards: float | None, total_yards: float | None, finish_yards: float | None) -> str | None:
+    """Whether a shot finished short of the hole or past it, from how far it started and finished from the
+    hole and how far it went: its progress toward the hole is (S² + T² - F²) / 2S. None when a distance
+    is unread, the three can't be one shot's (readings from different moments), or it finished level with
+    the hole or by it (within a few percent of the start, a foot at least)."""
+    if not start_yards or start_yards <= 0 or total_yards is None or finish_yards is None:
+        return None
+    # (plus what the file's distances, to a tenth of a yard, can move it: much, for a ball well wide of a near hole)
+    margin = max(1 / 3, 0.03 * start_yards) + 0.05 * (total_yards + finish_yards) / start_yards
+    slack = 0.5 + 0.02 * max(start_yards, total_yards)   # (the setup's distance is read to the yard, or foot)
+    if finish_yards <= margin or abs(start_yards - total_yards) > finish_yards + slack \
+            or finish_yards > start_yards + total_yards + slack:
+        return None
+    along = (start_yards ** 2 + total_yards ** 2 - finish_yards ** 2) / (2 * start_yards)
+    return "past" if along > start_yards + margin else "short" if along < start_yards - margin else None
 
 _PUTTABLE = ("green", "fringe")   # (a tap-in's: not a ball in a bunker or the rough by the cup)
 

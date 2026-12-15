@@ -131,6 +131,12 @@ class Track:
         return None if self.end is None else round(_flat(self.start, self.end) * M_TO_YD, 1)
 
     @property
+    def straight_yards(self) -> float | None:
+        """Start to finish in a straight line, height and all, as GSPro's DistanceToPin is measured (on the
+        season's holed strokes it matched the 3D distance from the last stroke's finish, not the flat one)."""
+        return None if self.end is None else round(math.dist(self.start, self.end) * M_TO_YD, 1)
+
+    @property
     def finish_yards(self) -> float | None:
         if self.end is None or self.picked_up:   # (a pick-up's DistanceToPin is from where it was struck)
             return None

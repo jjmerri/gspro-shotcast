@@ -94,6 +94,36 @@ def test_clean_keeps_placeholders_in_text_only_and_rejects_bad_lines():
                                  {"speaker": "color", "text": "Lovely.", "voiced": "x"}]}) == "calls the sand a bunker"
 
 
+def test_judge_apply_drops_items_and_tags_where_the_ball_must_have_finished(tmp_path):
+    from tools.packs import judge
+
+    poor = next(c for c in cells() if c.id == "shot/short/poor")
+    lie = next(c for c in cells() if c.kind == "lie")
+    two = lambda a, b: [{"speaker": "pbp", "text": a, "voiced": a}, {"speaker": "color", "text": b, "voiced": b}]  # noqa: E731
+    keep, drop, short = two("Ugly.", "Very."), two("Head came up.", "Again."), two("Never got there.", "Nope.")
+    (tmp_path / "text").mkdir()
+    (tmp_path / "judge").mkdir()
+    save(tmp_path / "text" / f"{poor.file}.json", poor, [keep, drop, short])
+    judge.write(tmp_path / "judge" / f"{poor.file}.json", {
+        "cell": poor.id, "digest": poor.digest(), "checked": [], "flagged": {},
+        "severity_checked": [judge.key(drop), judge.key(short)],
+        "verdict": {judge.key(drop): "drop", judge.key(short): "short"}})
+    judge.apply(tmp_path, ())
+    tagged = [{**short[0], "needs": "short"}, short[1]]
+    assert json.loads((tmp_path / "text" / f"{poor.file}.json").read_text())["items"] == [keep, tagged]
+    assert load(tmp_path / "text" / f"{poor.file}.json", poor) == [keep, tagged]   # (clean keeps it)
+    # Rejudged as a plain keep, it plays for any finish again.
+    judge.write(tmp_path / "judge" / f"{poor.file}.json", {
+        "cell": poor.id, "digest": poor.digest(), "checked": [], "flagged": {},
+        "severity_checked": [judge.key(short)], "verdict": {}})
+    judge.apply(tmp_path, ())
+    assert json.loads((tmp_path / "text" / f"{poor.file}.json").read_text())["items"] == [keep, short]
+    # Only a shot call is picked once the result is known: anywhere else a needs can't be met.
+    line = [{"speaker": s, "text": "Short.", "voiced": "Short.", "needs": "short"} for s in lie.speakers[:1]]
+    assert clean(lie, {"lines": line}) == "needs a finish the app can't check here"
+    assert clean(poor, {"lines": [{**short[0], "needs": "left"}, short[1]]}) == "needs a finish the app can't check here"
+
+
 def test_load_drops_saved_items_that_fail_todays_checks(tmp_path):
     path = tmp_path / "c.json"
     good = [{"speaker": "pbp", "text": "In it goes.", "voiced": "In it goes."}]

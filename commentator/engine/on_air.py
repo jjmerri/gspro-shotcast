@@ -67,12 +67,13 @@ class OnAirMixin:
                                              self.league.plain_full_names()))
         return self._on_air_cache[1]
 
-    def _canned_pick(self, kind: str, cells: str | list[str], fill: dict | None = None, about: Round | None = None):
+    def _canned_pick(self, kind: str, cells: str | list[str], fill: dict | None = None, about: Round | None = None,
+                     reach: str | None = None):
         """A pack item (Packs.pick), its names as said on air (nicknames) when the booth voices it. Off
         air, none, as a model call then answers nothing (_complete): an opener isn't taken as aired."""
         if not self.commentary_on:
             return None
-        return self.packs.pick(kind, cells, fill, spoken=self._canned_spoken(about))
+        return self.packs.pick(kind, cells, fill, spoken=self._canned_spoken(about), reach=reach)
 
     def _canned_spoken(self, about: Round | None = None):
         return self._on_air(about).spoken if self.cfg.canned.voice == "live" else None
