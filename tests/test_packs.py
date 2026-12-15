@@ -89,6 +89,9 @@ def test_clean_keeps_placeholders_in_text_only_and_rejects_bad_lines():
         == "calls the sand a bunker"
     assert not isinstance(clean(sand, {"lines": [{"speaker": "pbp", "text": "Into the sand it goes.", "voiced": "x"}]}),
                           str)
+    out = next(c for c in cells() if c.id == "shot/short/sand_out")
+    assert clean(out, {"lines": [{"speaker": "pbp", "text": "Out of the trap.", "voiced": "x"},
+                                 {"speaker": "color", "text": "Lovely.", "voiced": "x"}]}) == "calls the sand a bunker"
 
 
 def test_load_drops_saved_items_that_fail_todays_checks(tmp_path):
@@ -302,5 +305,38 @@ def test_fill_counts_a_paid_reply_that_has_no_json(tmp_path):
 
     stats = {"in": 0, "out": 0, "premium": 0.0, "credits": 0.0, "list_usd": 0.0, "rejected": 0, "done": 0,
              "cells": 1, "short": []}
-    asyncio.run(fill(Prose(), "sys", PUTT, tmp_path / "p.json", 4, stats, rounds=2))
+    asyncio.run(fill(Prose(), "sys", PUTT, tmp_path / "p.json", 4, stats))   # two dry calls end it
     assert (stats["in"], stats["out"], stats["premium"]) == (20, 10, 30.0)
+
+
+def test_deep_fill_asks_in_batches_and_stops_when_the_model_runs_dry(tmp_path):
+    from tools.packs.matrix import TARGETS, target
+    assert set(TARGETS) <= {c.id for c in cells()} and target("putt/tap/par/holed") == 50
+
+    class Stale:   # 70 fresh lines, then only repeats of them
+        def __init__(self):
+            self.asked, self.n = [], 0
+
+        async def complete_json(self, system, user, schema, cache=False):
+            want = int(user.split("Write ")[1].split(" items")[0])
+            self.asked.append(want)
+            out = []
+            for _ in range(want):
+                rng = np.random.default_rng(self.n % 70)   # 70 unrelated lines, the same 70 thereafter
+                self.n += 1
+                text = " ".join("".join(rng.choice(list("abcdefghijklmnopqrstuvwxyz"), 6)) for _ in range(3)) + "."
+                out.append({"lines": [{"speaker": "pbp", "text": text, "voiced": text}]})
+            return Reply(text=json.dumps({"items": out}), input_tokens=1, output_tokens=1, premium_requests=15.0,
+                         ai_credits=0.0)
+
+    llm = Stale()
+    stats = {"in": 0, "out": 0, "premium": 0.0, "credits": 0.0, "list_usd": 0.0, "rejected": 0, "done": 0,
+             "cells": 1, "short": []}
+    cell = Cell("flight/tee/on_target", "flight", "brief", ("pbp",), slots=())
+    asyncio.run(fill(llm, "sys", cell, tmp_path / "f.json", 400, stats))
+    assert max(llm.asked) == 60 and len(load(tmp_path / "f.json", cell)) == 70
+    assert len(llm.asked) == 4 and stats["short"] == [cell.id]   # two calls of fresh lines, then two dry ones
+    asyncio.run(fill(llm, "sys", cell, tmp_path / "f.json", 400, stats))   # a resume doesn't pay to hear them again
+    assert len(llm.asked) == 4
+    asyncio.run(fill(llm, "sys", cell, tmp_path / "f.json", 400, stats, retry=True))
+    assert len(llm.asked) == 6

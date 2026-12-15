@@ -136,6 +136,28 @@ SHOT = {
     "putt/three_putt": ("a three-putt completed: the second putt missed too", (PBP, COLOR)),
     "big/ace": ("a hole-in-one", (PBP, COLOR, PBP, COLOR)),
     "big/holeout": ("a full shot holed from the fairway for eagle", (PBP, COLOR, PBP, COLOR)),
+    # The live shot call's notable moments (the interest scorer's tags), so a fully canned booth has them too.
+    "tee/curve_left": ("a drive that curves hard to the left in the air (never name the shape, hook or draw, or say where it finished)", (PBP, COLOR)),
+    "tee/curve_right": ("a drive that curves hard to the right in the air (never name the shape, slice or fade, or say where it finished)", (PBP, COLOR)),
+    "tee/longest_tonight": ("the player's longest carry with that club tonight (theirs, not the field's; never say where it finished)", (PBP, COLOR)),
+    "tee/season_best": ("the player's longest drive of the season (never say where it finished)", (PBP, COLOR)),
+    "tee/pure": ("a drive that sounds and feels like a clean, pure strike (never claim its line, curve or where it met the face)", (PBP, COLOR)),
+    "tee/first_of_night": ("the player's first shot of the night (others may have hit already), nerves settled or not (never say where it finished)", (PBP, COLOR)),
+    "approach/layup": ("a lay-up that finds a safe spot short of the green, the sensible play", (PBP, COLOR)),
+    "approach/pure": ("an approach that sounds and feels like a clean, pure strike (never claim its line, curve, where it met the face or where it finished)", (PBP, COLOR)),
+    "approach/big_miss_left": ("an approach that starts well left of its line (never say where it finished or name the shape)", (PBP, COLOR)),
+    "approach/big_miss_right": ("an approach that starts well right of its line (never say where it finished or name the shape)", (PBP, COLOR)),
+    "short/sand_out": ("a splash out of the sand that finds the green (a bunker, waste area or desert alike: say sand, never bunker, trap or rake)", (PBP, COLOR)),
+    "short/sand_stuck": ("a shot from the sand that stays in the sand (a bunker, waste area or desert alike: say sand, never bunker, trap or rake)", (PBP, COLOR)),
+    "recovery/escape": ("a recovery from trouble that gets back into play, a good escape", (PBP, COLOR)),
+    "recovery/failed": ("a recovery from trouble that stays in trouble", (PBP, COLOR)),
+    "putt/lip_out": ("a putt that catches the cup and spins out, a miss", (PBP, COLOR)),
+    "putt/charged_past": ("a putt hit far too hard that races well past the hole", (PBP, COLOR)),
+    "putt/left_short": ("a putt left well short of the hole, never got there", (PBP, COLOR)),
+    "putt/missed_mid": ("a makeable mid-length putt that slides by", (PBP, COLOR)),
+    "event/mulligan": ("the player takes a mulligan and hits it again, nothing counted", (PBP, COLOR)),
+    "event/penalty_drop": ("a penalty stroke and a drop after the last shot found trouble", (PBP, COLOR)),
+    "event/club_throw": ("the player throws a club in frustration after a bad shot", (PBP, COLOR)),
 }
 RESULTS = {"eagle": "an eagle or better", "birdie": "a birdie", "par": "a par", "bogey": "a bogey",
            "double": "a double bogey or worse"}
@@ -245,6 +267,31 @@ def _closers() -> list[Cell]:
 def _banter() -> list[Cell]:
     return [Cell(f"banter/{key}", "banter", f"Filler talk between the two commentators: {what}.",
                  (PBP, COLOR, PBP), min_lines=2, max_words=22, slots=()) for key, what in BANTER.items()]
+
+
+PER_CELL = 50
+# Items for the cells a fully canned booth airs most: about four weeks of airs on the sim PC (Nov 16 - Dec 13
+# season.db, mapped to cells and scaled by each kind's air rate), so a line doesn't come back within a month.
+# Lay-ups were counted as approach trouble and short flights, so the new lay-up cell takes half of trouble's.
+TARGETS = {
+    "flight/approach/short": 1020, "flight/tee/on_target": 800, "shot/short/green": 550, "shot/tee/rough": 500,
+    "shot/approach/green": 450, "shot/approach/trouble": 440, "shot/approach/layup": 440,
+    "flight/approach/on_target": 430, "shot/tee/fairway": 360, "shot/approach/just_off": 310,
+    "flight/short/on_target": 280, "shot/putt/holed_short": 250, "flight/short/short": 240, "shot/short/poor": 220,
+    "flight/short/long": 190, "preshot/fairway/regulation": 150, "preshot/tee/par4/middle": 150,
+    "segment/par/par4": 140, "shot/putt/lag_close": 140, "shot/approach/bunker": 130, "flight/approach/long": 120,
+    "segment/bogey/par4": 110, "preshot/chip/scoring": 100, "shot/approach/mishit": 100, "lie/short/green": 90,
+    "preshot/rough/regulation": 90, "shot/short/stiff": 90, "preshot/tee/par3/middle": 80,
+    "segment/double/par4": 80, "preshot/chip/scramble": 80, "lie/approach/fairway": 70,
+    "preshot/recovery/regulation": 70, "lie/approach/green": 70, "lie/tee/fairway": 60, "lie/approach/rough": 60,
+    "preshot/putt/short/par": 60, "preshot/putt/mid/par": 60, "segment/par/par3": 60, "preshot/tee/par5/middle": 60,
+    "segment/birdie/par4": 60, "segment/par/par5": 60, "shot/tee/bomb": 60, "preshot/putt/long/birdie": 60,
+}
+
+
+def target(cell_id: str) -> int:
+    """How many items the cell is written to."""
+    return TARGETS.get(cell_id, PER_CELL)
 
 
 def cells() -> list[Cell]:

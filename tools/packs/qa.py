@@ -36,7 +36,8 @@ _BUNKER = re.compile(r"\b(bunkers?|traps?|rakes?|raked|raking)\b", re.I)
 
 def cell_problem(cell_id: str, text: str, voiced: str) -> str | None:
     """A fact the line can't know in this scenario: a sand lie may be a waste area, not a bunker."""
-    if cell_id.startswith("lie/") and cell_id.endswith("/sand") and (_BUNKER.search(text) or _BUNKER.search(voiced)):
+    sand = cell_id.endswith("/sand") or cell_id.startswith("shot/short/sand_")
+    if sand and (_BUNKER.search(text) or _BUNKER.search(voiced)):
         return "calls the sand a bunker"
     return None
 

@@ -9,7 +9,7 @@ text form, but the voiced form is said without them.
 |---|---|
 | `matrix.py` | Every scenario (cell) a pack covers, e.g. `putt/long/birdie/holed`, and what each may say |
 | `qa.py` | Line checks for the writer, plus transcript and audio checks for the render |
-| `write_text.py` | Writes `WORK/text/<cell>.json`, 50 checked items per cell, resumable |
+| `write_text.py` | Writes `WORK/text/<cell>.json`, checked items per cell (`matrix.target`), resumable |
 | `copilot_llm.py` | Sends writer requests through the Copilot CLI (default) or Claude Code instead of an API key |
 | `render.py` | Voices every line with Chatterbox and checks it with Whisper; resumable, stops on a `STOP` file |
 | `build.py` | Normalises loudness, encodes Opus and zips one pack per line type with a manifest |
@@ -20,7 +20,8 @@ text form, but the voiced form is said without them.
 PYTHONPATH=.:scoring/src python -m tools.packs.write_text WORK/en-roast --persona roast
 ```
 
-Defaults: Copilot CLI, `claude-opus-5.5`, 50 items per cell. Personas: `broadcast`, `roast`, `adult`. Rerun the
+Defaults: Copilot CLI, `claude-opus-5.5`, 50 items per cell, more for the busiest cells (`matrix.TARGETS`,
+about four weeks of airs on the sim PC). A deep cell fills 60 items a call and stops when the model runs dry. Personas: `broadcast`, `roast`, `adult`. Rerun the
 same command to resume; `--only putt,flight/tee` limits it to cells starting with those prefixes.
 
 ## 2. Render the audio (sim PC, GPU)

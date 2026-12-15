@@ -1,6 +1,6 @@
 """Write a pack's lines: every cell of the matrix, PER_CELL items each, checked and topped up until full.
 
-    PYTHONPATH=.:scoring/src python -m tools.packs.write_text WORK_DIR [--per-cell 50] [--model claude-opus-5.5]
+    PYTHONPATH=.:scoring/src python -m tools.packs.write_text WORK_DIR [--per-cell N] [--model claude-opus-5.5]
 
 Each cell is saved to WORK_DIR/text/<cell>.json as soon as a batch is checked, so a stopped run picks up
 where it left off; a cell that's already full is skipped. By default requests go through the Copilot CLI
@@ -22,7 +22,7 @@ from commentator.llm import build_llm
 from commentator.prompts import BOOTH_TONES, TONE_EXAMPLES, TONE_REMINDER
 
 from .copilot_llm import ClaudeCodeLLM, CopilotLLM, extract_json
-from .matrix import COLOR, PBP, Cell, cells
+from .matrix import COLOR, PBP, Cell, cells, target
 from .qa import SLOT, cell_problem, is_repeat, line_problem, tidy
 
 PRICES = {"gpt-6.2-sol": (2.0, 10.0), "gpt-6-luna": (0.10, 0.50), "claude-opus-5-5": (4.0, 20.0),
@@ -125,10 +125,21 @@ def load(path: Path, cell: Cell) -> list[list[dict]]:
     return items
 
 
-def save(path: Path, cell: Cell, items: list[list[dict]]) -> None:
+def exhausted(path: Path, cell: Cell) -> int:
+    """The target at which the model last ran out of new lines for this scenario (0 if it never has)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    return int(data.get("exhausted") or 0) if data.get("digest") == cell.digest() else 0
+
+
+def save(path: Path, cell: Cell, items: list[list[dict]], exhausted_at: int = 0) -> None:
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"cell": cell.id, "kind": cell.kind, "digest": cell.digest(), "items": items},
-                              indent=1, ensure_ascii=False), encoding="utf-8")
+    data = {"cell": cell.id, "kind": cell.kind, "digest": cell.digest(), "items": items}
+    if exhausted_at:
+        data["exhausted"] = exhausted_at
+    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, path)
 
 
@@ -153,18 +164,29 @@ def clean(cell: Cell, raw: dict) -> list[dict] | str:
     return out
 
 
-async def fill(llm, system: str, cell: Cell, path: Path, per_cell: int, stats: dict, rounds: int = 8) -> None:
+BATCH = 60   # items asked for per call: a deep cell fills over many calls, each shown what's already kept
+
+
+async def fill(llm, system: str, cell: Cell, path: Path, per_cell: int, stats: dict, rounds: int | None = None,
+               retry: bool = False) -> None:
     items = load(path, cell)
-    batch = per_cell
+    rounds = 8 + 2 * -(-per_cell // BATCH) if rounds is None else rounds
+    mark = exhausted(path, cell)   # kept until a call adds lines, so a fruitless retry doesn't undo it
+    if not retry and len(items) < per_cell <= mark:
+        rounds = 0   # ran dry at this target before; resuming would pay to hear the same lines again
+    dry = 0     # calls in a row that added almost nothing (failures included), so the run stops paying
+    stale = 0   # of those, calls whose lines were all judged and found old: the scenario has run out
     for _ in range(rounds):
         need = per_cell - len(items)
-        if need <= 0:
+        if need <= 0 or dry >= 2:
             break
-        ask = min(batch, need + max(2, need // 5))
+        ask = min(BATCH, need + max(2, need // 5))
+        before = len(items)
         try:
             r = await llm.complete_json(system, prompt(cell, ask, items), schema(cell.speakers), cache=False)
         except Exception as e:  # noqa: BLE001 - a failed call is retried next round
             print(f"  {cell.id}: {type(e).__name__}: {str(e)[:120]}")
+            dry, stale = dry + 1, 0   # a provider that keeps failing must not burn the whole round budget
             continue
         stats["in"] += r.input_tokens or 0   # a reply that fails to parse was still paid for
         stats["out"] += r.output_tokens or 0
@@ -177,17 +199,30 @@ async def fill(llm, system: str, cell: Cell, path: Path, per_cell: int, stats: d
                 raise ValueError("items is not a list")
         except Exception as e:  # noqa: BLE001 - a bad reply is retried next round
             print(f"  {cell.id}: {type(e).__name__}: {str(e)[:120]}")
+            dry, stale = dry + 1, 0
             continue
         why: dict[str, int] = {}
+        old = 0
         for x in raw:
             got = clean(cell, x)
             if isinstance(got, str):
                 why[got] = why.get(got, 0) + 1
             elif is_repeat(got, items):
                 why["repeat"] = why.get("repeat", 0) + 1
+                old += is_repeat(got, items[:before])   # echoes an earlier call, not just itself
             elif len(items) < per_cell:
                 items.append(got)
-        save(path, cell, items)
+        added = len(items) - before
+        if added < max(2, ask // 10):
+            # Only a batch that was largely old news says the scenario is spent; unusable lines say nothing.
+            dry, stale = dry + 1, stale + 1 if old >= max(1, added, ask // 4) else 0
+        else:
+            dry, stale = 0, 0
+        if added:
+            mark = 0
+        if stale >= 2 and len(items) < per_cell:
+            mark = max(mark, per_cell)
+        save(path, cell, items, mark)
         if why:
             stats["rejected"] += sum(why.values())
             print(f"  {cell.id}: kept {len(items)}/{per_cell}, rejected {why}")
@@ -200,7 +235,7 @@ async def fill(llm, system: str, cell: Cell, path: Path, per_cell: int, stats: d
 async def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("work", type=Path)
-    ap.add_argument("--per-cell", type=int, default=50)
+    ap.add_argument("--per-cell", type=int, default=None, help="items per cell (default: matrix.target, 50 or more)")
     ap.add_argument("--provider", default="copilot",
                     help="copilot bills the Copilot plan, claude-code its claude.ai login; openai/anthropic bill the API keys in --env")
     ap.add_argument("--model", default="claude-opus-5.5")
@@ -208,6 +243,8 @@ async def main() -> None:
     ap.add_argument("--persona", default="broadcast", choices=sorted(PERSONAS))
     ap.add_argument("--max-tokens", type=int, default=32000)
     ap.add_argument("--concurrency", type=int, default=6)
+    ap.add_argument("--retry-exhausted", action="store_true",
+                    help="ask again in cells that ran out of new lines at this target before")
     ap.add_argument("--only", default="", help="comma-separated cell id prefixes, e.g. flight,putt/long")
     ap.add_argument("--env", type=Path, default=Path(".env"))
     a = ap.parse_args()
@@ -235,7 +272,8 @@ async def main() -> None:
 
     async def one(cell: Cell) -> None:
         async with sem:
-            await fill(llm, system, cell, a.work / "text" / f"{cell.file}.json", a.per_cell, stats)
+            want = target(cell.id) if a.per_cell is None else a.per_cell
+            await fill(llm, system, cell, a.work / "text" / f"{cell.file}.json", want, stats, retry=a.retry_exhausted)
 
     t0 = time.time()
     await asyncio.gather(*(one(c) for c in todo))
