@@ -276,6 +276,8 @@ class Mirror:
         self.stale, self.clock = stale_seconds, clock
         self.session: str | None = None
         self.since = 0.0
+        # As the stream was first seen: when (the PC's clock), and its newest segment's mtime (ns).
+        self._first_seen: tuple[float, int] = (0.0, 0)
         self.seq = -1
         self.sent: dict[str, int] = {}   # segment -> its file's mtime (ns) when it went up
         self.seen_mtime = 0.0
@@ -600,7 +602,8 @@ class Mirror:
         if self.session is None and now - mtime > self.stale:
             return   # left over from an earlier stream
         try:
-            raw = pl.read_bytes()   # once: what's uploaded is exactly the playlist read here
+            with open(pl, "rb") as f:   # once: what's uploaded is exactly the playlist read here
+                raw, written = f.read(), os.fstat(f.fileno()).st_mtime   # (and when that one was written)
         except OSError:
             return
         parsed = parse_playlist(raw.decode("utf-8", "replace"))
@@ -619,13 +622,15 @@ class Mirror:
         self.newest_ns = max(self.newest_ns, mtime_ns, *stamps.values())
         if new_session:
             self.session, self.since, self.sent = _session_name(now), now, {}
+            # (Joined mid-stream, the playlist's own time: not when this pass happened to read it.)
+            self._first_seen = (now if len(segments) <= 1 else written, max(stamps.values(), default=0))
             self.seg_ends = {}
             self.track = []
             if self.bucket:
                 log.info("Live stream on: mirroring %s to s3://%s/%ss/%s/", self.folder, self.bucket, self.root,
                          self.session)
-            if self.keep:
-                self._prune()   # a booth left running for days: a week-old stream goes as the next starts
+            # (No pruning of week-old streams here: a slow one held up the first upload while OBS's short
+            # playlist dropped the stream's opening segments. They go as a stream ends, and at start-up.)
             if self.local is not None:
                 self._local(lambda: self.local.begin(self.session, now))
             if self.tracking:
@@ -640,6 +645,8 @@ class Mirror:
                 except FileNotFoundError:
                     return
                 self._put(f"s/{self.session}/{name}", data, "public, max-age=86400, immutable")
+                if not self.sent:
+                    self._start_at(stamps[name])
                 self.sent[name] = stamps[name]
                 ends = {**self.seg_ends, name: (stamps[name] / 1e9, durations.get(name, 4.0))}
                 self.seg_ends = dict(list(ends.items())[-SEGMENTS_KEPT:])   # replaced whole: read from other threads
@@ -671,6 +678,28 @@ class Mirror:
         self.seq, self.seen_mtime = seq, mtime
         if ended:
             self._end()
+
+    def _start_at(self, first_ns: int) -> None:
+        """The kept stream starts at its first segment uploaded: `since` (where shot times are found in
+        it) is when the stream was first seen, moved by that segment's time less the newest one's then.
+        Unmoved when it's that one; later when segments went before they were uploaded (a stalled pass),
+        earlier when the stream was already going (the booth started mid-stream). Like an ordinary start
+        (first seen as OBS lists stream0, once it's written), that's when the first segment ended: the
+        convention the page's and the reels' offsets (SHOT_SHOWS, WATCH_LEAD) are measured against."""
+        seen, newest = self._first_seen
+        if not newest:
+            return
+        shift = seen + (first_ns - newest) / 1e9 - self.since
+        if not shift:
+            return
+        self.since += shift
+        if abs(shift) >= 1:
+            log.info("Live stream: the kept stream starts %.0f s %s it was first seen", abs(shift),
+                     "after" if shift > 0 else "before")
+        if rec := self._recording():
+            rec["since"] = round(self.since)
+        if self.local is not None and self.local.rec is not None and self.local.rec.get("session") == self.session:
+            self.local.rec["since"] = round(self.since)
 
     def _end(self, clean_local: bool = True) -> None:
         log.info("Live stream off (session %s)", self.session)

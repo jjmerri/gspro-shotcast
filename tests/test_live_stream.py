@@ -2,6 +2,8 @@ import asyncio
 import os
 import json
 
+import pytest
+
 from commentator import live_stream
 from commentator.live_stream import Mirror, parse_playlist
 
@@ -598,30 +600,80 @@ def test_kept_streams_wait_for_the_start_up_tidy_before_streaming(tmp_path):
     assert calls == ["clear", "clear", "clear", "step"]   # nothing streamed (or the record overwritten) till it worked
 
 
-def test_a_failed_prune_doesnt_cost_the_new_stream(tmp_path):
+def test_week_old_streams_are_pruned_as_a_stream_ends_not_while_it_starts(tmp_path):
     s3, now = FakeS3(), [1000.0]
     m = Mirror(tmp_path / "hls", "bkt", client=s3, status_file=tmp_path / "live.json", clock=lambda: now[0], keep_days=7)
     m.folder.mkdir()
     m.clear()
     m.recordings = [{"session": "old", "since": 0, "ended": 100, "duration": 100, "rounds": []}]
     now[0] += 8 * 86400
-    real = s3.get_paginator
-    s3.get_paginator = lambda _: (_ for _ in ()).throw(OSError("S3 hiccup"))
-    _playlist(m.folder, 0, ["stream0.ts"], mtime=now[0])
-    m.step()
-    s3.get_paginator = real
-    for i in range(1, 20):
-        now[0] += 6
+    real, listed = s3.get_paginator, []
+    # (a slow prune as the stream started held up its first upload: OBS dropped its opening meanwhile)
+    s3.get_paginator = lambda _: listed.append(now[0]) or real(_)
+    for i in range(20):
         _playlist(m.folder, i, [f"stream{i}.ts"], mtime=now[0])
         m.step()
+        now[0] += 6
+    assert listed == [] and f"live/s/{m.session}/stream0.ts" in s3.objects
     sid = m.session
     m.shot()
     now[0] += 1
     _playlist(m.folder, 19, ["stream19.ts"], ended=True, mtime=now[0])
     m.step()
     recs, full = _kept(s3, sid)
-    assert m.session is None and [r["session"] for r in recs] == [sid] and recs[0]["duration"] == 120   # kept, and the old one pruned after all
+    assert m.session is None and [r["session"] for r in recs] == [sid] and recs[0]["duration"] == 120   # kept, and the old one pruned
+    assert listed
 
+
+def test_a_kept_streams_times_start_at_its_first_segment_uploaded(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    s3, now = FakeS3(), [1000.0]
+    m = Mirror(tmp_path / "hls", "bkt", client=s3, status_file=tmp_path / "live.json", clock=lambda: now[0], keep_days=7)
+    m.folder.mkdir()
+    m.clear()
+
+    def segments(first, last, t0):
+        for i in range(first, last + 1):
+            (m.folder / f"stream{i}.ts").write_bytes(b"x")
+            os.utime(m.folder / f"stream{i}.ts", (t0 + 6 * i, t0 + 6 * i))
+    segments(0, 0, now[0])
+    _playlist(m.folder, 0, ["stream0.ts"], mtime=now[0])
+    read = Path.read_bytes
+    # A stalled first pass: stream0 is seen, but gone (OBS's short playlist moved on) before it goes up.
+    monkeypatch.setattr(Path, "read_bytes", lambda p: (_ for _ in ()).throw(FileNotFoundError(p))
+                        if p.name == "stream0.ts" else read(p))
+    m.step()
+    sid = m.session
+    segments(1, 3, now[0])
+    now[0] += 18
+    _playlist(m.folder, 2, ["stream2.ts", "stream3.ts"], mtime=now[0])
+    put = s3.put_object
+    s3.put_object = lambda **kw: (_ for _ in ()).throw(OSError("offline")) if kw["Key"].endswith("stream2.ts") else put(**kw)
+    with pytest.raises(OSError):
+        m.step()                                 # (and run() tries again: moved once, not twice)
+    s3.put_object = put
+    m.step()
+    m.shot()
+    for i in range(4, 22):
+        now[0] += 6
+        segments(i, i, 1000.0)
+        _playlist(m.folder, i, [f"stream{i}.ts"], ended=i == 21, mtime=now[0])
+        m.step()
+    recs, full = _kept(s3, sid)
+    assert "stream0.ts" not in full and "stream1.ts" not in full and "stream2.ts" in full
+    assert recs[0]["since"] == 1012 and recs[0]["ended"] == 1012 + 20 * 6   # where stream2 starts on the PC's clock
+
+    monkeypatch.undo()
+    s3, now = FakeS3(), [5000.0]                  # the booth started with OBS already streaming
+    m = Mirror(tmp_path / "hls2", "bkt", client=s3, status_file=tmp_path / "live2.json", clock=lambda: now[0], keep_days=7)
+    m.folder.mkdir()
+    m.clear()
+    segments(0, 2, now[0] - 12)
+    _playlist(m.folder, 0, ["stream0.ts", "stream1.ts", "stream2.ts"], mtime=now[0])
+    now[0] += 3                                   # (read a while after OBS wrote it)
+    m.step()
+    assert m.recordings[0]["since"] == 4988       # stream0, two segments before the playlist's newest
 
 def test_game_sound_records_the_named_output_and_keeps_its_fader(caplog):
     from commentator import obs_setup
@@ -1022,3 +1074,23 @@ def test_a_fresh_playlist_is_one_obs_wrote_lately(tmp_path):
     assert m._fresh()
     now[0] = 1011
     assert not m._fresh()
+
+
+def test_old_local_recordings_go_as_a_stream_ends_not_while_it_starts(tmp_path):
+    from commentator.local_video import LocalRecorder, recordings
+
+    now = [1000.0]
+    rec = LocalRecorder(tmp_path, 14, clock=lambda: now[0])
+    rec.begin("19700101-001640-aaaaaa", now[0])
+    rec.rec["shots"] = True
+    for _ in range(20):
+        rec.add(b"x", 6.0)
+    rec.end()
+    now[0] += 15 * 86400
+    rec.begin("19700116-001640-bbbbbb", now[0])
+    assert len(recordings(tmp_path)) == 2
+    rec.rec["shots"] = True
+    for _ in range(20):
+        rec.add(b"y", 6.0)
+    rec.end()
+    assert [r["session"] for r in recordings(tmp_path)] == ["19700116-001640-bbbbbb"]
