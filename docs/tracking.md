@@ -604,7 +604,8 @@ and where each round in them starts. A stream under a minute isn't kept, and nor
 shot played on it (or in the minute before it started), such as a round that never got past GSPro's menu.
 A league round's stream is kept longer, till a week past its week's deadline (teams can play a week
 early, so that can be months), for the week's recap to cut the shots its story turned on. Streams past
-their keep are deleted as the next one starts or stops, or when the booth starts, and a lifecycle rule
+their keep are deleted as the next one stops (not as it starts, which held up its first upload long
+enough to lose its opening seconds), or when the booth starts, and a lifecycle rule
 in the stack deletes anything under `live/s/` after 180 days (stacks made before 0.1.84 had 8 days,
 and before 0.1.16 one: update the stack, or league streams go after that). A stream cut off by a crash is closed and listed when the booth
 next starts. With `live.keep_days: 0` nothing is kept: each file goes from the bucket once it drops
@@ -672,7 +673,7 @@ bucket the stream is only recorded here. The stats page opened from the tray pla
 **Round replays** tab and from the **Watch** buttons, the same as the published page plays the
 bucket's. The same rules as the bucket's apply: a stream under a minute or with no shot played on it
 isn't kept, one cut off by a crash is closed when the booth next starts, and files past the days set
-go as the next stream starts or stops, or when the booth starts. About 1.2 GB an hour. Each one
+go as the next stream stops, or when the booth starts. About 1.2 GB an hour. Each one
 there has a **Delete**, which takes it off the PC and (once the booth's running) out of the bucket, so
 it leaves the published page too.
 

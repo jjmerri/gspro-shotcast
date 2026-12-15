@@ -8,7 +8,7 @@ them (stats_web.py) through the same live/ paths the published page uses for the
                             "segments": [[offset, length, seconds], ...]}
 
 A stream with no shots played on it, or under a minute, isn't kept. Files older than keep_days go
-when a stream starts or ends, and when the booth starts. A stream the booth was killed in the middle of
+when a stream ends, and when the booth starts. A stream the booth was killed in the middle of
 is closed (or dropped, by the same rules) on the next start.
 """
 from __future__ import annotations
@@ -46,7 +46,7 @@ class LocalRecorder:
         self._paths(session)[0].write_bytes(b"")
         self._save()
         log.info("Recording the stream to %s", self._paths(session)[0])
-        self.prune()
+        # No prune here: it'd hold up copying the first segments, which OBS's short playlist rotates away.
 
     def add(self, data: bytes, seconds: float) -> None:
         if self.rec is None:
