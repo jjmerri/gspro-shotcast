@@ -56,7 +56,9 @@ class HudWatchMixin:
             if read_title:
                 title_at = stamp[2]
             try:
-                hud = await self.screen.read_hud_async(
+                # GSPro's window not up: every grab would come back black, so read it as the blank it'd be
+                # without grabbing or OCR'ing (all night, with GSPro closed, that was ~3 cores).
+                hud = Hud() if await asyncio.to_thread(self._gspro_gone) else await self.screen.read_hud_async(
                     ["player_box", "hole_box"] + (["scorecard_title"] if read_title else []))
             except Exception:
                 log.exception("HUD poll failed")

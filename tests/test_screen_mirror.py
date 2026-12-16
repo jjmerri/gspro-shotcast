@@ -353,6 +353,52 @@ def test_a_grab_blacks_out_whatever_isnt_gspro(monkeypatch):
     assert s._sct_grab(Sct(), {"left": 0, "top": 0, "width": 4, "height": 4}).getextrema() == ((255, 255),) * 3
 
 
+def test_gspro_is_gone_only_when_its_window_surely_isnt_up(monkeypatch):
+    from commentator import winshot
+
+    monkeypatch.setattr(winshot, "find_window", lambda _t: None)
+    s = Screen(ScreenConfig(capture="monitor"))
+    for cover, gone in ((None, False), (((0, 0, 80, 100), []), False), ((None, []), True)):
+        monkeypatch.setattr(winshot, "coverage", lambda _t, c=cover: c)
+        assert s.gspro_gone() is gone, cover
+    s.cfg.mask_other_windows = False   # unmasked, a grab still reads whatever's on the monitor
+    assert s.gspro_gone() is False
+    s.cfg.mask_other_windows = True
+    monkeypatch.setattr(winshot, "coverage", lambda _t: 1 / 0)   # can't tell: keep reading
+    assert s.gspro_gone() is False
+    # Captured off its own window, a minimized GSPro (no coverage) may still be read.
+    monkeypatch.setattr(winshot, "coverage", lambda _t: (None, []))
+    s.cfg.capture = "window"
+    monkeypatch.setattr(winshot, "find_window", lambda _t: 42)
+    assert s.gspro_gone() is False
+    monkeypatch.setattr(winshot, "find_window", lambda _t: None)
+    assert s.gspro_gone() is True
+    # Like the black grab it stands for, it ends a stretch of GSPro being covered.
+    s._covered_since = (0.0, "TabTip.exe")
+    s.gspro_gone()
+    assert s._covered_since is None and s.covered_for() is None
+
+
+def test_a_crop_of_one_flat_colour_isnt_ocrd():
+    import types
+
+    from PIL import Image
+
+    calls = []
+    s = Screen(ScreenConfig())
+    s._ocr = lambda arr, **kw: (calls.append(kw["use_det"]), types.SimpleNamespace(txts=(), boxes=[]))[1]
+    for mode, colour in (("RGB", (0, 0, 0)), ("RGB", (200, 30, 30)), ("L", 0)):
+        assert s.ocr_region(Image.new(mode, (60, 20), colour), "player_box") == []
+        assert s.ocr_region(Image.new(mode, (60, 20), colour), None, rec_only=True) == []
+    assert calls == []
+    img = Image.new("RGB", (60, 20))
+    img.putpixel((3, 3), (255, 255, 255))   # a single lit pixel is read
+    s.ocr_region(img, "player_box")
+    assert calls == [True]
+    s.warm_ocr()   # the startup warmup still runs the model, with no GSPro to read
+    assert calls == [True, True]
+
+
 def test_a_window_that_moves_during_a_grab_blacks_it_all_out(monkeypatch):
     import types
 
