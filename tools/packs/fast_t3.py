@@ -4,9 +4,10 @@ Same sampling as stock: the same modules and weights, the same HF logits process
 torch.multinomial per step, with the generator rewound past any steps drawn after EOS, so the RNG stream (and so
 s3gen's noise after it) lines up with the stock loop. What changes is the plumbing: a preallocated KV cache, the
 decode step captured in a CUDA graph on a GPU, EOS checked every few steps instead of syncing on every token, and
-no tqdm. Attention is SDPA, as the stock loop already gets under transformers 5. Checked against stock with the
-same seeds: identical waveforms on CPU, identical speech tokens on the sim PC's GPU. Attention kernels could in
-principle round differently from stock's, so identity is a measured result, not a guarantee.
+no tqdm. Prefill attention is SDPA; each decode step's single query uses plain matmuls (transformers' eager
+attention), far cheaper than SDPA's fp32 kernel for one query. Checked against stock with the same seeds:
+identical waveforms on CPU, identical speech tokens on the sim PC's GPU (where s3gen itself isn't deterministic).
+Kernels could in principle round differently from stock's, so identity is a measured result, not a guarantee.
 """
 from __future__ import annotations
 
@@ -75,7 +76,14 @@ class FastT3:
         if self.kv_heads != self.heads:
             r = self.heads // self.kv_heads
             kk, vv = kk.repeat_interleave(r, dim=1), vv.repeat_interleave(r, dim=1)
-        o = F.scaled_dot_product_attention(q, kk, vv, attn_mask=mask, is_causal=causal, scale=self.head_dim ** -0.5)
+        scale = self.head_dim ** -0.5
+        if causal:
+            o = F.scaled_dot_product_attention(q, kk, vv, is_causal=True, scale=scale)
+        else:
+            # One query: SDPA's fp32 kernel spends ~0.2 ms a layer here; plain matmuls (transformers' eager
+            # attention) take a few microseconds.
+            w = torch.softmax(torch.matmul(q, kk.transpose(2, 3)) * scale + mask, dim=-1, dtype=torch.float32)
+            o = torch.matmul(w.to(q.dtype), vv)
         return a.o_proj(o.transpose(1, 2).reshape(b, s, -1))
 
     def _forward(self, x, pos, mask, causal):
