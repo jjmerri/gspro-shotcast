@@ -16,8 +16,11 @@ resumes; a line whose text or voice changed is rendered again. Every file is wri
 closing the window or Ctrl+C at any moment is safe. To stop gracefully, create WORK/STOP: running lines
 finish, nothing new starts, and the run removes STOP as it exits. --retry-failed gives failed lines another set of attempts.
 
-Needs only the TTS environment (torch, chatterbox-tts, transformers, librosa, soundfile), plus qa.py and
-matrix.py beside this file.
+Speech tokens come from fast_t3.py's decode loop rather than chatterbox's own: the same sampling, giving the same
+take for the same seed, just quicker, so ENGINE (and every finished line) stands.
+
+Needs only the TTS environment (torch, chatterbox-tts, transformers, librosa, soundfile), plus qa.py, matrix.py and
+fast_t3.py beside this file.
 """
 from __future__ import annotations
 
@@ -154,11 +157,13 @@ _W: dict = {}
 def _init(work: str, whisper_device: str) -> None:
     import torch
     from chatterbox.tts import ChatterboxTTS
+    from fast_t3 import FastT3
     from transformers import pipeline
 
     w = Path(work)
     voices = json.loads((w / "voices.json").read_text(encoding="utf-8"))
     tts = ChatterboxTTS.from_pretrained(device="cuda" if torch.cuda.is_available() else "cpu")
+    FastT3(tts.t3).install()
     conds = {}
     for spk in ("pbp", "color"):
         tts.prepare_conditionals(str(w / voices[spk]["ref"]), exaggeration=voices[spk]["exaggeration"])
