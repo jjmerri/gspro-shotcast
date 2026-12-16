@@ -32,6 +32,12 @@ def _capture_error(exc: BaseException | None) -> bool:
     return exc is not None and type(exc).__name__ == "ScreenShotError"
 
 
+def _extrema(img: Image.Image) -> list[tuple[int, int]]:
+    """Each band's (lowest, highest) value in `img`."""
+    ext = img.getextrema()
+    return [ext] if len(img.getbands()) == 1 else list(ext)
+
+
 def log_failure(msg: str, *args: Any, logger: logging.Logger | None = None, level: int = logging.ERROR) -> None:
     """In an except block: log msg at `level`, with the traceback, for a read that failed. A refused screen grab logs one
     warning instead, and every read failing on it after that only at DEBUG, until a grab works again
@@ -459,6 +465,28 @@ class Screen:
         out = [(max(l, left), max(t, top), min(r, right), min(b, bottom)) for l, t, r, b in out]
         return [(l - left, t - top, r - left, b - top) for l, t, r, b in out if l < r and t < b]
 
+    def gspro_gone(self) -> bool:
+        """GSPro's window surely isn't up (not open, minimized, or on another virtual desktop), so every
+        grab would come back blacked out (mask_other_windows) and a watcher may skip the grab and OCR. The
+        window is looked for afresh on each call while it's missing, so it counts again from the first
+        call after it shows. False whenever that can't be told (not on Windows, masking off, a failed
+        lookup), and with capture: window while any window has GSPro's title (it may still be captured)."""
+        if not self.cfg.mask_other_windows:
+            return False
+        try:
+            from . import winshot
+
+            cover = winshot.coverage(self.cfg.window_title)
+            if cover is None or cover[0] is not None:
+                return False
+            if self.cfg.capture == "window" and winshot.find_window(self.cfg.window_title) is not None:
+                return False
+        except Exception:
+            log.debug("Couldn't tell whether GSPro's window is up", exc_info=True)
+            return False
+        self._note_cover(None)   # as the black grab it stands for would (nothing covering GSPro, then)
+        return True
+
     def _note_cover(self, by: str | None) -> None:
         now = time.monotonic()
         self._grabbed_at = now
@@ -836,6 +864,8 @@ class Screen:
         import numpy as np
 
         size, rec_only = getattr(self._ocr_how, "size", None), getattr(self._ocr_how, "rec_only", False)
+        if all(lo == hi for lo, hi in _extrema(img)):
+            return []   # one flat colour (a grab blacked out where GSPro isn't showing): no text to find
         arr = np.array(img)
         with self._ocr_lock:
             engine = self._ocr_engine()
@@ -895,6 +925,15 @@ class Screen:
             return self.ocr_items(img)
         finally:
             self._ocr_how.size, self._ocr_how.rec_only = None, False
+
+    def warm_ocr(self) -> None:
+        """Load the OCR model and run its first inference (seconds, cold) on a made-up player box: a live
+        read with GSPro's window down is a flat black crop, which isn't OCR'd at all."""
+        from PIL import Image
+
+        region = self.region("player_box")
+        w, h = region.to_pixels(1920, 1080)[2:] if region is not None else (400, 60)
+        self.ocr_region(Image.linear_gradient("L").resize((max(w, 8), max(h, 8))).convert("RGB"), "player_box")
 
     def ocr(self, img: Image.Image) -> str:
         return " ".join(i.text for i in self.ocr_items(img))

@@ -85,7 +85,10 @@ class ServicesMixin:
         """Load the OCR model with a throwaway read at startup, so the first hole's reads aren't cold
         (RapidOCR's first inference is slow and otherwise lands on the critical path)."""
         try:
-            await self.screen.read_hud_async(["player_box"])
+            if callable(warm := getattr(self.screen, "warm_ocr", None)):
+                await asyncio.to_thread(warm)
+            else:
+                await self.screen.read_hud_async(["player_box"])
         except Exception:
             log.debug("OCR warmup read failed", exc_info=True)
 

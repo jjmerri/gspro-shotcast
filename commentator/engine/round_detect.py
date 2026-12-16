@@ -149,6 +149,12 @@ class RoundDetectMixin:
             return True
         return await self._gspro_fired(fires0, impact)
 
+    def _gspro_gone(self) -> bool:
+        """GSPro's window surely isn't up, so a screen read would come back blank (Screen.gspro_gone).
+        It looks at the windows, so call it off the event loop."""
+        gone = getattr(self.screen, "gspro_gone", None)
+        return callable(gone) and gone() is True
+
     def _sync_screen_ui(self) -> None:
         """Point the screen reader at the menus of the GSPro that's running (see gspro_ui)."""
         if self.screen is None:

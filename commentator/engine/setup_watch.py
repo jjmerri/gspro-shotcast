@@ -52,7 +52,7 @@ class SetupWatchMixin:
             return region is not None and _tab_lit(tone_of(self.screen.grab(region)), level)
 
         def sample_holes():
-            if not lit("setup_holes_tab", _HOLES_TAB_LIT):
+            if self._gspro_gone() or not lit("setup_holes_tab", _HOLES_TAB_LIT):
                 return None
             at = time.monotonic()
             frame = self.screen.setup_frame()
@@ -83,7 +83,7 @@ class SetupWatchMixin:
                     for n in slots]
 
         def sample():
-            if not lit("setup_players_tab", _PLAYERS_TAB_LIT):
+            if self._gspro_gone() or not lit("setup_players_tab", _PLAYERS_TAB_LIT):
                 return None
             at = time.monotonic()
             frame = self.screen.setup_frame()
@@ -202,7 +202,11 @@ class SetupWatchMixin:
             tones: dict = {}
             players_tab = False
             try:
-                if probed:
+                if await asyncio.to_thread(self._gspro_gone):
+                    # GSPro's window not up: a grab would be all black, so read nothing, as a black frame
+                    # would (a probe of it lights no tab, and the gate regions hold no text).
+                    gate = {}
+                elif probed:
                     grabbed_at = time.monotonic()
                     frame = await asyncio.to_thread(self.screen.setup_frame)
                     tones = self.screen.region_tones(

@@ -2263,6 +2263,46 @@ async def test_setup_watcher_prepares_the_opener_when_the_screen_clears(tmp_path
     assert e._pending_opening.teams == frozenset({"Aces"})
 
 
+async def test_setup_watcher_reads_nothing_until_gspros_window_is_up(tmp_path):
+    import asyncio
+
+    e = _engine(tmp_path)
+    e.cfg.commentary.preround_poll_seconds = 0.01
+    reads = [
+        {"setup_course": "Play Pebble Beach", "setup_slot_1": "MikeD", "setup_slot_2": "Sarah"},
+        {"setup_course": "Play Pebble Beach", "setup_slot_1": "MikeD", "setup_slot_2": "Sarah"},
+        {"load_course": "Pebble Beach"},
+    ]
+
+    class FakeScreen:
+        def __init__(self):
+            self.i, self.looks, self.gone, self.blind = 0, 0, True, 0
+
+        def gspro_gone(self):
+            self.looks += 1
+            self.gone = self.looks <= 10   # GSPro's window comes up after a few polls
+            return self.gone
+
+        def grab_and_read(self, names):
+            self.blind += self.gone   # (an assert here would only be logged by the watch)
+            r = reads[min(self.i, len(reads) - 1)]
+            self.i += 1
+            return r, {n: r.get(n, "") for n in names}
+
+        def read_region_lines_cached(self, names, image, cache):
+            return {n: ([v] if (v := image.get(n, "").strip()) else []) for n in names}, cache
+
+    e.screen = FakeScreen()
+    task = asyncio.create_task(e._watch_setup())
+    for _ in range(300):
+        await asyncio.sleep(0.01)
+        if e._pending_opening is not None:
+            break
+    task.cancel()
+    assert e.screen.blind == 0 and e.screen.looks > 10
+    assert e._pending_opening is not None and e._pending_opening.course == "Pebble Beach"
+
+
 async def test_setup_watcher_airs_a_practice_opener_over_the_load(tmp_path):
     import asyncio
 

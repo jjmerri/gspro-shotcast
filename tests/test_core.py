@@ -2958,9 +2958,12 @@ def test_ocr_fast_sizes_the_detector_per_region_and_screen():
             self.calls.append((self.text_det.limit_type, self.text_det.limit_side_len, kw["use_det"]))
             return SimpleNamespace(txts=(), boxes=[])
 
+    def shaded(size):   # (an even colour has no text, so it isn't OCR'd at all)
+        return Image.linear_gradient("L").resize(size).convert("RGB")
+
     def sizes(screen, size, parts=("player_box", "lie", "scorecard")):
         screen._ocr = Engine_()
-        screen.read_hud(list(parts), image=Image.new("RGB", size), other_side=False)
+        screen.read_hud(list(parts), image=shaded(size), other_side=False)
         return screen._ocr.calls
 
     s = Screen(ScreenConfig())
@@ -2978,8 +2981,8 @@ def test_ocr_fast_sizes_the_detector_per_region_and_screen():
     assert {c[:2] for c in sizes(Screen(ScreenConfig(ocr_fast=False)), (3840, 2160))} == {("min", 736)}
     # A lone digit read without detection leaves the next read detecting again.
     s._ocr = Engine_()
-    s.ocr_region(Image.new("RGB", (40, 40)), None, rec_only=True)
-    s.ocr_region(Image.new("RGB", (40, 40)), "scorecard")
+    s.ocr_region(shaded((40, 40)), None, rec_only=True)
+    s.ocr_region(shaded((40, 40)), "scorecard")
     assert [c[2] for c in s._ocr.calls] == [False, True]
 
 
@@ -6067,6 +6070,40 @@ def test_hole_change_is_checked_against_the_course_card(tmp_path):
     e.round.course_card = None
     e.hole_number = 14
     assert e._hole_on_card(Hud(par=3, hole_length="58 yards")) is None
+
+
+async def test_the_hud_watch_reads_nothing_while_gspros_window_isnt_up(tmp_path):
+    from commentator.models import HoleChangeEvent
+    e = _mini_engine(tmp_path)
+    e.cfg.screen.hud_poll_seconds = 0
+
+    class Screen:
+        gone, looks, reads, blind = True, 0, 0, 0
+        last_read_seconds = last_capture_seconds = 0.0
+
+        def gspro_gone(self):
+            self.looks += 1
+            if self.looks > 20:
+                self.gone = False   # GSPro's window comes up
+            return self.gone
+
+        async def read_hud_async(self, parts):
+            self.blind += self.gone   # (an assert here would only be logged by the watch)
+            self.reads += 1
+            return Hud(par=4, hole_length="340 yards", hole_number=1)
+
+    e.screen = Screen()
+    task = asyncio.create_task(e._watch_hud())
+    events = []
+    for _ in range(500):
+        while not e._events.empty():
+            events.append(e._events.get_nowait())
+        if any(isinstance(x, HoleChangeEvent) for x in events):
+            break
+        await asyncio.sleep(0.01)
+    task.cancel()
+    assert e.screen.blind == 0 and e.screen.looks > 20 and e.screen.reads >= 1   # read again once it's back
+    assert [x.current for x in events if isinstance(x, HoleChangeEvent)] == ["Hole 1, par 4, 340 yards"]
 
 
 async def test_a_banner_that_flips_back_with_no_shot_undoes_the_hole_change(tmp_path):
