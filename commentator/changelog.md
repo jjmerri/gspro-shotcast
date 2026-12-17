@@ -4,6 +4,14 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.201
+
+### Stats page
+- A new Shotcast logo: a lime golf ball sending out two waves. It's in the page's header, its browser tab, its home-screen icon and the share cards.
+
+### Booth
+- The tray icon and the app's icons have the new logo.
+
 ## 0.1.200
 
 ### Booth
