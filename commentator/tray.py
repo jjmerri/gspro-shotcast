@@ -1609,48 +1609,52 @@ def _exit_after(seconds: float) -> None:
     _exit_now(f"Quit: the tray was still up {seconds:g} s later; exiting")
 
 
-def _logo(size: int):
-    """The app's logo: a golf ball sending out broadcast waves, on a green rounded square. Drawn at
-    four times the size and scaled down; small sizes leave out the dimples and the outer wave."""
+def _logo(size: int, *, bleed: bool = False, scale: float = .714):
+    """The app's logo: a lime golf ball sending out two broadcast waves to the upper right, on a dark
+    rounded square (full square with `bleed`, for icons the OS rounds or masks itself). The ball and
+    waves fill `scale` of the square. Drawn at four times the size and scaled down; small sizes leave
+    out the dimples and draw the ball and waves bigger and bolder so they stay readable."""
     import math
 
     from PIL import Image, ImageDraw
 
     small = size <= 24
+    if small:
+        scale = max(scale, .86)
     S = max(size, 32) * 4
+    lime, tile = (212, 245, 60, 255), (20, 26, 23, 255)
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    bg = Image.new("RGBA", (S, S))
-    gd = ImageDraw.Draw(bg)
-    for y in range(S):
-        t = y / S
-        gd.line([(0, y), (S, y)], fill=(int(18 + 10 * t), int(122 - 50 * t), int(70 - 25 * t), 255))
-    mask = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, S - 1, S - 1), radius=int(S * (.16 if small else .22)), fill=255)
-    img.paste(bg, (0, 0), mask)
     d = ImageDraw.Draw(img)
-    cx, cy = S * (.38 if small else .40), S * (.64 if small else .62)
-    waves = (.40, .60) if small else (.36, .50, .64)
-    for i, r in enumerate(S * w for w in waves):
-        d.arc((cx - r, cy - r, cx + r, cy + r), start=-64, end=-16, fill=(255, 255, 255, 245 - i * 40),
-              width=int(S * (.09 if small else .055)))
-    r = S * (.30 if small else .25)
-    ball = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    bd = ImageDraw.Draw(ball)
-    for k in range(40):   # shaded, lit from the upper left
-        f = 1 - k / 40
-        rr, off, v = r * f, -r * .25 * (1 - f), int(212 + 43 * (1 - f))
-        bd.ellipse((cx + off - rr, cy + off - rr, cx + off + rr, cy + off + rr), fill=(v, v, min(255, v + 3), 255))
+    if bleed:
+        d.rectangle((0, 0, S, S), fill=tile)
+    else:
+        d.rounded_rectangle((0, 0, S - 1, S - 1), radius=int(S * .238), fill=tile)
+    k = S * scale / 64          # glyph units (a 64 square) to pixels
+    o = (S - 64 * k) / 2
+
+    def p(x, y):
+        return o + x * k, o + y * k
+
+    cx, cy = p(22, 42)
+    stroke = (7.5 if small else 5.5) * k
+    for r in (21 * k, 31 * k):
+        d.arc((cx - r - stroke / 2, cy - r - stroke / 2, cx + r + stroke / 2, cy + r + stroke / 2),
+              start=-95, end=5, fill=lime, width=int(stroke))
+        for a in (-95, 5):   # round caps
+            ex, ey = cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a))
+            d.ellipse((ex - stroke / 2, ey - stroke / 2, ex + stroke / 2, ey + stroke / 2), fill=lime)
+    r = (14.5 if small else 13) * k
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=lime)
     if not small:
+        dimples = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        dd = ImageDraw.Draw(dimples)
+        s = 1.35 * k
         for row in range(-3, 4):
             for col in range(-3, 4):
-                x, y = cx + col * r * .27 + (r * .135 if row % 2 else 0), cy + row * r * .24
-                dist = math.hypot(x - cx, y - cy) / r
-                if dist < .84:
-                    s = r * .07 * (1 - .5 * dist ** 2)
-                    bd.ellipse((x - s, y - s, x + s, y + s), fill=(196, 201, 206, 255))
-    bmask = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(bmask).ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
-    img.paste(ball, (0, 0), bmask)
+                x, y = cx + (col * 7 + (3.5 if row % 2 else 0)) * k, cy + row * 3.03 * k
+                if math.hypot(x - cx, y - cy) + s <= 12.4 * k:
+                    dd.ellipse((x - s, y - s, x + s, y + s), fill=(10, 13, 12, 43))
+        img.alpha_composite(dimples)
     return img.resize((size, size), Image.LANCZOS)
 
 
