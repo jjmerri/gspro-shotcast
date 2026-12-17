@@ -2,11 +2,12 @@
 
 Part of Engine (commentator/engine/core.py), which is these parts together."""
 import asyncio
+import re
 import sqlite3
 import time
 
 from .common import log
-from .. import perf_log
+from .. import canned, perf_log
 from ..models import RoundEndEvent, ScorecardEvent
 from ..prompts import closer_prompt
 from ..round import Round
@@ -265,6 +266,60 @@ class RoundEndMixin:
             self._schedule_backup("round end")   # the round is stored even if the closer fails
             self._schedule_live_stop()
 
+    def _canned_closer(self, r: Round) -> list:
+        """The sign-off from the pack (canned.py), on how the side that did best went, net of its handicap.
+        The pack's are league or practice: a tournament round, neither, gets none."""
+        if r.is_tournament:
+            return []
+        # Each played hole's par as a pack's call has it (its banner's, the card's and GSPro's file's,
+        # agreed): the round's stats can hold a par carried over from the hole before, or one in doubt.
+        labels = {}
+        for x in self.state.shots:
+            if x.round_id == r.id and x.hole_seq and x.hole:
+                labels.setdefault(x.hole_seq, x.hole)
+        for side in r.sides:
+            st = r.side_stats(side, self.state.shots)
+            for seq in st.scores:
+                label, number = labels.get(seq), r.hole_number(seq)
+                if number and (m := re.match(r"Hole (\d+)", label or "")) and int(m.group(1)) != number:
+                    label = None   # (a label from before the round's start hole was put right: another hole's)
+                if not st.pars.get(seq) or self._canned_hole_par(label, r, hole=number) != st.pars[seq]:
+                    log.info("Canned closer skipped: hole %s of the round's par isn't certain, so its grade isn't", seq)
+                    return []
+        graded = []
+        for i, side in enumerate(r.sides):
+            st = r.side_stats(side, self.state.shots)
+            if not st.holes_scored:
+                continue
+            net = None if r.gross_side(side) else r.net_to_par_played(side, st)
+            if net is None and not r.gross_side(side) and st.holes_scored >= r.holes \
+                    and all(st.pars.get(seq) for seq in st.scores):
+                net = r.net_to_par(side, st)   # (a whole round's strokes count without a per-hole share)
+            if net is None and not r.is_league and len(side.players) == 1 \
+                    and all(st.pars.get(seq) for seq in st.scores) \
+                    and (index := self.league.handicap(side.players[0])) is not None:
+                # (a practice round's gauge of form: the gross against what the index predicts for the
+                # holes played, a round cut short's too)
+                net = (st.gross - st.par) - index * st.holes_scored / 18
+            known = [seq for seq in st.scores if st.pars.get(seq)]   # (gross over the holes with a par)
+            if net is None and not known:
+                continue
+            gross = sum(st.scores[seq] - st.pars[seq] for seq in known)
+            grade = canned.round_grade(net if net is not None else gross,
+                                       st.holes_scored if net is not None else len(known), net is not None)
+            order = ("great", "good", "middling", "rough", "disaster").index(grade)
+            per_hole = (net if net is not None else gross) / (st.holes_scored if net is not None else len(known))
+            graded.append((order, per_hole, i, grade, side))
+        if not graded:
+            return []
+        *_, grade, side = min(graded, key=lambda g: g[:3])   # (the best grade, then the best score)
+        who = self._display(side.players[0]) if len(side.players) == 1 else side.label
+        got = self._canned_pick("closer", f"closer/{'league' if r.is_league else 'practice'}/{grade}",
+                         {"name": who, "course": r.course}, about=r) or []
+        lines = [line for line, _ in got]
+        log.info("Canned closer (%s): %r", grade, [line.text for line in lines])
+        return lines
+
     async def _sign_off(self, r: Round, stats: dict) -> None:
         # Measured against every earlier round, earlier today's included (a second round of the day
         # isn't a season best when the first beat it), leaving out only this round's own rows.
@@ -274,6 +329,9 @@ class RoundEndMixin:
         facts = (r.closing_facts(self.state.shots, season, week_ctp=self._closer_week_ctp(r))
                  + self._league_facts(r, closing=True))
         if not self.cfg.commentary.closer:
+            return
+        if self.packs.on("closer"):
+            self._air_lines("closer", self._canned_closer(r))
             return
         # One call, written now that the final score is known, while the last hole's wrap airs: it
         # used to be pre-built on the last hole in three or four score branches, one of which aired.

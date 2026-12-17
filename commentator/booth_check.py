@@ -74,7 +74,9 @@ class Need:
 def model_groups(cfg: Config) -> list[tuple[LLMConfig, list[str]]]:
     """Every model the booth builds, each once with the kinds of call (ROLE_NAMES keys) that use it.
     Any setting can matter (effort, tier or routing refused, a token limit or timeout too small for a
-    whole answer), so a model set up any other way is its own entry."""
+    whole answer), so a model set up any other way is its own entry. None with every line canned."""
+    if cfg.canned.model_free:
+        return []
     roles = {"live": cfg.llm.live, "segment": cfg.segment_llm, "flight": cfg.flight_llm,
              "preshot": cfg.preshot_llm, "round": cfg.round_llm, "opener": cfg.opener_llm, "closer": cfg.closer_llm,
              **({"news": cfg.news_llm} if cfg.asides_on else {}),
@@ -114,9 +116,11 @@ def needs(cfg: Config) -> list[Need]:
     for llm, roles in model_groups(cfg):
         for role in roles:
             add(MODEL_KEYS.get(llm.provider), ROLE_NAMES[role])
+    # Every line canned in the pack's voices: the voice is left for the few stock lines, and without it they go unsaid.
+    voiced = not (cfg.canned.model_free and cfg.canned.voice == "pack")
     for provider in voice_providers(cfg):
-        add(VOICE_KEYS.get(provider), "voices" if provider == cfg.tts.provider else f"{provider} fallback voices")
-    if cfg.minimap.provider == "jev":
+        add(VOICE_KEYS.get(provider), "voices" if provider == cfg.tts.provider else f"{provider} fallback voices", voiced)
+    if cfg.minimap.provider == "jev" and not cfg.canned.model_free:   # (every line canned: no Jev read)
         add("OPENROUTER_API_KEY" if cfg.minimap.via == "openrouter" else "TYPESAFE_API_KEY",
             "the Jev minimap read", must=False)
     return [Need(k, tuple(v), required[k]) for k, v in uses.items()]
@@ -649,14 +653,19 @@ async def test(cfg: Config, report: Callable[[Result], None], paired: bool = Fal
                     return Result(model_title(llm, roles), None, "Not tried: the test stopped.")
                 return await test_model(llm, roles, speakers, build, cfg.screen.send_images, stop)
         checks = [probe(llm, roles) for llm, roles in model_groups(cfg)]
-        if cfg.minimap.provider == "jev" and not cancelled():
+        if cfg.minimap.provider == "jev" and not cfg.canned.model_free and not cancelled():
             checks.append(test_jev(cfg, jev))
         for done in asyncio.as_completed(checks):
             tell(await done)
         spent: list[Result] = []
+        optional = {n.key for n in missing(cfg, logins=False) if not n.required}
         for provider in voice_providers(cfg):
             if stop():
                 break
+            if VOICE_KEYS.get(provider) in optional:   # every line canned in the pack's voices
+                tell(Result(_voice_title(cfg, provider), None, "Not needed: every line is canned in the pack's "
+                            "voices. Without its key the few stock lines go unsaid."))
+                continue
             r = await test_voice(cfg, provider, play, make, stop)
             if r.extra.get("interrupted"):
                 interrupted = True

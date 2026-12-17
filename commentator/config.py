@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
 
 class Region(BaseModel):
@@ -602,6 +602,47 @@ class SourceConfig(BaseModel):
     replay_speed: float = 1.0
 
 
+# Line types a downloaded pack can stand in for: the booth's calls, by what the user turns canned.
+CANNED_KINDS = ("flight", "reactions", "preshot", "shot", "segment", "opener", "closer", "banter")
+CANNED_PRESETS: dict[str, tuple[str, ...]] = {
+    "best": (),                                                   # every line written and voiced live
+    "cheaper": ("flight", "reactions", "segment", "banter"),      # the busiest, most formulaic lines canned
+    "cheapest": CANNED_KINDS,                                     # no model or voice calls at all
+}
+
+
+class CannedConfig(BaseModel):
+    # Pre-written lines from a downloaded pack (in the home folder's packs/) in place of the model, per
+    # line type, voiced from the pack's recordings or by the booth's voices (`voice`): no model cost, and a
+    # choice of personality (English only). A canned line type never calls the model: a moment its pack has no line for goes
+    # quiet. One whose pack isn't installed stays live.
+    pack: Literal["broadcast", "roast", "adult"] = "broadcast"
+    dir: str = "packs"
+    # best: all live; cheaper: the busiest calls canned; cheapest: everything canned, and the extras that
+    # need a model (news, live scores, trivia, chat takes) are skipped; custom: the line types in `custom`.
+    preset: Literal["best", "cheaper", "cheapest", "custom"] = "best"
+    custom: list[Literal["flight", "reactions", "preshot", "shot", "segment", "opener", "closer", "banter"]] = \
+        Field(default_factory=list)
+    # pack: the pack's own recorded voices (no voice cost; the lines say "the player", never a name or a
+    # distance). live: the pack's words with the names, distances and course filled in, voiced by the
+    # booth's voices (tts) like any other line: no model calls, but the voice is paid per line as usual.
+    voice: Literal["pack", "live"] = "pack"
+    # The booth speaks English (set from commentary.language): packs are English only, so in another
+    # language nothing is canned, whatever the preset, and every line and extra stays live.
+    _english: bool = PrivateAttr(default=True)
+
+    def kinds(self) -> tuple[str, ...]:
+        if not self._english:
+            return ()
+        return tuple(self.custom) if self.preset == "custom" else CANNED_PRESETS[self.preset]
+
+    @property
+    def model_free(self) -> bool:
+        """Every line canned, so nothing calls a model (the voice still speaks with voice "live",
+        and the few stock lines, a tree hit's say)."""
+        return set(self.kinds()) >= set(CANNED_KINDS)
+
+
 class CommentaryConfig(BaseModel):
     # Off: no commentary at all (no model or voice calls, no API keys needed), but every shot and
     # round is still read from GSPro and recorded in the database. `run --no-commentary` flips it.
@@ -1086,6 +1127,7 @@ class Config(BaseModel):
     squabbit: SquabbitConfig = Field(default_factory=SquabbitConfig)
     booking: BookingConfig = Field(default_factory=BookingConfig)
     commentary: CommentaryConfig = Field(default_factory=CommentaryConfig)
+    canned: CannedConfig = Field(default_factory=CannedConfig)
     news: NewsConfig = Field(default_factory=NewsConfig)
     weather: WeatherConfig = Field(default_factory=WeatherConfig)
     scores: ScoresConfig = Field(default_factory=ScoresConfig)
@@ -1110,6 +1152,11 @@ class Config(BaseModel):
     # A line every 5 s to log_dir/perf-DATE.jsonl: CPU, memory and GPU of the PC, the booth, GSPro and
     # OBS, and what the booth was busy with (perf_log.py). Goes into problem reports.
     perf_log: bool = True
+
+    @model_validator(mode="after")
+    def _canned_language(self) -> "Config":
+        self.canned._english = self.commentary.language == "en"
+        return self
 
     @property
     def segment_llm(self) -> LLMConfig:

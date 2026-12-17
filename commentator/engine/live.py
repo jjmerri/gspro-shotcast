@@ -74,7 +74,8 @@ class LiveMixin:
             except Exception:
                 log.exception("The live stream can't go to Shotcast Cloud")
             # Its members' chat on the Live tab, which the booth reads and answers as the page's.
-            if self.live_cloud is not None and self.chat is None and self.cfg.chat.enabled:
+            if self.live_cloud is not None and self.chat is None and self.cfg.chat.enabled \
+                    and not self.cfg.canned.model_free:
                 from ..cloud_chat import CloudChat
 
                 self.chat = CloudChat(self.live_cloud)

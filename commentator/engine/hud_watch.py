@@ -276,8 +276,10 @@ class HudWatchMixin:
         if hud.shot_number == 1:
             self._snap_hole(hud)
         # The minimap read starts first so it runs during the HUD read below. It's cancelled for a putt.
+        # (None with every line canned: Jev is a paid call too.)
         minimap_task = asyncio.create_task(self._read_minimap(
-            to_yards(hud.to_pin), None if hud.shot_number is None else hud.shot_number == 1)) if self.minimap is not None and self.commentary_on else None
+            to_yards(hud.to_pin), None if hud.shot_number is None else hud.shot_number == 1)) \
+            if self.minimap is not None and self.commentary_on and not self.cfg.canned.model_free else None
         if minimap_task is not None:
             self._minimap_tasks.add(minimap_task)
             minimap_task.add_done_callback(self._minimap_tasks.discard)

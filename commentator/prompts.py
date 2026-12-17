@@ -672,10 +672,11 @@ def preshot_hazard_schema() -> dict[str, Any]:
 
 
 def preshot_branch_schema(speakers: list[str], is_putt: bool = False, lag: bool = False,
-                          reply: bool = False) -> dict[str, Any]:
+                          reply: bool = False, flights: bool = True, reacts: bool = True) -> dict[str, Any]:
     """The pre-rendered branches: a mid-flight line per ball flight and a reaction per finish. Needed
     only once the ball is moving, so it runs as a separate (text-only) call that can't block or
-    truncate the swing-critical setup line."""
+    truncate the swing-critical setup line. `flights`/`reacts` False leave out a set the canned pack
+    supplies instead."""
     nullable_str = {"type": ["string", "null"]}
     reactions = reaction_outcomes(is_putt, lag) + (("holed_reply",) if is_putt and reply else ())
     reaction_lines = {
@@ -684,23 +685,15 @@ def preshot_branch_schema(speakers: list[str], is_putt: bool = False, lag: bool 
         "required": list(reactions),
         "additionalProperties": False,
     }
-    if is_putt:  # no flight to call on a putt
-        return {"type": "object", "properties": {"reaction_lines": reaction_lines},
-                "required": ["reaction_lines"], "additionalProperties": False}
-    return {
+    flight_lines = {
         "type": "object",
-        "properties": {
-            "flight_lines": {
-                "type": "object",
-                "properties": {k: nullable_str for k in FLIGHT_OUTCOMES},
-                "required": list(FLIGHT_OUTCOMES),
-                "additionalProperties": False,
-            },
-            "reaction_lines": reaction_lines,
-        },
-        "required": ["flight_lines", "reaction_lines"],
+        "properties": {k: nullable_str for k in FLIGHT_OUTCOMES},
+        "required": list(FLIGHT_OUTCOMES),
         "additionalProperties": False,
     }
+    props = {k: v for k, v, on in (("flight_lines", flight_lines, flights and not is_putt),   # (no flight on a putt)
+                                   ("reaction_lines", reaction_lines, reacts)) if on}
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
 
 
 def preshot_line_prompt(

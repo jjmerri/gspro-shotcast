@@ -241,6 +241,7 @@ class SpeechQueue:
         self.audio_stats = {
             "synth_clips": 0, "synth_chars": 0, "synth_seconds": 0.0,
             "spoken_clips": 0, "spoken_chars": 0, "spoken_seconds": 0.0,
+            "pack_clips": 0, "pack_seconds": 0.0,   # (a canned pack's recordings: aired, never synthesized)
         }
         # Characters sent to the voice since the round started; None between rounds.
         self._round_chars: int | None = None
@@ -319,6 +320,10 @@ class SpeechQueue:
     def _count_spoken(self, text: str, audio: Audio | None) -> None:
         if audio is None:
             return
+        if getattr(audio, "_pack", False):
+            self.audio_stats["pack_clips"] += 1
+            self.audio_stats["pack_seconds"] += _aired_seconds(audio)
+            return
         self.audio_stats["spoken_clips"] += 1
         self.audio_stats["spoken_chars"] += len(text)
         self.audio_stats["spoken_seconds"] += _aired_seconds(audio)
@@ -353,7 +358,11 @@ class SpeechQueue:
         eager = getattr(self.tts, "concurrent", False)  # a local CPU voice goes one line at a time
         for line in lines:
             item = _Queued(self._generation, line, deadline, self._exchange)
-            if eager:
+            if (clip := getattr(line, "_clip", None)) is not None:
+                # Already voiced (a canned pack's clip): it takes its turn in the queue, no synth.
+                item.task = asyncio.get_running_loop().create_future()
+                item.task.set_result((True, clip))
+            elif eager:
                 self._start_synth(item)
             queue_line(line)
             self._text_q.put_nowait(item)
@@ -397,6 +406,8 @@ class SpeechQueue:
         one alongside it (the first isn't killed; a slow one that would have worked still can) and
         whichever answers first wins. It keeps hedging, at most two requests in flight, until `until`
         (a time.monotonic()), which defaults to prepare_deadline_seconds for a line voiced ahead."""
+        if (clip := getattr(line, "_clip", None)) is not None:
+            return True, clip   # (a canned pack's recording: no voice asked)
         voice, instructions = self._voice_for(line)
         kw = self._tts_kw(line)
         text = self.spoken(line.text)
@@ -817,6 +828,15 @@ class SpeechQueue:
                 self._unheard([item.line])
                 self._pending -= 1
                 continue
+            try:
+                # A canned line (the closer, say) comes in at once, so it waits out a prepared exchange.
+                while item.gen == self._generation and self._sequencing is not None \
+                        and getattr(item.line, "_canned", False):
+                    await asyncio.sleep(0.05)
+            except asyncio.CancelledError:   # (shut down)
+                self._unheard([item.line])
+                self._pending -= 1
+                raise
             if item.gen != self._generation or self._sequencing is not None:
                 # Interrupted while synthesizing, or a prepared wrap/closer is airing and this ordinary
                 # line would splice into the middle of it; drop it rather than compete for the queue.
@@ -859,6 +879,8 @@ class SpeechQueue:
     async def _play_loop(self) -> None:
         while True:
             gen, line, audio, deadline, queued, exchange = await self._audio_q.get()
+            if self.cfg.tts.provider == "console":
+                audio = None   # (--console prints every line: a pack's recorded clips too)
             streamed = isinstance(audio, StreamedAudio)
             try:
                 if gen != self._generation or exchange in self._dropped_exchanges:
@@ -893,7 +915,8 @@ class SpeechQueue:
                 elif self.cfg.tts.console_simulate_duration:
                     self._playing = asyncio.create_task(asyncio.sleep(len(line.text.split()) / WORDS_PER_SECOND))
                 else:
-                    settle_line(line, True, log)   # console only: printed is said
+                    self._aired(line, began, 0.0)   # console only: printed is said
+                    settle_line(line, True, log)
                     continue
                 cut = False
                 try:
@@ -919,7 +942,8 @@ class SpeechQueue:
                     self._count_spoken(line.text, audio)
                 if audio is not None:
                     self._record({"kind": "line", "outcome": "aired",
-                                  "source": "live" if queued is not None else "prepared",
+                                  "source": "pack" if getattr(audio, "_pack", False)
+                                  else "live" if queued is not None else "prepared",
                                   "streamed": streamed, "chars": len(line.text),
                                   "wait_s": round(wait, 3) if wait is not None else None,
                                   "audio_s": round(_aired_seconds(audio), 2)})

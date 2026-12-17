@@ -13,6 +13,7 @@ from typing import Any
 
 from .common import BoothCall, HoleWatch, PendingOpening, PreparedChat, PreparedNews, log
 from .. import round_file
+from ..canned import Packs
 from ..alerts import Alerts
 from ..board import Board
 from ..carry_model import CarryModel
@@ -24,7 +25,8 @@ from ..health import Health, RoundCounters
 from ..history import History
 from ..league import League, OnAir
 from ..llm import LLMClient
-from ..models import HoleChangeEvent, Line, PreShotEvent, RoundEndEvent, RoundStartEvent, ScorecardEvent, ShotEvent
+from ..models import (HoleChangeEvent, Line, PreShotEvent, RoundEndEvent, RoundStartEvent, ScorecardEvent, ShotEvent,
+                      when_aired)
 from ..news import GolfNews
 from ..prompt_log import PromptLog
 from ..prompts import output_schema, system_prompt
@@ -244,9 +246,13 @@ class Engine(HudWatchMixin,
         self._putt_read_ok = (self.cfg.putt_read.enabled and self.screen is not None
                               and self.cfg.screen.capture == "monitor")
         self.rng = rng or random.Random()
+        # Canned lines from a downloaded pack, for the line types the user has canned (canned.py).
+        self.packs = Packs(cfg.canned, cfg.commentary.language, rng=self.rng,
+                           remember=cfg.source.type != "replay")
         self.state = SessionState(recent_lines_max=cfg.commentary.recent_lines)
         # Live golf headlines for occasional between-shots banter; None when the feature is off.
-        self.news = GolfNews(cfg.news.feeds, cfg.news.limit, max_age_days=cfg.news.max_age_days) if cfg.news.enabled and self.commentary_on else None
+        self.news = GolfNews(cfg.news.feeds, cfg.news.limit, max_age_days=cfg.news.max_age_days) if cfg.news.enabled and self.commentary_on \
+            and not cfg.canned.model_free else None   # (every line canned: no aside reads it)
         w = cfg.weather
         self.weather = Weather(w.latitude, w.longitude, w.place, location=w.location, country=w.country) if (
             w.enabled and self.commentary_on
@@ -259,8 +265,9 @@ class Engine(HudWatchMixin,
         self._news_moment: dict | None = None       # the last shot, for the aside that may follow it
         # Live scores and course trivia: more asides, sharing the news asides' slots and spacing.
         self.scores = LiveScores(cfg.scores.tours, cfg.scores.teams) if cfg.scores.enabled and self.commentary_on \
-            else None
-        self.trivia = CourseTrivia(cfg.trivia.pages) if cfg.trivia.enabled and self.commentary_on else None
+            and not cfg.canned.model_free else None
+        self.trivia = CourseTrivia(cfg.trivia.pages) if cfg.trivia.enabled and self.commentary_on \
+            and not cfg.canned.model_free else None
         self.bookings = self._make_bookings()
         self._bookings_task: asyncio.Task | None = None
         self._bookings_fetched = float("-inf")
@@ -271,8 +278,12 @@ class Engine(HudWatchMixin,
         # The site stack's table, for the live chat and the phone alerts, each on its own.
         c = cfg.chat
         table = ChatTable(c.table, cfg.publish.region) if c.table and cfg.source.type != "replay" else None
-        # The stats page's live chat (docs/tracking.md#live-chat); None when it's off.
-        self.chat = table if c.enabled else None
+        # The stats page's live chat (docs/tracking.md#live-chat); None when it's off, or every line is
+        # canned (no model to answer it: the page doesn't invite messages, and none are read).
+        self.chat = table if c.enabled and not cfg.canned.model_free else None
+        # Every line canned in the pack's voices: the booth's voice speaks only the odd stock line, so
+        # it isn't warmed up (a paid voice would bill a line nobody hears).
+        self._pack_voiced_only = cfg.canned.model_free and cfg.canned.voice == "pack"
         # The page's alerts on phones (alerts.py), through the table's subscriptions.
         self.alerts = Alerts(cfg.log_dir, table) if table is not None and c.alerts else None
         self._chat_cursor = cursor_at(time.time())    # the last message read (none before the booth started)
@@ -303,12 +314,16 @@ class Engine(HudWatchMixin,
         self._chat_since = ""                         # when that round's chat opened (a cursor_at key)
         self._chat_sent_since: str | None = None      # the one the table was last told
         self._aside_nines: set[int] = set()          # nines of this round whose asides are written
+        self._hole_changes = 0   # hole changes and corrections taken
+        self._banter_owed: dict[int, int] = {}       # banter a nine's prep couldn't pick off air, by nine
+        self._par_doubts: set[tuple] = set()   # (round id, hole number) whose pars were seen at odds: a pack's score calls go quiet
         self._trivia_planned = 0                     # trivia asides written this round (per_round caps it)
         self._signature_told: tuple | None = None    # (round id, hole, player) the famous-hole note went to
         # The booth's memory of earlier rounds, for one round: each side's rows, and which hole-history
         # and last-round facts went out (so they're rationed, and a rebuilt setup keeps its own).
         self._recall: dict[str, Any] = {"round": None}
         self.speakers = list(cfg.personas)
+        self.packs.speakers = self.speakers
         self._persona_names = [p.name for p in cfg.personas.values()]  # for stripping leaked speaker labels
         self.schema = output_schema(self.speakers)
         self._use_league(league)   # (the prompts, league text and note keywords: a paired booth's change)
@@ -360,8 +375,9 @@ class Engine(HudWatchMixin,
         self.plan: FlightPlan | None = None
         # In-memory unless the caller passes the season database; replays use made-up shots.
         self.store = store or Store(None)
-        if hasattr(self.speech, "on_aired") and hasattr(self.store, "mark_aired"):
-            self.speech.on_aired = self.store.mark_aired   # each logged line's air time, for the reels' cuts
+        if hasattr(self.speech, "on_aired"):
+            self.speech.on_aired = self._line_aired
+            self.packs.deferred = True   # (a canned item is played once it's heard: Packs.aired)
         self._publish_task: asyncio.Task | None = None
         self._publish_lock = asyncio.Lock()
         # The live stream on the stats page: OBS's output, mirrored to the bucket (live_stream.py).
@@ -629,6 +645,11 @@ class Engine(HudWatchMixin,
         # is acted on as the scorecard's would be (_note_log_scores).
         self._log_posted: tuple[tuple[int, int], dict[str, int]] | None = None
 
+    def _line_aired(self, line: Line, began: float, seconds: float) -> None:
+        # (a pack item is played once heard: settled so, not just started, as a dead device can't be)
+        when_aired(line, lambda: self.packs.aired(line))
+        if hasattr(self.store, "mark_aired"):
+            self.store.mark_aired(line, began, seconds)   # each logged line's air time, for the reels' cuts
 
     def _use_league(self, league: League) -> None:
         """What the engine builds from its league: the voice's respellings, the three system prompts
@@ -674,7 +695,7 @@ class Engine(HudWatchMixin,
             log.info("Model for %s: %s:%s%s", role, llm.provider, llm.model, " (with screenshots)" if llm.cfg.vision else "")
         # The voice model and the OCR model both load on first use (several seconds on CPU). Kick
         # both off now, in parallel with the rest of startup, so the first hole doesn't pay for them.
-        if self.commentary_on:
+        if self.commentary_on and not self._pack_voiced_only:
             asyncio.create_task(self.speech.prepare(Line(self.speakers[0], "Warming up.")))
         if self.screen and self.cfg.screen.ocr:
             asyncio.create_task(self._warm_ocr())

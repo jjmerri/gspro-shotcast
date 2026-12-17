@@ -75,7 +75,8 @@ class ChatMixin:
         live = self.cfg.live.enabled and bool(p.bucket) and self.cfg.source.type != "replay"
         recaps = (league and p.enabled and p.bucket and p.recaps and self.cfg.squabbit.enabled
                   and self.league.squabbit_invite and self.cfg.source.type != "replay" and self.speech is not None
-                  and not self.commentary_unavailable and getattr(self.live_llm, "provider", None) != "off")
+                  and not self.commentary_unavailable and getattr(self.live_llm, "provider", None) != "off"
+                  and not self.cfg.canned.model_free)
         return ((["live"] + (["liveleague"] if league else []) if live else []) + ["round", "record"]
                 + (["recap"] if recaps else []) + (["league"] if league else []))
 
@@ -307,6 +308,8 @@ class ChatMixin:
         return out
 
     async def _prepare_chat(self) -> None:
+        if self.cfg.canned.model_free:
+            return   # (every line canned: the booth calls no model, so it doesn't answer the chat)
         r, talked = self.round, self._chat_talked
         log_ = list(self._chat_log)
         new = [(m, at) for m, at in log_ if m.id > talked]

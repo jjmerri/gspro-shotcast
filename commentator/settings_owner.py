@@ -31,6 +31,8 @@ SECTIONS: dict[str, Owner] = {
     "booking": "pc",
     "commentary": "web",
     "news": "web",
+    # (the PC's: its packs are installed there, and a paired booth doesn't carry them, cloud.CARRIED)
+    "canned": "pc",
     "weather": "web",
     "scores": "web",
     "trivia": "web",

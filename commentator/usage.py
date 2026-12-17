@@ -64,6 +64,8 @@ def audio_summary(stats: dict) -> str:
         f"{stats.get('synth_chars', 0):,} chars / {synth_s / 60:.1f} min (est ${audio_cost(synth_s):.2f}); "
         f"spoken {stats.get('spoken_clips', 0)} clips / {spoken_s / 60:.1f} min (est ${audio_cost(spoken_s):.2f}); "
         f"{pct:.0f}% of synthesized audio never aired (pre-voiced branches, cut-off or retried clips)"
+        + (f"; canned pack {stats['pack_clips']} clips / {stats.get('pack_seconds', 0.0) / 60:.1f} min (free)"
+           if stats.get("pack_clips") else "")
     )
 
 

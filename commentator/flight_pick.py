@@ -60,6 +60,13 @@ class FlightPlan:
     # any: a reaction written at setup may lean on that call only once it's been heard.
     predicted: bool = False
     call_line: object = None
+    # Whether the result calls are a canned pack's, and the stroke they were picked for (a putt's "for
+    # birdie"; None if the setup never read it).
+    canned: bool = False
+    canned_stroke: int | None = None
+    canned_par: int | None = None   # (and the hole's par they were picked on)
+    canned_shot: str | None = None   # (and a full shot's kind: tee, approach or short)
+    canned_flights: bool = False   # (whether the flight calls are a pack's: picked apart from the results)
 
 
 # The ball's final lie (from the HUD OCR or the GSPro log's material, normalised to lower case) ->

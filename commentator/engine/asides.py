@@ -7,6 +7,7 @@ import json
 import time
 
 from .common import DAY_CHECK_SECONDS, LEAGUE_RETRIES, LEAGUE_RETRY_SECONDS, NEWS_TRIGGER_TAGS, PreparedNews, log
+from .. import canned
 from ..facts import course_listing_facts
 from ..llm import LLMClient
 from ..models import Line
@@ -112,8 +113,15 @@ class AsidesMixin:
         can play on a nine's first hole anyway."""
         if not self._asides_on() or r.ended or r.seq < 2:
             return
+        if self.packs.on("banter") and not self.commentary_on:
+            return   # (the pack picks nothing off air: its nine's left to prep once on)
         nine = (r.seq - 1) // 9
-        if nine in self._aside_nines or r.seq < 9 * nine + 2:
+        if r.seq < 9 * nine + 2:
+            return
+        if nine in self._aside_nines:
+            # (banter its prep couldn't pick off air, picked now: the nine's scores aren't planned again)
+            if self.commentary_on and (owed := self._banter_owed.pop(nine, 0)):
+                self._aside_task(self._prepare_banter(r, owed, nine), "aside-prep")
             return
         self._aside_nines.add(nine)
         self._aside_task(self._news_prep(r, nine), "aside-prep")
@@ -130,8 +138,17 @@ class AsidesMixin:
                    + sum(1 for t in self._aside_tasks if t.get_name() == "scores-prep" and not t.done()))
         slots = self._nine_slots(r, nine)
         room = slots - waiting
-        if room > 0 and self.scores is not None:
+        if room > 0 and self.scores is not None and not self.cfg.canned.model_free:
             room -= await self._plan_scores(r, room, last_hole=9 * nine + 9)
+        if self.packs.on("banter"):
+            # The pack's filler talk takes news and trivia's airtime (no model writes an aside).
+            log.info("Asides for nine %d (from round hole %s): %d slot(s), %d still waiting; %d canned",
+                     nine + 1, r.seq, slots, waiting, max(0, room))
+            if room > 0 and self.round is r and not r.ended:
+                await self._prepare_banter(r, room, nine)
+            return
+        if self.cfg.canned.model_free:
+            return   # (every line canned, but no banter pack: no asides, rather than written ones)
         trivia, news = self._split_asides(r, max(0, room))
         self._trivia_planned += trivia
         log.info("Asides for nine %d (from round hole %s): %d slot(s), %d still waiting; %d trivia, %d news",
@@ -240,7 +257,32 @@ class AsidesMixin:
 
 
     def _asides_on(self) -> bool:
-        return self.news is not None or self.scores is not None or self.trivia is not None
+        return (self.news is not None or self.scores is not None or self.trivia is not None
+                or self.packs.on("banter"))
+
+    async def _prepare_banter(self, r, n: int, nine: int = 0) -> None:
+        """`n` filler exchanges from the pack (canned.py) for this nine's aside slots, each on another
+        topic while there are topics left. Those the booth went off air before picking are owed to the
+        nine's next on-air hole."""
+        topics = []
+        while len(topics) < n:
+            topics += self.rng.sample(canned.BANTER, len(canned.BANTER))
+        for i, topic in enumerate(topics[:n]):
+            if not self.commentary_on:
+                self._banter_owed[nine] = self._banter_owed.get(nine, 0) + n - i
+                break
+            got = self._canned_pick("banter", f"banter/{topic}")
+            if not got or len(got) < 2:
+                continue
+            lines, clips = [line for line, _ in got], [clip for _, clip in got]
+            if any(clip is None for clip in clips):   # (the booth's voice: voiced now, like a written aside)
+                lines, clips = await self._voice_ahead(lines)
+                if len(lines) != len(got):
+                    continue
+            if self.round is not r or r.ended:
+                return
+            self._news_bits.append(PreparedNews(f"banter/{topic}", None, lines, clips, kind="banter", topic=topic))
+        log.info("Banter: %d canned aside(s) ready", sum(1 for b in self._news_bits if b.kind == "banter"))
 
     def _aside_task(self, coro, name: str) -> None:
         task = asyncio.create_task(coro, name=name)
@@ -252,7 +294,7 @@ class AsidesMixin:
         for task in list(self._aside_tasks):
             task.cancel()
         self._score_holes = []
-        self._aside_nines, self._trivia_planned = set(), 0
+        self._aside_nines, self._trivia_planned, self._banter_owed = set(), 0, {}
 
     def _course_names(self, r) -> list[str]:
         """What the round's course goes by, best first: GSPro's own display name and course id (from its
@@ -448,7 +490,7 @@ class AsidesMixin:
                 self._news_bits.remove(bit)
                 return False
         first = (bit.tie, bit.tie_audio) if on_trigger else (bit.lines[0], bit.audio[0])
-        items = [first, (bit.lines[1], bit.audio[1])]
+        items = [first, *zip(bit.lines[1:], bit.audio[1:])]
         self._news_bits.remove(bit)
         self._news_aired.append(self.round.seq)
         lines = [line for line, _ in items]
@@ -458,6 +500,8 @@ class AsidesMixin:
         if bit.kind == "trivia":
             self.store.record_aside("trivia", bit.topic, " ".join(l.text for l in lines))
             log.info("Trivia aside%s: %r", f" on hole {bit.hole}" if bit.hole else "", bit.title)
+        elif bit.kind == "banter":
+            log.info("Canned aside: %s", bit.title)
         elif bit.kind == "score":
             self._score_said.setdefault(bit.topic, []).append(" ".join(l.text for l in lines))
             self.store.record_aside("score", bit.topic, " ".join(l.text for l in lines))

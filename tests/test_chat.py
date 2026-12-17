@@ -552,6 +552,11 @@ def test_the_page_offers_only_the_alerts_this_booth_sends(tmp_path):
     assert e._alert_topics() == ["round", "record", "league"]   # a replay: no stream, no recaps
     e.cfg.source.type, e.cfg.live.enabled, e.cfg.publish.bucket = "gspro", True, "b"
     assert e._alert_topics() == ["live", "liveleague", "round", "record", "league"]
+    e.cfg.publish.enabled, e.cfg.publish.recaps, e.cfg.squabbit.enabled = True, True, True
+    e.league.squabbit_invite, e.speech, e.live_llm.provider = "inv", object(), "openai"
+    assert "recap" in e._alert_topics()
+    e.cfg.canned.preset = "cheapest"   # (every line canned: no recap to send)
+    assert "recap" not in e._alert_topics()
     e.league = League({})
     assert e._alert_topics() == ["live", "round", "record"]     # no league set up
     e.cfg.live.enabled = False

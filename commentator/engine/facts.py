@@ -122,6 +122,7 @@ class FactsMixin:
         went += f" that finished in the {lie})" if lie and lie not in ("green", "fairway") else ")"
         log.info("Mulligan: %s replaying stroke %s from %s", who, hud.shot_number, hud.to_pin)
         if _misread_putt(last):
+            hud._misread = True   # (a misread, not a mulligan: a pack's mulligan call doesn't fit)
             return [f"{who} is replaying stroke {hud.shot_number}: the last 'putt' barely moved the ball, so it "
                     f"was almost certainly the launch monitor misreading {who} nudging the ball into position, "
                     f"not a real stroke. Call it a misread and have a laugh at the machine, not a mulligan on a "
@@ -137,17 +138,20 @@ class FactsMixin:
         r = self.round
         if not is_putt or not player or not r or r.ended or r.format in TEAM_BALL:
             return []
-        replayed = self._replayed_swing(player, hud)
-        mine = [x for x in self._round_shots(player)
-                if x.hole_seq == r.seq and not x.mulligan and x is not replayed]
-        # Only when every stroke before this one is on record (a booth that joined mid-hole, a missed
-        # read, or a penalty stroke would leave a gap and miscount).
+        n = self._putt_number(player, r.seq, hud.shot_number, self._replayed_swing(player, hud))
+        return [f] if n and (f := putt_count_fact(self._display(player), n)) else []
+
+    def _putt_number(self, player: str, hole_seq: int | None, stroke: int | None, skip=None) -> int | None:
+        """Which putt on the round's hole `hole_seq` stroke `stroke` is, from the player's recorded
+        strokes before it (`skip`, and taken-back swings, left out). None unless every stroke before it
+        is on record (a booth that joined mid-hole, a missed read, or a penalty stroke would leave a gap
+        and miscount)."""
+        mine = [x for x in self._round_shots(player) if x.hole_seq == hole_seq and not x.mulligan and x is not skip]
         played = [x.shot_number for x in mine]
-        if not hud.shot_number or sorted(played, key=lambda s: s or 0) != list(range(1, hud.shot_number)) \
+        if not stroke or sorted(played, key=lambda s: s or 0) != list(range(1, stroke)) \
                 or any(not x.lie_before for x in mine):
-            return []
-        n = 1 + sum(1 for x in mine if (x.lie_before or "").lower() == "green")
-        return [f] if (f := putt_count_fact(self._display(player), n)) else []
+            return None
+        return 1 + sum(1 for x in mine if (x.lie_before or "").lower() == "green")
 
     def _penalty_facts(self, player: str | None, shot_number: int | None, hud: Hud | None = None) -> list[str]:
         """A fact when a penalty stroke was taken, so the booth counts it instead of swings.
