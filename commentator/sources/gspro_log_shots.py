@@ -287,6 +287,7 @@ class GsproLogShotSource(ShotSource):
         ev.impact_at, ev.impact_state, ev.impact_read, ev.impact_seq = (
             fire.event.impact_at, fire.event.impact_state, fire.event.impact_read, fire.event.impact_seq)
         ev.setup_hud, ev.buffer_frames = fire.event.setup_hud, fire.event.buffer_frames
+        ev.skill_test = fire.event.skill_test
         return ev
 
     def _capture(self, now: float) -> None:

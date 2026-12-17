@@ -551,3 +551,11 @@ def test_gspconnect_passes_a_monitor_log_shot_straight_through():
     conn = _Feed([(0, ShotEvent(shot=drive))], heard_at=time.monotonic())
     src = ConnectorWithLogFallback(conn, _Feed([(0.1, ShotEvent(shot=early))]), missed_after=0.2)
     assert [e.shot for e in _take_for(src, 0.6)] == [drive]
+
+
+def test_a_shot_aired_late_keeps_its_skill_test_impact():
+    from commentator.models import Shot, ShotEvent
+    from commentator.sources.gspro_log_shots import _Fire
+
+    fire = _Fire(at=0.0, putter=False, event=ShotEvent(shot=Shot(), skill_test=True))
+    assert GsproLogShotSource._aired(fire, Shot(carry=88.0)).skill_test

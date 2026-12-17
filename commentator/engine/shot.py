@@ -137,6 +137,7 @@ class ShotMixin:
         self._struck_at = time.time()   # even a swing whose ball data never comes is someone playing
         event.impact_at = time.monotonic()
         event.impact_state = (self._impact_state(), *self._impact_hole())
+        event.skill_test = self._log_rounds and self.gspro.skill_test   # (gone by the time a held shot comes)
         event.setup_hud = self._setup_at_impact(event.impact_at)
         self._keep_buffer_frames(event, event.impact_at)
         # The ball's in the air now, though the shot comes later: the setup's moment and its pending
@@ -160,8 +161,10 @@ class ShotMixin:
 
     async def handle_shot(self, event: ShotEvent) -> None:
         self._struck_at = time.time()
-        if self._on_range() and not await self._course_shot_off_own_range(event):
-            log.info("Range shot ignored (club %s, carry %.1f)", event.shot.club, event.shot.carry or 0)
+        on_range = self._on_range()
+        if event.skill_test or on_range and not await self._course_shot_off_own_range(event):
+            log.info("%s shot ignored (club %s, carry %.1f)", "Skill Test" if event.skill_test or self.gspro.skill_test
+                     else "Range", event.shot.club, event.shot.carry or 0)
             return
         # A shot the feed held back (GSPconnect skipped it) carries its impact time and state.
         impact = event.impact_at or time.monotonic()

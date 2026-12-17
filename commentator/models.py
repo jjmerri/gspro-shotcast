@@ -123,6 +123,7 @@ class ShotEvent:
     # A feed that delivers a shot late fills these in at impact (monotonic time, the booth's snapshot).
     impact_at: float | None = None
     impact_state: Any = None
+    skill_test: bool = False    # struck in GSPro's Skill Test (taken at impact): never a round's shot
     impact_read: Any = None     # the booth's screen read at impact (a task)
     impact_seq: int | None = None   # the booth's shot count it took at impact
     seq: int | None = None          # its place in the booth's shot count, once handle_shot has counted it

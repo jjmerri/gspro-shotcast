@@ -197,13 +197,20 @@ class RoundDetectMixin:
         return True
 
     def _on_range(self) -> bool:
-        """GSPro is on the driving range, where the booth stays off: no commentary, nothing recorded."""
-        on = self._log_rounds and self.gspro.mode == "range"
-        if on != self._range_noted:
-            self._range_noted = on
-            log.info("GSPro %s the range: booth %s", "is on" if on else "left",
-                     "off until a round is set up" if on else "back on")
-        return on
+        """GSPro is on the driving range, or in a Skill Test (its practice area, or a custom round picked
+        there: a drill like 20 wedges from 90 yards), where the booth stays off: no commentary, nothing
+        recorded."""
+        g = self.gspro
+        where = None
+        if self._log_rounds:
+            where = "on the range" if g.mode == "range" else "in a Skill Test" if g.skill_test else None
+        if where != self._range_noted:
+            if where:
+                log.info("GSPro is %s: booth off until a round is set up", where)
+            else:
+                log.info("GSPro left %s: booth back on", "the range" if self._range_noted == "on the range" else "the Skill Test")
+            self._range_noted = where
+        return where is not None
 
     def _note_practice(self, player_text: str | None, shot_number: int | None) -> None:
         """Track GSPro's practice mode from the player box: its toolbar there means practice; a real
@@ -234,7 +241,7 @@ class RoundDetectMixin:
         crediting this shot's own fire (fired as it was struck) makes it a course shot, held since
         impact. The screen is read now, while it still shows this shot rather than the next."""
         g = self.gspro
-        if not (g.own_range and self._fire_log_followed()):
+        if g.skill_test or not (g.own_range and self._fire_log_followed()):
             return False
         impact = event.impact_at or event.received_at or time.monotonic()
         base = event.received_fires if event.received_fires is not None else g.fires
@@ -326,14 +333,16 @@ class RoundDetectMixin:
         if not self._log_rounds:
             return
         live = r is not None and not r.ended
-        if live and g.mode == "range" and not self._round_end_queued:
-            # The range loaded with a round still open (it was left without the booth seeing it end).
+        if live and (g.mode == "range" or g.skill_test) and not self._round_end_queued:
+            # The range (or a Skill Test) loaded with a round still open (it was left without the booth
+            # seeing it end).
+            where = "the range" if g.mode == "range" else "a Skill Test"
             self._round_end_queued = True
-            log.info("Round %s: GSPro is on the range; ending the round and cutting the booth off", r.id)
+            log.info("Round %s: GSPro is in %s; ending the round and cutting the booth off", r.id, where)
             self.speech.interrupt()
             # (a GSPro restart that's gone on to the range is still a restart, not a quit)
             restart = g.end_by_restart and g.round_ends != self._log_round_ends
-            self._events.put_nowait(RoundEndEvent(reason="GSPro went to the range", abandoned=True, restart=restart))
+            self._events.put_nowait(RoundEndEvent(reason=f"GSPro went to {where}", abandoned=True, restart=restart))
         if g.player_menus != self._log_menus:
             self._log_menus = g.player_menus
             if live and not self._round_end_queued:

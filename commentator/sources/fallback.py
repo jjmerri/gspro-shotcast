@@ -137,6 +137,7 @@ class ConnectorWithLogFallback(ShotSource):
                                 # Late enough that the booth already took the impact state: keep it.
                                 ev.impact_at = twin[1].impact_at
                                 ev.impact_state = twin[1].impact_state
+                                ev.skill_test = twin[1].skill_test
                                 ev.impact_read = twin[1].impact_read
                                 ev.impact_seq = twin[1].impact_seq
                                 ev.setup_hud = twin[1].setup_hud

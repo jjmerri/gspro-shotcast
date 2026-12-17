@@ -79,7 +79,7 @@ class HudWatchMixin:
                 last_setup, candidate, moved_on = None, None, 0
                 entry_deadline = None
             setup = (_box_player(hud.player_text), hud.shot_number, hud.to_pin)
-            if self._log_rounds and self.gspro.mode in ("range", "menu"):
+            if self._log_rounds and self.gspro.mode in ("range", "menu") and not self.gspro.skill_test:
                 # GSPro logs nothing on Tee Off from a course's own range, so its log can still say
                 # range (or menus) at the first tee. An opening tee on screen, held for two polls and
                 # after a poll with no player box (the range or the menus themselves, not a stale HUD),

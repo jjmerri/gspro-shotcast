@@ -61,7 +61,8 @@ where it finished and what it scored, plus each round's card and stats. The stat
 strokes gained, club gapping, approach and putting by distance, scorecards, and
 season highlights, plus each player's handicap index. Records run over the past year, or from
 your league's season start if you set one (Settings → League, like `10-01`). On the sim PC a whole round can be excluded, deleted or moved
-between league, tournament and practice. On GSPro's driving range or in its practice mode the booth
+between league, tournament and practice. On GSPro's driving range, in its practice mode, or in a
+Skill Test (the practice area and its custom rounds, like 20 wedges from 90 yards) the booth
 stays quiet and records nothing. Works with any launch monitor GSPro supports; see
 [what's recorded with yours](docs/tracking.md#launch-monitors). Lefties who use GSPro's mirrored
 HUD are read too: the layout is detected per player, shot by shot.

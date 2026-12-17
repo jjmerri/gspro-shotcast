@@ -3443,6 +3443,25 @@ async def test_range_keeps_the_booth_off(tmp_path):
     assert e._is_round_start(tee)
 
 
+async def test_a_skill_test_keeps_the_booth_off(tmp_path):
+    from commentator.models import Shot, ShotEvent
+
+    e = _engine(tmp_path)
+    e.cfg.source.gspro_log_truth = True
+    # A custom round on a real course, after a Go to Range from a course (its own range): still a drill.
+    e.gspro.mode, e.gspro.skill_test, e.gspro.custom_round, e.gspro.own_range = "course", True, True, True
+    tee = Hud(player_text="Bob E Shot 1 90 YDS", shot_number=1, score_to_par="E", to_pin="90 yards")
+    assert not e._is_round_start(tee) and e._on_range_by_log()
+    await e.handle_shot(ShotEvent(shot=Shot(club="LW", carry=88.0)))
+    assert e.store.db.execute("SELECT COUNT(*) FROM shots").fetchone()[0] == 0
+    assert e.state.shots == [] and e._shot_seq == 0
+    e.gspro.leave_skill_test()
+    assert e._is_round_start(tee)
+    # One the feed held back, struck in it but come after its End Round, is the drill's all the same.
+    await e.handle_shot(ShotEvent(shot=Shot(club="LW", carry=91.0), skill_test=True))
+    assert e.store.db.execute("SELECT COUNT(*) FROM shots").fetchone()[0] == 0 and e._shot_seq == 0
+
+
 async def test_practice_mode_keeps_the_booth_off(tmp_path):
     import asyncio
     from types import SimpleNamespace
