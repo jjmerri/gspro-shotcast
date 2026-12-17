@@ -54,6 +54,16 @@ def test_local_models_and_voices_need_no_keys():
     assert booth_check.needs(cfg) == []
 
 
+def test_every_line_canned_needs_no_model_key_and_the_voice_only_when_it_speaks_them():
+    cheapest = config(**DEFAULT, canned={"preset": "cheapest"})
+    assert [(n.key, n.uses, n.required) for n in booth_check.needs(cheapest)] == [
+        ("OPENAI_API_KEY", ("voices",), False)]
+    live = config(**DEFAULT, canned={"preset": "cheapest", "voice": "live"})
+    assert [(n.key, n.required) for n in booth_check.needs(live)] == [("OPENAI_API_KEY", True)]
+    assert {n.key for n in booth_check.needs(config(**DEFAULT, canned={"preset": "cheaper"}))} \
+        == {"OPENAI_API_KEY", "ANTHROPIC_API_KEY"}
+
+
 def test_a_booth_that_cant_start_names_every_missing_key(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
