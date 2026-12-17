@@ -60,6 +60,8 @@ def test_every_line_canned_needs_no_model_key_and_the_voice_only_when_it_speaks_
         ("OPENAI_API_KEY", ("voices",), False)]
     live = config(**DEFAULT, canned={"preset": "cheapest", "voice": "live"})
     assert [(n.key, n.required) for n in booth_check.needs(live)] == [("OPENAI_API_KEY", True)]
+    assert "TYPESAFE_API_KEY" not in {n.key for n in booth_check.needs(
+        config(**DEFAULT, canned={"preset": "cheapest"}, minimap={"provider": "jev"}))}
     assert {n.key for n in booth_check.needs(config(**DEFAULT, canned={"preset": "cheaper"}))} \
         == {"OPENAI_API_KEY", "ANTHROPIC_API_KEY"}
 
@@ -244,6 +246,16 @@ class StreamingTTS(FakeTTS):
     async def stream(self, text, voice, instructions=None):
         raise RuntimeError("streaming refused")
         yield
+
+
+def test_every_line_canned_in_the_packs_voices_skips_a_voice_with_no_key(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    made = []
+    results = asyncio.run(booth_check.test(config(canned={"preset": "cheapest"}), lambda r: None, play=_quiet,
+                                           build=lambda llm: FakeLLM(llm), make=lambda c, p: made.append(p)))
+    voices = next(r for r in results if r.title.startswith("Voices"))
+    assert voices.ok is None and "Not needed" in voices.detail and made == []
+    assert all(r.ok is not False for r in results)
 
 
 def test_a_streamed_voice_is_tested_streaming_as_the_booth_uses_it():

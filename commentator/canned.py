@@ -115,7 +115,7 @@ class Packs:
             if not isinstance(cells, dict) or not all(
                     isinstance(v, dict) and isinstance(v.get("items", []), list) for v in cells.values()):
                 raise ValueError("not a pack manifest (no cells of items)")
-        except (OSError, ValueError, KeyError, zipfile.BadZipFile) as e:
+        except (OSError, ValueError, KeyError, RuntimeError, EOFError, zipfile.BadZipFile) as e:
             log.warning("canned pack %s unreadable: %s", path.name, e)
             man = None
         self._manifests[ptype] = (mtime, man)
@@ -202,7 +202,7 @@ class Packs:
                 raise ValueError(f"{cell} isn't a {kind} cell")
             man = self._manifest(ptype)
             items = (man or {"cells": {}})["cells"].get(cell, {}).get("items") or []
-            pool = [i for i, item in enumerate(items) if needs(item) in (None, reach)]
+            pool = [i for i, item in enumerate(items) if _whole(item) and needs(item) in (None, reach)]
             if not pool:
                 continue
             key = f"{man.get('pack')}/{man.get('version')}/{cell}"
@@ -251,6 +251,13 @@ class Packs:
                 line._clip._pack = True   # (free to air: not the voice's, in the audio tally)
                 out.append((line, line._clip))
         return out
+
+
+def _whole(item) -> bool:
+    """An item the booth can air: one or more lines, each with its speaker, words and clip."""
+    return isinstance(item, list) and bool(item) and all(
+        isinstance(x, dict) and all(isinstance(x.get(k), str) for k in ("speaker", "text", "voiced", "audio"))
+        for x in item)
 
 
 def show(text: str, voiced: str, fill: dict[str, object]) -> str:

@@ -726,6 +726,17 @@ def test_a_pack_whose_manifest_has_no_cells_is_unreadable_not_an_error(tmp_path)
         z.writestr("manifest.json", '{"pack": "en-broadcast", "version": 1}')
     assert Packs(cfg).pick("flight", "flight/tee/on_target") is None
     assert not Packs(cfg).has("flight/tee/on_target")
+    # an item whose line is missing its words is never picked
+    with zipfile.ZipFile(tmp_path / "en-broadcast-flight.zip", "w") as z:
+        z.writestr("manifest.json", json.dumps({"pack": "en-broadcast", "version": 1, "cells": {"flight/tee/on_target": {
+            "items": [[{"speaker": "pbp", "text": "Go.", "voiced": [], "audio": "audio/a.ogg"}]]}}}))
+    assert Packs(cfg).pick("flight", "flight/tee/on_target") is None
+    # nor one damaged so zipfile takes it for encrypted (a RuntimeError, not BadZipFile)
+    path = tmp_path / "en-broadcast-flight.zip"
+    data = bytearray(path.read_bytes())
+    data[data.rindex(b"PK\x01\x02") + 8] |= 1
+    path.write_bytes(bytes(data))
+    assert Packs(cfg).pick("flight", "flight/tee/on_target") is None
 
 
 def test_a_canned_opener_names_players_not_guessed_teams(tmp_path, monkeypatch):
