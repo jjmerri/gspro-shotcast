@@ -2,8 +2,8 @@
 ntfy phone app subscribes to. No account needed; the topic name is the only secret, so it lives in
 .env (NTFY_TOPIC), never in config.yaml or git.
 
-A health check often raises several issues at once (a GSPro update trips the version, the log format and
-the tiles together), so issues are gathered for a few seconds and sent as one push. The same issue isn't
+A health check often raises several issues at once (a GSPro update can trip the log format and the
+tiles together), so issues are gathered for a few seconds and sent as one push. The same issue isn't
 pushed again for `repeat_hours` unless its level or message changes, so a check that flaps between
 rounds doesn't buzz the phone every time. Sends run on their own thread and never block the booth.
 """
