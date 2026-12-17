@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/wordmark-on-dark.svg">
+  <img alt="Shotcast" src="docs/brand/wordmark-on-light.svg" width="300">
+</picture>
+
 # GSPro Shotcast
 
 [![tests](https://github.com/jjmerri/gspro-shotcast/actions/workflows/tests.yml/badge.svg)](https://github.com/jjmerri/gspro-shotcast/actions/workflows/tests.yml)
