@@ -119,10 +119,20 @@ def current(work: Path, job: Job, sets: dict[str, str]) -> dict | None:
     # now fail, and relaxing them accepts a take that failed only on the words, without a re-render.
     best = m.get("best") or {}
     heard_ok = says(job.text, best.get("heard", ""))[0]
+    problem = best.get("problem") or ""
     if m.get("status") == "ok" and not heard_ok:
         return None
-    if m.get("status") == "failed" and heard_ok and (best.get("problem") or "").startswith("heard "):
+    if m.get("status") == "failed" and heard_ok and problem.startswith("heard "):
         m = {**m, "status": "ok"}
+    elif m.get("status") == "failed" and heard_ok and problem and not problem.startswith(("heard ", "error")):
+        # failed on the audio checks alone: passes if they now accept the saved take (unreadable: render it again)
+        import soundfile as sf
+        try:
+            audio, sr = sf.read(work / "audio" / f"{job.key}.wav", dtype="float32")
+        except (OSError, RuntimeError):
+            return None
+        if audio_problem(audio, sr, job.text) is None:
+            return {**m, "status": "ok"}
     if m.get("status") == "ok" and m.get("audio_qa") != AUDIO_QA:   # judged by an older version of the audio checks
         import soundfile as sf
         audio, sr = sf.read(work / "audio" / f"{job.key}.wav", dtype="float32")

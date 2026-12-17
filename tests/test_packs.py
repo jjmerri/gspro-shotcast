@@ -49,6 +49,74 @@ def test_says_forgives_number_spelling_and_a_slip_but_not_a_wrong_line():
     assert not qa.says("It didn't drop.", "It didn't stop.")[0]
 
 
+def test_says_forgives_the_british_voices_accent_spellings_and_word_breaks_but_not_a_changed_call():
+    # heard on the canned packs' failed takes, each fine by ear
+    assert qa.says("Opening hole, par three, and the honest truth about everyone's swing.",
+                   "Opening hole, part three, and the honest truth about everyone's swing.")[0]
+    assert qa.says("Green missed, autumn found. Wonderful.", "Green mist, autumn found. Wonderful.")[0]
+    assert qa.says("Woefully underhit. The hole wasn't moving, I promise.",
+                   "woefully under hit. The hole wasn't moving, I promise.")[0]
+    assert qa.says("Short-ish. Good-ish. Let's call it decent.", "Shortish. Goodish. Let's call it decent.")[0]
+    assert qa.says("That should be holed from there, no question.", "That should behold from there, no question.")[0]
+    assert qa.says("A tap-in for par, and on we go.", "A tapping for pa, and on we go.")[0]
+    assert qa.says("Nobody will be apologising for it either. Right on the number.",
+                   "Nobody will be apologizing for it either. Write on the number.")[0]
+    assert qa.says("Lacklustre. Lifeless. Short.", "lackluster, lifeless, short.")[0]
+    assert qa.says("Then there's gonna be a whole lotta learning today.",
+                   "Then there's going to be a whole lot of learning today.")[0]
+    assert qa.says("Ninety per cent of a golf shot, that.", "90% of a golf shot that.")[0]
+    assert qa.says("Badly mishit, and well wide.", "badly miss hit and well wide.")[0]
+    assert qa.says("Should've putted it, frankly.", "Should have putted it, frankly.")[0]
+    assert qa.says("They wouldn't miss.", "They would not miss.")[0] and qa.says("I won't look.", "I will not look.")[0]
+    assert qa.says("Hmm. Tricky.", "Mmm, tricky.")[0]
+    # nor a putt for a score, a changed count or a dropped "hardly"
+    assert not qa.says("That's a birdie putt.", "That is a birdie.")[0]
+    assert not qa.says("That's the first birdie.", "That is the third birdie.")[0]
+    assert not qa.says("That's twenty-one putts.", "That is twenty putts.")[0]
+    assert not qa.says("That's one under par.", "That is under par.")[0]
+    assert not qa.says("That's hardly a gimme.", "That is a gimme.")[0]
+    assert not qa.says("That's a hole in one.", "That is a hole in.")[0]
+    assert not qa.says("That's just plain unlucky.", "That is just plain lucky.")[0]
+    assert not qa.says("That ball is unplayable.", "That ball is unlucky.")[0]
+    assert not qa.says("Right into the rocks", "Write into the leaves")[0]
+    assert not qa.says("It is nowhere.", "It is now here.")[0]
+    assert not qa.says("That is ten percent uphill.", "That is 10% downhill.")[0]
+    assert not qa.says("That is ten per cent uphill.", "That is ten percent downhill.")[0]
+    # forgiving more never fails a take that passed: a slurred "I'm" spelt out would be a word more to miss
+    assert qa.says("I'm told that was meant to land on the green.", "Untold that was meant to land on the green.")[0] and qa.says("Mayday.", "May Day.")[0]
+    # still wrong: a dropped sentence, a changed call, or a joined span that slips in a call word
+    assert not qa.says("Someone has to christen the round. Par four, first hole.",
+                       "Someone has to christen the round.")[0]
+    assert not qa.says("Knocked in for bogey.", "Not in for bogey.")[0]
+    assert not qa.says("Got away with one there. In it falls.", "Got away with one there, and it falls.")[0]
+    assert not qa.says("That one breaks left, softly.", "That one breaks right, softly.")[0]
+    assert not qa.says("A tidy save there.", "A tidy save not there.")[0]
+    assert not qa.says("Par.", "Spa.")[0]
+    assert not qa.says("No birdies today.", "Birdie today.")[0] and not qa.says("Beautiful. In!", "Beautifully!")[0]
+    assert not qa.says("That is just par.", "That is just past.")[0]
+    assert not qa.says("In. Incredible!", "Incredibly!")[0]
+    assert not qa.says("That's a par five.", "That's a part four.")[0]
+    assert not qa.says("That is not in.", "That's now in.")[0]
+    assert not qa.says("It is unplayable.", "It is now playable.")[0]
+    assert not qa.says("Unplayable!", "Play able!")[0] and not qa.says("Playable!", "Un play able!")[0]
+    assert not qa.says("Just short!", "Just a shot!")[0] and not qa.says("That was short.", "That was so hot.")[0]
+    assert not qa.says("Holed!", "Hot lead!")[0] and not qa.says("All in!", "Allison!")[0]
+    assert not qa.says("Unbelievable!", "Unbelievably bad!")[0] and not qa.says("Fairway!", "Far away!")[0]
+    assert not qa.says("That is a good looking putt.", "That is a goodlooking.")[0]
+    assert not qa.says("Just missed the green.", "Just mist the fairway.")[0]
+    assert not qa.says("Look at it go in!", "Look at it going!")[0] and not qa.says("Look at it going!", "Look at it go in!")[0]
+    assert not qa.says("It ran on through.", "It ran on to rough.")[0]
+    assert not qa.says("That was almost a birdie.", "That was a Bertie.")[0]
+    assert not qa.says("Two putts for par.", "Three putts for part.")[0]
+    assert not qa.says("Right into the woods.", "Write into the lake.")[0]
+    assert not qa.says("Watch it roll in", "Watch it rolling")[0]
+    assert not qa.says("Ten percent uphill", "Ten percent downhill")[0]
+    assert not qa.says("No, it is in.", "Now it's in.")[0]
+    assert not qa.says("Par four, straight away.", "Par, straightaway.")[0]
+    assert not qa.says("That's in.", "That is thin.")[0] and not qa.says("That's par.", "That is parked.")[0]
+    assert not qa.says("That's unlucky.", "That is lucky.")[0] and not qa.says("That is fair.", "That's unfair.")[0]
+
+
 def test_audio_problem_catches_silence_clipping_stalls_and_rushing():
     sr = 24000
     speech = (0.3 * np.sin(np.linspace(0, 2000, sr * 2))).astype(np.float32)
@@ -59,6 +127,12 @@ def test_audio_problem_catches_silence_clipping_stalls_and_rushing():
     stalled = np.concatenate([speech[:sr], np.zeros(sr, np.float32), speech[:sr]])
     assert qa.audio_problem(stalled, sr, script).endswith("pause")
     assert qa.audio_problem(speech, sr, script * 3).startswith("too fast")
+    # Slow only counts on a line long enough to have a pace, and the beats at its stops don't count against it.
+    assert qa.audio_problem(speech[: int(sr * 0.7)], sr, "Ouch.") is None
+    assert qa.audio_problem(speech[: int(sr * 2.9)], sr, "In, out, gone. Brutal.") is None
+    assert qa.audio_problem(speech[: int(sr * 1.9)], sr, "Mumbled.") is None
+    assert qa.audio_problem(np.tile(speech, 6)[: sr * 12], sr, "Par.").startswith("too slow")
+    assert qa.audio_problem(np.tile(speech, 3), sr, "That one is a mumble.").startswith("too slow")
 
 
 def test_clean_keeps_placeholders_in_text_only_and_rejects_bad_lines():
@@ -244,6 +318,17 @@ def test_render_retries_a_bad_take_then_build_packs_only_whole_items(tmp_path, m
     m = json.loads(saved)
     mpath.write_text(json.dumps({**m, "best": {**m["best"], "heard": failed.text}}))
     assert render.current(work, failed, sets)["status"] == "ok"
+    # So does one that failed only on an audio check the rules have since relaxed, re-checked from its WAV.
+    mpath.write_text(json.dumps({**m, "best": {**m["best"], "heard": failed.text, "problem": "too slow (8 chars/s)"}}))
+    assert render.current(work, failed, sets)["status"] == "ok"
+    monkeypatch.setattr(render, "audio_problem", lambda *a: "too slow (8 chars/s)")
+    assert render.current(work, failed, sets)["status"] == "failed"
+    monkeypatch.setattr(render, "audio_problem", qa.audio_problem)
+    wav = work / "audio" / f"{failed.key}.wav"
+    wav_bytes = wav.read_bytes()
+    wav.write_bytes(b"not a wav")   # unreadable: render it again rather than crash the run
+    assert render.current(work, failed, sets) is None
+    wav.write_bytes(wav_bytes)
     mpath.write_text(saved)
     # A pass under older audio checks is re-checked: kept if it still passes, re-rendered if not.
     good_job = next(j for j in render.jobs(work) if j.key == by["putt", 0, 0])
