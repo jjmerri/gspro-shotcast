@@ -9,7 +9,7 @@ issue is open (hover for the list), and every change is logged and saved to `log
 with each round's report card appended to `log_dir/health-history.jsonl`.
 
 An issue is keyed (a re-check updates or clears it in place) and is either a `warn` (worth a look) or a
-`fail` (a read the booth depends on is broken). A `verify` issue ("GSPro was updated") isn't broken
+`fail` (a read the booth depends on is broken). A `verify` issue (a new screen size) isn't broken
 yet, only unproven: the next round whose checks all pass clears it.
 """
 
@@ -43,7 +43,7 @@ class Issue:
 
 class Health:
     """A thread-safe registry of open issues (the overlay reads it from its own thread), plus a few
-    remembered facts (the GSPro version and screen size the booth last ran against)."""
+    remembered facts (the screen sizes the booth has read rounds at)."""
 
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path) if path else None
@@ -232,18 +232,6 @@ def check_files(health: Health, paths: dict[str, str]) -> None:
             health.raise_issue(key, "fail", f"{name.replace('_', ' ')} not found at {path}")
         else:
             health.clear(key, "found")
-
-
-def check_changed(health: Health, fact: str, value: object, what: str) -> None:
-    """A fact the booth was proven against (GSPro's version, the screen size) changed: flag it until a
-    clean round proves the booth still reads everything."""
-    if value is None:
-        return
-    old = health.set_fact(fact, value)
-    if old is not None and old != value:
-        health.raise_issue(f"changed.{fact}", "warn",
-                           f"{what} changed from {old} to {value}: the next round's checks will confirm "
-                           f"the booth still reads it", verify=True)
 
 
 def check_screen(health: Health, size: str | None) -> None:

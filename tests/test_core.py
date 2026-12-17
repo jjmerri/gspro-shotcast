@@ -1359,6 +1359,15 @@ def test_the_booth_checks_gspro_views_size_only_while_it_is_up_and_read(tmp_path
     assert engine.health.get("changed.screen") is None
 
 
+def test_a_gspro_version_warning_saved_by_an_older_booth_is_cleared(tmp_path):
+    cfg = Config(log_dir=str(tmp_path))
+    engine = Engine(cfg=cfg, league=League.load("data/league.example.json"), source=None,
+                    live_llm=FakeLLM(cfg.llm.live), segment_llm=None, speech=None)
+    engine.health.raise_issue("changed.gspro_version", "warn", "GSPro's version changed", verify=True)
+    engine._health_checks("startup")
+    assert engine.health.get("changed.gspro_version") is None
+
+
 def test_usage_prices_openai_cached_tokens_and_summarizes_voice_cost_and_latency(tmp_path):
     from commentator.usage import UsageLog, estimate_cost, summarize, tts_cost
 

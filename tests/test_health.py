@@ -5,7 +5,7 @@ import pytest
 from commentator import fixtures
 from commentator.config import ScreenConfig, Region
 from commentator.health import (
-    Health, RoundCounters, check_changed, check_files, check_screen, evaluate_round, report_line,
+    Health, RoundCounters, check_files, check_screen, evaluate_round, report_line,
 )
 from commentator.sources.gspro_log import GsproState, parse_events
 
@@ -32,19 +32,6 @@ def test_issue_raised_shown_dismissed_and_cleared(tmp_path):
     assert seen == [("a", "warn"), ("b", "fail"), ("c", "warn"), ("a", None)]
     again = Health(tmp_path / "health.json")           # persisted across a restart
     assert {i.key for i in again.issues()} == {"b", "c"}
-
-
-def test_a_changed_fact_waits_for_a_clean_round(tmp_path):
-    h = Health(tmp_path / "health.json")
-    check_changed(h, "gspro_version", "3.1.6.20", "GSPro's version")
-    assert not h.issues()                              # first sighting: nothing to compare against
-    check_changed(h, "gspro_version", "3.1.6.20", "GSPro's version")
-    assert not h.issues()
-    check_changed(h, "gspro_version", "3.2.0", "GSPro's version")
-    (issue,) = h.issues()
-    assert issue.verify and "3.1.6.20 to 3.2.0" in issue.message
-    h.clear_verified()
-    assert not h.issues() and Health(tmp_path / "health.json").fact("gspro_version") == "3.2.0"
 
 
 def test_a_screen_size_is_flagged_only_until_a_clean_round_reads_it(tmp_path):
