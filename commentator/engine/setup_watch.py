@@ -33,8 +33,9 @@ class SetupWatchMixin:
                 sampler.cancel()
 
     def _on_range_by_log(self) -> bool:
-        """GSPro's log has it on the range, where its setup screen isn't up (only End Round leaves it)."""
-        return self._log_rounds and self.gspro.mode == "range"
+        """GSPro's log has it on the range, where its setup screen isn't up (only End Round leaves it), or
+        in a Skill Test, whose custom rounds' setup is a drill's, never a round's."""
+        return self._log_rounds and (self.gspro.mode == "range" or self.gspro.skill_test)
 
     async def _sample_setup_tabs(self) -> None:
         """Keep the latest frame showing the setup screen's PLAYERS tab with names on it, and the nines

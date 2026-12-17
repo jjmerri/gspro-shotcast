@@ -297,6 +297,12 @@ def parse_events(text: str) -> list[LogEvent]:
                 out.append(LogEvent("skip_hole", hole=int(line.split()[2])))
             elif line.startswith("Round Is Complete"):
                 out.append(LogEvent("round_complete"))
+            elif line.startswith("Select Custom Round"):
+                # A Skill Test's custom round (a drill like 20 wedges from 90 yards) picked, just before its
+                # course's `Selected Course:`; "PlayLevelLoaded - Is Custom Round" ends its load.
+                out.append(LogEvent("custom_round_pick"))
+            elif line.startswith("PlayLevelLoaded - Is Custom Round"):
+                out.append(LogEvent("custom_round"))
             elif line.startswith("Selected Course:"):
                 out.append(LogEvent("course", course=line.split(":", 1)[1].strip()))
             elif line.startswith("Course File Mismatch Detected!"):
@@ -419,6 +425,13 @@ class GsproState:
     # Where GSPro is: "range" (the driving range), "course" (a round selected or being played), "menu"
     # (a round or the range was just left), or None (not seen yet).
     mode: str | None = None
+    # In GSPro's Skill Test: its practice area ("Loading course Skill Test") or a custom round picked there,
+    # on a real course but a drill, not a round (the booth stays off, as on the range). The practice
+    # area's own End Round, logged as its menu of custom rounds comes up, doesn't leave it; the custom
+    # round's does, as does the range, another course or a GSPro restart.
+    skill_test: bool = False
+    custom_round: bool = False        # in that custom round itself ("PlayLevelLoaded - Is Custom Round")
+    _custom_pick: bool = False        # a custom round picked: the course selected next is its
     round_ends: int = 0               # "End Round Button Click"s seen (a finished or abandoned round)
     end_by_restart: bool = False      # the last of them was GSPro starting again, not an End Round
     sgt: bool = False                 # this round is being played on the Simulator Golf Tour (an SGT Sync logged)
@@ -599,6 +612,11 @@ class GsproState:
                 self.end_round(restart=True)
             elif self.mode == "range":
                 self.mode = "menu"
+            self.leave_skill_test()
+        elif ev.kind == "custom_round_pick":
+            self.skill_test, self._custom_pick = True, True
+        elif ev.kind == "custom_round":
+            self.skill_test, self.custom_round, self._custom_pick = True, True, False
         elif ev.kind == "unparsed":
             self.unparsed = (self.unparsed + [ev.display])[-5:]
             self._wrong_hole_next = False   # its own score line, perhaps, reworded
@@ -633,14 +651,18 @@ class GsproState:
                 self.own_range = self.mode == "course"
                 self.course_display = ev.display
                 self.mode = "range"
+                self.leave_skill_test()
             else:
                 if self.mode != "course":
                     # A course loaded with no `Selected Course:` first (End Round on the multi range went
                     # straight to one): it's a course all the same, though its folder name isn't known.
                     self.enter_course(None, None)
                 self.course_display = ev.display
+                if ev.display == "Skill Test":   # the practice area, where custom rounds are picked
+                    self.skill_test, self.custom_round = True, False
         elif ev.kind == "range":
             self.mode, self.own_range = "range", False
+            self.leave_skill_test()
         elif ev.kind == "end_round":
             self.end_round()
         elif ev.kind == "skip_hole":
@@ -854,9 +876,16 @@ class GsproState:
         self.mode, self.active_holes = "course", None
         self.shots_since_course, self.first_hole, self.starts_late = 0, None, False
         self.live_shots_since_course = 0
+        # (a custom round's course: still the Skill Test; any other course isn't)
+        self.skill_test, self.custom_round, self._custom_pick = self._custom_pick, False, False
+
+    def leave_skill_test(self) -> None:
+        self.skill_test = self.custom_round = self._custom_pick = False
 
     def end_round(self, restart: bool = False) -> None:
         """The round is over (End Round, or GSPro restarted mid-round: `restart`)."""
+        if self.custom_round or restart:
+            self.leave_skill_test()
         self.mode = "menu"
         self.round_ends += 1
         self.end_by_restart = restart
@@ -1327,6 +1356,7 @@ class GsproLogFollower:
             self.state.end_round(restart=True)
         elif self.state.mode == "range":
             self.state.mode = "menu"
+        self.state.leave_skill_test()
 
     def _read_new(self) -> str:
         """New bytes since the last read, decoded. Read in BINARY so the offset is a true byte count:
@@ -1373,9 +1403,11 @@ class GsproLogFollower:
         s = self.state
         s.mode, s.shots_since_course, s.first_hole = past.mode, past.shots_since_course, past.first_hole
         s.starts_late, s.own_range, s.sgt = past.starts_late, past.own_range, past.sgt
+        s.skill_test, s.custom_round, s._custom_pick = past.skill_test, past.custom_round, past._custom_pick
         # The course its Tee Off goes to, or the one a round being joined loaded (not just a selection: one
-        # backed out of can stand until another course's load says otherwise).
-        s.course = past.course if past.own_range or past.mode == "course" and past.course_loaded else s.course
+        # backed out of can stand until another course's load says otherwise), or a custom round's still
+        # loading (so its file line doesn't take it for another course, out of the Skill Test).
+        s.course = past.course if past.own_range or past.mode == "course" and (past.course_loaded or past.skill_test) else s.course
         s.course_loaded = past.course_loaded and s.course == past.course
         if past.mode == "course":
             # The loaded course's name, which a misread HUD gives way to (a course entry clears it, so it's

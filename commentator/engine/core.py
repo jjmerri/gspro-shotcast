@@ -602,7 +602,7 @@ class Engine(HudWatchMixin,
         self._round_pills: list | None = None
         self._pill_unread: tuple[int, frozenset[str]] | None = None   # (round id, cards last read unread)
         self._departure_why: dict[int, set[str]] = {}   # the reasons _departure_wait has logged, per round
-        self._range_noted = False
+        self._range_noted: str | None = None   # where _on_range last said the booth is off ("on the range", ...)
         self._practice = False   # GSPro's practice mode on screen: no round, so no commentary and nothing saved
         self._round_box_seen = False   # a round's player box has been on screen: practice isn't the first word
         self._join_tried = False   # joining a round already under way is tried once, at the first setup
@@ -801,6 +801,8 @@ class Engine(HudWatchMixin,
             async for event in self.source.events():
                 if isinstance(event, ShotEvent):
                     event.received_at, event.received_fires = time.monotonic(), self.gspro.fires
+                    # (queued behind other events, it can be handled after the drill's End Round)
+                    event.skill_test = event.skill_test or (self._log_rounds and self.gspro.skill_test)
                     if self._club_feed is not None and not event.shot.club_measured:
                         def impact(event=event) -> None:
                             # Waiting on the monitor's log: take the impact state now, as for a held shot.

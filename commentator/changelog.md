@@ -4,6 +4,11 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.200
+
+### Booth
+- GSPro's Skill Test (the practice area and its custom rounds, like 20 wedges from 90 yards) is treated like the range: the booth stays quiet and records nothing.
+
 ## 0.1.197
 
 ### Booth

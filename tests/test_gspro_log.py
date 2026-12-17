@@ -381,6 +381,37 @@ def test_a_course_loaded_without_being_selected_is_still_a_course():
     assert s.mode == "range" and not s.own_range
 
 
+def test_a_skill_tests_custom_round_is_not_a_round():
+    # The sim PC's log, 2026-12-16: the range, then the practice area's Skill Test (its own End Round
+    # as the custom rounds' menu comes up), then the "Short Game" custom round (20 wedges from 90 yards)
+    # on a real course.
+    s = GsproState()
+    for ev in parse_events("GSPro Multi Range\nRangeLevelLoaded()\nLoading course Practice\nEnd Round Button Click\n"
+                           "GSPro Practice Area\nLoading course Skill Test\nEnd Round Button Click\n"):
+        s.apply(ev)
+    assert s.skill_test and s.mode == "menu"
+    for ev in parse_events("Select Custom Round - Index: 19\n"
+                           '[{"RoundName":"Short Game","CourseName":"Whispering Pines"}]\n'
+                           "Selected Course: whispering_pines_gsp\nLoading standard coure proc\n"
+                           "Loading Course file C:\\GSproV1\\Courses/whispering_pines_gsp/whispering_pines_gsp.gkd\n"
+                           "Loading course Whispering Pines\nPlayLevelLoaded - Is Custom Round\n"
+                           "ActivePlayer: 0  currentHole: 0  strokes: 1  Previous Score: 0\n"):
+        s.apply(ev)
+    assert (s.mode, s.course, s.skill_test, s.custom_round) == ("course", "whispering_pines_gsp", True, True)
+    # Its End Round leaves it, and the course after it is a round again.
+    for ev in parse_events("Round Is Complete\nEnd Round Button Click\n"):
+        s.apply(ev)
+    assert not s.skill_test
+    for ev in parse_events("Selected Course: whispering_pines_gsp\nLoading course Whispering Pines\n"):
+        s.apply(ev)
+    assert s.mode == "course" and not s.skill_test
+    # A course picked from the menus after the practice area (no custom round) isn't one either.
+    for ev in parse_events("End Round Button Click\nLoading course Skill Test\nEnd Round Button Click\n"
+                           "Selected Course: yorkgc_gsp\nLoading course York Golf Club\n"):
+        s.apply(ev)
+    assert s.mode == "course" and not s.skill_test
+
+
 def test_the_course_folder_is_the_loaded_course_files():
     s = GsproState()
     york = "Loading Course file C:\\GSproV1\\Courses/yorkgc_gsp/yorkgc_gsp.gkd\n"
@@ -406,6 +437,24 @@ def test_follower_learns_from_the_backlog_that_gspro_is_on_the_range(tmp_path):
     f._prime()
     assert f.state.mode == "range" and f._offset == path.stat().st_size
     assert f.state.round_ends == 0   # the backlog's history isn't replayed, only where GSPro is now
+
+
+def test_follower_learns_from_the_backlog_that_gspro_is_in_a_skill_test(tmp_path):
+    path = tmp_path / "output_log.txt"
+    path.write_text("Loading course Skill Test\nEnd Round Button Click\nSelect Custom Round - Index: 19\n"
+                    "Selected Course: whispering_pines_gsp\nLoading course Whispering Pines\n"
+                    "PlayLevelLoaded - Is Custom Round\n")
+    f = GsproLogFollower(str(path))
+    f._prime()
+    assert f.state.mode == "course" and f.state.skill_test and f.state.custom_round
+    # Started mid-load (its course selected, its file not yet logged): the file line keeps it a Skill Test.
+    path.write_text("Loading course Skill Test\nEnd Round Button Click\nSelect Custom Round - Index: 19\n"
+                    "Selected Course: whispering_pines_gsp\n")
+    f = GsproLogFollower(str(path))
+    f._prime()
+    for ev in parse_events("Loading Course file C:\\GSproV1\\Courses/whispering_pines_gsp/whispering_pines_gsp.gkd\n"):
+        f.state.apply(ev)
+    assert f.state.skill_test
 
 
 def test_follower_learns_from_the_backlog_whether_play_has_begun(tmp_path):
