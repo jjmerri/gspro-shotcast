@@ -70,13 +70,17 @@ def test_paths_into_the_old_folder_are_pointed_at_the_new_one_however_theyre_wri
             'b: "c:\\\\users\\\\al\\\\appdata\\\\local\\\\shotcast\\\\videos"\n'
             "c: C:/Users/Al/AppData/Local/Shotcast/live\n"
             "d: C:\\Users\\Al\\AppData\\Local\\Shotcast\n"
-            "e: C:\\Users\\Al\\AppData\\Local\\Shotcast2\\x\n")
+            "e: C:\\Users\\Al\\AppData\\Local\\Shotcast2\\x\n"
+        "f: C:\\Users\\Al\\AppData\\Local\\Shotcast Archive\\season.db\n"
+        "g: C:\\Users\\Al\\AppData\\Local\\Shotcast  # my folder\n")
     assert appdir.repoint(text, old, new) == (
         "a: C:\\Users\\Al\\AppData\\Local\\RoundLocker\\obs\\obs64.exe\n"
         'b: "C:\\\\Users\\\\Al\\\\AppData\\\\Local\\\\RoundLocker\\\\videos"\n'
         "c: C:/Users/Al/AppData/Local/RoundLocker/live\n"
         "d: C:\\Users\\Al\\AppData\\Local\\RoundLocker\n"
-        "e: C:\\Users\\Al\\AppData\\Local\\Shotcast2\\x\n")
+        "e: C:\\Users\\Al\\AppData\\Local\\Shotcast2\\x\n"
+        "f: C:\\Users\\Al\\AppData\\Local\\Shotcast Archive\\season.db\n"
+        "g: C:\\Users\\Al\\AppData\\Local\\RoundLocker  # my folder\n")
 
 
 def _old_obs(home: Path, playlist: Path) -> Path:
@@ -119,6 +123,15 @@ def test_obs_left_on_another_profile_stays_on_it(tmp_path):
     assert (basic["Profile"], basic["ProfileDir"], basic["SceneCollection"]) == ("Mine", "Mine", "RoundLocker")
 
 
+def test_obs_with_both_names_already_stays_on_the_one_chosen(tmp_path):
+    cfg = _old_obs(tmp_path, tmp_path / "x.m3u8")
+    obs_setup._ini(cfg / "basic" / "profiles" / "RoundLocker" / "basic.ini", {"General": {"Name": "RoundLocker"}})
+    (cfg / "basic" / "scenes" / "RoundLocker.json").write_text(json.dumps({"name": "RoundLocker", "sources": []}))
+    obs_setup.rename(tmp_path)
+    assert (cfg / "basic" / "profiles" / "Shotcast").is_dir() and (cfg / "basic" / "scenes" / "Shotcast.json").exists()
+    assert set(dict(_ini(cfg / "user.ini")["Basic"]).values()) == {"Shotcast"}
+
+
 def test_the_trays_first_start_moves_everything_over(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.setattr(cloud, "root_base", lambda: tmp_path)
@@ -137,6 +150,22 @@ def test_the_trays_first_start_moves_everything_over(tmp_path, monkeypatch):
     assert _ini(cfg / "basic" / "profiles" / "RoundLocker" / "basic.ini")["AdvOut"]["FFURL"] == str(
         new / "live" / "stream.m3u8")
     assert any("Moved" in n for n in appdir.notes) and any("OBS" in n for n in appdir.notes)
+
+
+def test_paths_left_pointing_into_the_old_folder_are_fixed_at_a_later_start(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(cloud, "root_base", lambda: tmp_path)
+    old, new = tmp_path / "Shotcast", tmp_path / "RoundLocker"
+    old.mkdir()
+    (old / "config.yaml").write_text(f"log_dir: {old}/logs\n")
+    monkeypatch.setattr(tray, "_repoint", lambda *a: None)   # (stopped right after the move)
+    tray.migrate()
+    assert (new / "config.yaml").read_text() == f"log_dir: {old}/logs\n"
+    monkeypatch.undo()
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(cloud, "root_base", lambda: tmp_path)
+    tray.migrate()
+    assert (new / "config.yaml").read_text() == f"log_dir: {new}/logs\n"
 
 
 def test_a_home_inside_the_old_folder_keeps_it_where_it_is(tmp_path, monkeypatch):
@@ -187,3 +216,14 @@ def test_start_with_windows_moves_to_the_new_name_with_its_command(monkeypatch, 
                                      "QueryValueEx", "SetValueEx", "DeleteValue")}))
     assert tray.migrate_run_value() == ("Shotcast" in before)
     assert reg.values == after
+
+
+def test_start_with_windows_follows_its_home_into_the_moved_folder(monkeypatch):
+    old, new = Path(r"C:\Users\Al\AppData\Local\Shotcast"), Path(r"C:\Users\Al\AppData\Local\RoundLocker")
+    reg = _Registry({"Shotcast": (f'"C:\\py\\pythonw.exe" -m commentator tray --home "{old}\\mine"', 1)})
+    monkeypatch.setitem(sys.modules, "winreg", types.SimpleNamespace(**{
+        k: getattr(reg, k) for k in ("HKEY_CURRENT_USER", "KEY_QUERY_VALUE", "KEY_SET_VALUE", "REG_SZ", "OpenKey",
+                                     "QueryValueEx", "SetValueEx", "DeleteValue")}))
+    assert tray.migrate_run_value((old, new))
+    assert reg.values == {"RoundLocker": (f'"C:\\py\\pythonw.exe" -m commentator tray --home "{new}\\mine"', 1)}
+    assert not tray.migrate_run_value((old, new))   # (done)

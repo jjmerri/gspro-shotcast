@@ -42,6 +42,7 @@ def migrate(base: str | Path) -> tuple[Path, Path] | None:
         try:
             new.rmdir()   # (only an empty one)
         except OSError:
+            notes.append(f"Both {old} and {new} have files in them: using {new}, and leaving {old} as it is")
             return None
     try:
         os.rename(old, new)
@@ -61,12 +62,14 @@ def env(name: str, default: str | None = None) -> str | None:
 
 
 def repoint(text: str, old: Path, new: Path) -> str:
-    """`text` (a config file) with paths into the old folder pointed at the new one: as written with
-    backslashes, doubled backslashes (a quoted YAML string) or forward slashes."""
+    """`text` (a config file, a command line) with paths into the old folder pointed at the new one:
+    as written with backslashes, doubled backslashes (a quoted YAML string) or forward slashes. The
+    folder's name must end there: at a separator, a quote, or the line's end or comment (not a
+    space, which a sibling folder's name can go on with: "Shotcast Archive")."""
     def spelt(p: Path, sep: str) -> str:
         return str(p).replace("\\", "/").replace("/", sep)
 
     for sep in ("\\\\", "\\", "/"):
-        text = re.sub(re.escape(spelt(old, sep)) + r"(?=[\\/'\"\s]|$)", lambda _m, to=spelt(new, sep): to, text,
+        text = re.sub(re.escape(spelt(old, sep)) + r"(?=[\\/'\"]|[ \t]*(?:#|$))", lambda _m, to=spelt(new, sep): to, text,
                       flags=re.IGNORECASE | re.MULTILINE)
     return text

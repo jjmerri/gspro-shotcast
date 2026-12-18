@@ -186,9 +186,12 @@ def rename(home: str | Path) -> bool:
     if user.exists():
         read = _read_ini(user)
         basic = dict(read.items("Basic")) if read.has_section("Basic") else {}
-        there = {"Profile": profiles / NAME, "ProfileDir": profiles / NAME,
-                 "SceneCollection": scenes / f"{NAME}.json", "SceneCollectionFile": scenes / f"{NAME}.json"}
-        fix = {k: NAME for k, path in there.items() if basic.get(k) == OLD_NAME and path.exists()}
+        # (Only where the old one's gone: with both there, the user's choice of the old one stands.)
+        there = {"Profile": (profiles / NAME, profiles / OLD_NAME), "ProfileDir": (profiles / NAME, profiles / OLD_NAME),
+                 "SceneCollection": (scenes / f"{NAME}.json", scenes / f"{OLD_NAME}.json"),
+                 "SceneCollectionFile": (scenes / f"{NAME}.json", scenes / f"{OLD_NAME}.json")}
+        fix = {k: NAME for k, (path, was) in there.items()
+               if basic.get(k) == OLD_NAME and path.exists() and not was.exists()}
         if fix:
             _ini(user, {"Basic": fix})
             changed = True

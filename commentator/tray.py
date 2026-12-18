@@ -123,22 +123,34 @@ def set_starts_with_windows(on: bool, home: Path | None = None) -> None:
                 pass
 
 
-def migrate_run_value() -> bool:
-    """The Run value from before the rename ("Shotcast") as this name's, its command kept: whether it
-    moved."""
+def migrate_run_value(moved: tuple[Path, Path] | None = None) -> bool:
+    """The Run value from before the rename ("Shotcast") as this name's, its command kept, and with
+    `moved` (the old folder, the new one, once the folder's moved) a --home into the old folder
+    pointed at the new one: whether it changed."""
     import winreg
 
+    changed = False
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as key:
         try:
             command, kind = winreg.QueryValueEx(key, OLD_APP)
         except FileNotFoundError:
-            return False
-        try:
-            winreg.QueryValueEx(key, APP)   # (set already: that one's kept)
-        except FileNotFoundError:
-            winreg.SetValueEx(key, APP, 0, kind, command)
-        winreg.DeleteValue(key, OLD_APP)
-    return True
+            pass
+        else:
+            try:
+                winreg.QueryValueEx(key, APP)   # (set already: that one's kept)
+            except FileNotFoundError:
+                winreg.SetValueEx(key, APP, 0, kind, command)
+            winreg.DeleteValue(key, OLD_APP)
+            changed = True
+        if moved:
+            try:
+                command, kind = winreg.QueryValueEx(key, APP)
+            except FileNotFoundError:
+                return changed
+            if isinstance(command, str) and (fixed := appdir.repoint(command, *moved)) != command:
+                winreg.SetValueEx(key, APP, 0, kind, fixed)
+                changed = True
+    return changed
 
 
 def migrate(home: str | Path | None = None) -> None:
@@ -158,8 +170,13 @@ def migrate(home: str | Path | None = None) -> None:
         old = (Path(base) / OLD_APP).resolve()
         if given is not None and inside(given, old):
             continue   # (a --home inside the old folder: it stays where it is)
-        if (moved := appdir.migrate(base)) and base == home_base():
-            _repoint(*moved)
+        appdir.migrate(base)
+    # Once moved (now, or at an earlier start whose repointing didn't finish), the paths written into
+    # the old folder are pointed at the new one, at every start: each only changes what still points there.
+    old, new = home_base() / OLD_APP, home_base() / APP
+    moved = (old, new) if new.is_dir() and not old.exists() else None
+    if moved:
+        _repoint(old, new, given)
     obs_home = given or default_home()
     try:
         running = os.name == "nt" and obs_setup.installed(obs_home) and live_stream.obs_running()
@@ -173,34 +190,35 @@ def migrate(home: str | Path | None = None) -> None:
             appdir.notes.append(f"Couldn't rename OBS's profile and scene collection yet ({e})")
     if os.name == "nt":
         try:
-            if migrate_run_value():
+            if migrate_run_value(moved):
                 appdir.notes.append(f"Start with Windows now starts {APP}")
         except OSError as e:
             appdir.notes.append(f"Couldn't rename the Start with Windows entry yet ({e})")
 
 
-def _repoint(old: Path, new: Path) -> None:
+def _repoint(old: Path, new: Path, home: Path | None = None) -> None:
     """After the folder's moved: config.yaml's and OBS's stream output's paths into it, pointed at
-    its new place."""
+    its new place (in the new folder, and in a --home elsewhere)."""
     from . import obs_setup
 
-    config = new / "config.yaml"
-    try:
-        text = config.read_text(encoding="utf-8")
-        if (fixed := appdir.repoint(text, old, new)) != text:
-            tmp = config.with_name(config.name + ".saving")
-            tmp.write_text(fixed, encoding="utf-8")
-            os.replace(tmp, config)
-            appdir.notes.append(f"Pointed config.yaml's paths into {old} at {new}")
-    except FileNotFoundError:
-        pass
-    except OSError as e:
-        appdir.notes.append(f"Couldn't point config.yaml's paths at {new} ({e})")
-    try:
-        if obs_setup.repoint(new, old, new):
-            appdir.notes.append(f"Pointed OBS's stream output at {new}")
-    except OSError as e:
-        appdir.notes.append(f"Couldn't point OBS's stream output at {new} ({e})")
+    for where in dict.fromkeys(p for p in (new, home) if p is not None):
+        config = where / "config.yaml"
+        try:
+            text = config.read_text(encoding="utf-8")
+            if (fixed := appdir.repoint(text, old, new)) != text:
+                tmp = config.with_name(config.name + ".saving")
+                tmp.write_text(fixed, encoding="utf-8")
+                os.replace(tmp, config)
+                appdir.notes.append(f"Pointed {config}'s paths into {old} at {new}")
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            appdir.notes.append(f"Couldn't point {config}'s paths at {new} ({e})")
+        try:
+            if obs_setup.repoint(where, old, new):
+                appdir.notes.append(f"Pointed {where}'s OBS stream output at {new}")
+        except OSError as e:
+            appdir.notes.append(f"Couldn't point {where}'s OBS stream output at {new} ({e})")
 
 
 SETTINGS_KEY = r"Software\Shotcast"   # (kept from before the rename: the installer's and the menu's settings)
@@ -1738,7 +1756,13 @@ def single_instance() -> bool:
     single_instance.handles, alone = [], True
     for name in (f"Local\\{APP}Tray", f"Local\\{OLD_APP}Tray"):
         single_instance.handles.append(kernel32.CreateMutexW(None, False, name))
-        alone = alone and kernel32.GetLastError() != 183   # ERROR_ALREADY_EXISTS
+        if kernel32.GetLastError() == 183:   # ERROR_ALREADY_EXISTS: another's; this one holds none
+            alone = False
+            for handle in single_instance.handles:
+                if handle:
+                    kernel32.CloseHandle(handle)
+            single_instance.handles = []
+            break
     single_instance.alone = alone
     return alone
 
