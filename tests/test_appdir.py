@@ -9,6 +9,7 @@ from pathlib import Path, PureWindowsPath
 import pytest
 
 from commentator import appdir, cloud, obs_setup, tray
+from commentator.config import load_config
 
 
 def _ini(path: Path) -> configparser.ConfigParser:
@@ -193,6 +194,26 @@ def test_a_home_given_in_the_old_folder_follows_it_once_moved(tmp_path):
     assert appdir.follow(tmp_path / "elsewhere", tmp_path) == tmp_path / "elsewhere"
 
 
+def test_the_old_home_made_again_by_a_stale_path_still_follows_the_moved_one(tmp_path):
+    old, new = tmp_path / "Shotcast", tmp_path / "RoundLocker"
+    new.mkdir()
+    (new / "config.yaml").write_text("x: 1\n")
+    (old / "logs").mkdir(parents=True)   # (a log path still into it)
+    assert appdir.follow(old, tmp_path) == new
+    (old / "config.yaml").write_text("x: 2\n")   # (a home of its own: kept)
+    assert appdir.follow(old, tmp_path) == old
+
+
+def test_a_config_its_move_couldnt_save_is_read_with_its_paths_moved(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "elsewhere"))
+    old, new = tmp_path / "Shotcast", tmp_path / "RoundLocker"
+    new.mkdir()
+    (new / "config.yaml").write_text(f"db_path: '{old / 'season.db'}'\n")
+    assert load_config(new / "config.yaml").db_path == str(old / "season.db")   # (no move under way)
+    (new / appdir.MOVED_MARK).write_text(str(old))
+    assert load_config(new / "config.yaml").db_path == str(new / "season.db")
+
+
 def test_a_home_inside_the_old_folder_keeps_it_where_it_is(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.setattr(cloud, "root_base", lambda: tmp_path)
@@ -259,6 +280,21 @@ def test_start_with_windows_turned_off_in_windows_stays_off(monkeypatch):
     assert reg.approved == {"RoundLocker": (b"\x03" + bytes(11), 3), "Other": (b"\x02", 3)}
 
 
+def test_start_with_windows_turned_off_stays_off_if_its_move_stops_halfway(monkeypatch):
+    reg = _Registry({"Shotcast": ("cmd", 1)}, {"Shotcast": (b"\x03" + bytes(11), 3)})
+
+    def fail(key, name, _, kind, value):
+        if name == "RoundLocker" and key.values is reg.values:
+            raise OSError("can't write")
+        key.values[name] = (value, kind)
+    monkeypatch.setitem(sys.modules, "winreg", types.SimpleNamespace(**{
+        k: getattr(reg, k) for k in ("HKEY_CURRENT_USER", "KEY_QUERY_VALUE", "KEY_SET_VALUE", "REG_SZ", "OpenKey",
+                                     "QueryValueEx", "DeleteValue")}, SetValueEx=fail))
+    with pytest.raises(OSError):
+        tray.migrate_run_value()
+    assert reg.values == {"Shotcast": ("cmd", 1)} and reg.approved["Shotcast"] == (b"\x03" + bytes(11), 3)
+
+
 def test_start_with_windows_follows_its_home_into_the_moved_folder(monkeypatch):
     old, new = Path(r"C:\Users\Al\AppData\Local\Shotcast"), Path(r"C:\Users\Al\AppData\Local\RoundLocker")
     reg = _Registry({"Shotcast": (f'"C:\\py\\pythonw.exe" -m commentator tray --home "{old}\\mine"', 1)})
@@ -274,8 +310,8 @@ class _Keys:
     """HKCU as a dict of keys (each a dict of name -> (value, kind)), for the settings key's move."""
     HKEY_CURRENT_USER, KEY_READ, REG_SZ, REG_DWORD = 1, 2, 1, 4
 
-    def __init__(self, keys):
-        self.keys = keys
+    def __init__(self, keys, fail_at=None):
+        self.keys, self.fail_at = keys, fail_at
 
     def _key(self, sub, values):
         class Key(dict):
@@ -298,8 +334,10 @@ class _Keys:
 
     def EnumValue(self, key, i):
         items = list(key.values.items())
-        if i >= len(items):
-            raise OSError(259, "No more data is available")
+        if i == self.fail_at or i >= len(items):
+            e = OSError(22, "Access denied" if i == self.fail_at else "No more data is available")
+            e.winerror = 5 if i == self.fail_at else 259
+            raise e
         name, (value, kind) = items[i]
         return name, value, kind
 
@@ -331,3 +369,13 @@ def test_the_settings_move_to_the_new_key_without_overwriting_what_the_installer
     assert not tray.migrate_settings()   # (done)
     tray.set_checks_for_updates(True)
     assert tray.checks_for_updates() and r"Software\Shotcast" not in reg.keys
+
+
+def test_settings_that_cant_all_be_read_stay_in_the_old_key(monkeypatch):
+    reg = _Keys({r"Software\Shotcast": {"CheckForUpdates": (0, 4), "InstallUpdates": (0, 4)}}, fail_at=1)
+    monkeypatch.setitem(sys.modules, "winreg", reg)
+    with pytest.raises(OSError):
+        tray.migrate_settings()
+    assert r"Software\Shotcast" in reg.keys and not tray.installs_updates()   # (read from there till then)
+    reg.fail_at = None
+    assert tray.migrate_settings() and not tray.installs_updates() and r"Software\Shotcast" not in reg.keys

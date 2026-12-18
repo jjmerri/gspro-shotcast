@@ -143,6 +143,7 @@ def migrate_run_value(moved: tuple[Path, Path] | None = None) -> bool:
                 _carry_approval(winreg)
                 winreg.SetValueEx(key, APP, 0, kind, command)
             winreg.DeleteValue(key, OLD_APP)
+            _carry_approval(winreg, drop=True)   # (only once the old value's gone: it stays off till then)
             changed = True
         if moved:
             try:
@@ -155,8 +156,9 @@ def migrate_run_value(moved: tuple[Path, Path] | None = None) -> bool:
     return changed
 
 
-def _carry_approval(winreg) -> None:
-    """Windows' Startup apps switch for the old Run value (one turned off there stays off) onto the new one's name."""
+def _carry_approval(winreg, drop: bool = False) -> None:
+    """Windows' Startup apps switch for the old Run value (one turned off there stays off) copied onto the
+    new one's name; with `drop`, the old one deleted instead."""
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, APPROVED_KEY, 0,
                             winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as key:
@@ -164,8 +166,10 @@ def _carry_approval(winreg) -> None:
                 state, kind = winreg.QueryValueEx(key, OLD_APP)
             except FileNotFoundError:
                 return
-            winreg.SetValueEx(key, APP, 0, kind, state)
-            winreg.DeleteValue(key, OLD_APP)
+            if drop:
+                winreg.DeleteValue(key, OLD_APP)
+            else:
+                winreg.SetValueEx(key, APP, 0, kind, state)
     except FileNotFoundError:
         pass
 
@@ -288,8 +292,10 @@ def migrate_settings() -> bool:
         while True:
             try:
                 name, value, kind = winreg.EnumValue(old, i)
-            except OSError:
-                break
+            except OSError as e:
+                if getattr(e, "winerror", None) == 259:   # (ERROR_NO_MORE_ITEMS: all copied)
+                    break
+                raise   # (any other: the old key's kept, and read from, till a start that can)
             i += 1
             try:
                 winreg.QueryValueEx(new, name)

@@ -1197,5 +1197,8 @@ class Config(BaseModel):
 
 
 def load_config(path: str | Path) -> Config:
+    from . import appdir
+
     with open(path, encoding="utf-8-sig") as f:  # tolerate a Windows byte-order mark
-        return Config.model_validate(yaml.safe_load(f) or {})
+        text = appdir.unmoved(f.read(), Path(path))
+    return Config.model_validate(yaml.safe_load(text) or {})

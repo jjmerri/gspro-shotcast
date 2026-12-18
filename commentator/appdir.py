@@ -67,9 +67,23 @@ def follow(path: str | Path, base: str | Path) -> Path:
         rest = path.resolve().relative_to(old.resolve())
     except ValueError:
         return path
-    if path.exists() or not (new / rest).exists():
+    if not (new / rest).exists():
         return path
+    if path.exists() and ((path / "config.yaml").exists() or not (new / rest / "config.yaml").exists()):
+        return path   # (one made again since, by a path still into it, has no config.yaml: that's followed)
     return new / rest
+
+
+def unmoved(text: str, config: Path) -> str:
+    """A config file's `text` with paths into a moved folder whose own paths aren't all repointed yet
+    (MOVED_MARK in it: config.yaml couldn't be saved, say) pointed at the new one as it's read, so
+    nothing writes into the old place meanwhile (a season database begun afresh there, say)."""
+    config = Path(config).resolve()
+    local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    for new in dict.fromkeys([*config.parents, local / NAME]):
+        if new.name == NAME and (new / MOVED_MARK).exists():
+            text = repoint(text, new.parent / OLD_NAME, new)
+    return text
 
 
 def env(name: str, default: str | None = None) -> str | None:
