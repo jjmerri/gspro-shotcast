@@ -144,6 +144,9 @@ def test_obs_renames_are_put_back_when_user_ini_cant_follow(tmp_path, monkeypatc
         obs_setup.rename(tmp_path)
     assert (cfg / "basic" / "profiles" / "Shotcast").is_dir() and not (cfg / "basic" / "profiles" / "RoundLocker").exists()
     assert sorted(p.name for p in (cfg / "basic" / "scenes").iterdir()) == ["Shotcast.json", "Shotcast.json.bak"]
+    assert _ini(cfg / "basic" / "profiles" / "Shotcast" / "basic.ini")["General"]["Name"] == "Shotcast"
+    for name in ("Shotcast.json", "Shotcast.json.bak"):
+        assert json.loads((cfg / "basic" / "scenes" / name).read_text())["name"] == "Shotcast"
 
 
 def test_obs_left_on_another_profile_stays_on_it(tmp_path):

@@ -166,6 +166,7 @@ def rename(home: str | Path) -> bool:
     profiles, scenes = cfg / "basic" / "profiles", cfg / "basic" / "scenes"
     changed = False
     renamed: list[tuple[Path, Path]] = []   # (undone if a later step fails: OBS would make the old ones again)
+    rewritten: dict[Path, bytes] = {}   # (each file whose name inside was changed, as it was)
     try:
         if (profiles / OLD_NAME).is_dir() and not (profiles / NAME).exists():
             os.rename(profiles / OLD_NAME, profiles / NAME)
@@ -173,6 +174,7 @@ def rename(home: str | Path) -> bool:
             changed = True
         ini = profiles / NAME / "basic.ini"
         if ini.exists() and _read_ini(ini).get("General", "Name", fallback=None) == OLD_NAME:
+            rewritten[ini] = ini.read_bytes()
             _ini(ini, {"General": {"Name": NAME}})
             changed = True
         for old in sorted(scenes.glob(OLD_NAME + ".json*")) if scenes.is_dir() else ():
@@ -187,6 +189,7 @@ def rename(home: str | Path) -> bool:
                 data = None
             if isinstance(data, dict) and data.get("name") == OLD_NAME:
                 data["name"] = NAME
+                rewritten[old] = old.read_bytes()
                 tmp = old.with_name(old.name + ".saving")
                 tmp.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
                 os.replace(tmp, old)
@@ -195,11 +198,21 @@ def rename(home: str | Path) -> bool:
             changed = True
         changed = _select(cfg, profiles, scenes) or changed
     except (OSError, ValueError, configparser.Error):
+        back: set[Path] = set()
         for old, new in reversed(renamed):
             try:
                 os.rename(new, old)
+                back.add(old)
             except OSError:
                 log.exception("Couldn't put OBS's %s back as %s", new, old)
+        for path, was in rewritten.items():
+            if path.parent == profiles / NAME and profiles / OLD_NAME in back:
+                path = profiles / OLD_NAME / path.name
+            try:
+                if path.exists():
+                    path.write_bytes(was)
+            except OSError:
+                log.exception("Couldn't put OBS's %s back as it was", path)
         raise
     return changed
 
