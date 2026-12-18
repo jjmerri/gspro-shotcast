@@ -356,9 +356,10 @@ def health_issues(log_dir: str | Path, name: str = "health.json") -> list[tuple[
     return sorted(issues, key=lambda i: i[0] != "fail")
 
 
-# A booth's command line: `python -m commentator run`, or pip's launcher (`python ...\shotcast.exe run`),
-# either with options (-c file, -v) before `run` (the word itself, not a file named run.yaml).
-BOOTH_COMMAND = r"(commentator.* |shotcast(\.exe)?.?(\s+-\S+(\s+[^-\s]\S*)?)*\s+)run(?=\s|$)"
+# A booth's command line: `python -m commentator run`, or pip's launcher (`python ...\roundlocker.exe run`,
+# or shotcast.exe, its name before the rename), either with options (-c file, -v) before `run` (the
+# word itself, not a file named run.yaml).
+BOOTH_COMMAND = r"(commentator.* |(roundlocker|shotcast)(\.exe)?.?(\s+-\S+(\s+[^-\s]\S*)?)*\s+)run(?=\s|$)"
 
 
 def other_booths() -> list[int]:

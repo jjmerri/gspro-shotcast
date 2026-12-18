@@ -770,6 +770,8 @@ def test_a_booth_started_outside_the_tray_is_seen_when_asked(monkeypatch):
 @pytest.mark.parametrize("line, booth", [
     (r'"C:\Py\python.exe" -m commentator run --config config.yaml', True),
     (r'"C:\Py\python.exe" "C:\Py\Scripts\shotcast.exe" run', True),
+    (r'"C:\Py\python.exe" "C:\Py\Scripts\roundlocker.exe" -v run', True),
+    (r'C:\Py\python.exe C:\Py\Scripts\roundlocker run', True),
     (r'C:\Py\python.exe C:\Py\Scripts\shotcast run', True),
     (r'"C:\Py\python.exe" "C:\Py\Scripts\shotcast.exe" -c other.yaml run', True),
     (r'"C:\Py\python.exe" "C:\Py\Scripts\shotcast.exe" -v run', True),

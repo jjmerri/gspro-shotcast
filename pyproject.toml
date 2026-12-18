@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "gspro-shotcast"
+name = "roundlocker"
 version = "0.1.0"
 description = "Shot tracking, stats and an AI broadcast booth for GSPro simulator golf"
 requires-python = ">=3.12"
@@ -42,12 +42,13 @@ publish = ["boto3", "imageio-ffmpeg>=0.5"]
 live = ["websocket-client>=1.7"]
 # Importing the league's yearly spreadsheets.
 league = ["openpyxl>=3.1"]
-# The Windows app's tray icon (`shotcast tray`).
+# The Windows app's tray icon (`roundlocker tray`).
 tray = ["pystray>=0.19"]
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "pytest-xdist>=3"]
 
 [project.scripts]
-shotcast = "commentator.__main__:main"
+roundlocker = "commentator.__main__:main"
+shotcast = "commentator.__main__:main"   # (its name before the rename)
 
 [tool.setuptools.packages.find]
 # roundlocker_scoring (scoring/: the league scoring rules, shared with Shotcast Cloud) ships inside the app.

@@ -26,6 +26,18 @@ def test_release_needs_an_installer_and_its_hash():
     assert updater.pick({**data, "prerelease": True}) is None
 
 
+def test_a_release_s_roundlocker_installer_comes_before_its_shotcast_copy(tmp_path):
+    asset = lambda name: {"name": name, "browser_download_url": f"https://x/{name}"}  # noqa: E731
+    names = ["Shotcast-Setup-0.3.0.exe", "Shotcast-Setup-0.3.0.exe.sha256",
+             "RoundLocker-Setup-0.3.0.exe", "RoundLocker-Setup-0.3.0.exe.sha256"]
+    got = updater.pick({"tag_name": "v0.3.0", "assets": [asset(n) for n in names]})
+    assert (got.version, got.name) == ("0.3.0", "RoundLocker-Setup-0.3.0.exe")
+    # Downloads under either name count; the newest wins.
+    for name in ("Shotcast-Setup-0.2.0.exe", "RoundLocker-Setup-0.3.0.exe", "Other-Setup-9.0.exe"):
+        (tmp_path / name).write_text("")
+    assert updater.downloaded(tmp_path, "0.1.0") == ("0.3.0", tmp_path / "RoundLocker-Setup-0.3.0.exe")
+
+
 class _Http:
     def __init__(self, body: bytes, published: str):
         self.body, self.published = body, published
@@ -53,6 +65,10 @@ def test_download_keeps_only_a_file_matching_its_hash(tmp_path):
     good = b"installer"
     out = updater.download(release, tmp_path, _Http(good, hashlib.sha256(good).hexdigest() + "  x.exe\n"))
     assert out.read_bytes() == good
+    (tmp_path / "Shotcast-Setup-0.1.0.exe").write_text("")   # an older download, before the rename
+    out = updater.download(updater.Release("0.2.0", "u", "u.sha256", "RoundLocker-Setup-0.2.0.exe", ""),
+                           tmp_path, _Http(good, hashlib.sha256(good).hexdigest()))
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["RoundLocker-Setup-0.2.0.exe"]
     out.unlink()
     with pytest.raises(RuntimeError):
         updater.download(release, tmp_path, _Http(b"tampered", hashlib.sha256(good).hexdigest()))
