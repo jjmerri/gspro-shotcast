@@ -171,6 +171,11 @@ def migrate(home: str | Path | None = None) -> None:
         if given is not None and inside(given, old):
             continue   # (a --home inside the old folder: it stays where it is)
         appdir.migrate(base)
+    obs_home = given or default_home()
+    try:
+        running = os.name == "nt" and obs_setup.installed(obs_home) and live_stream.obs_running()
+    except OSError:
+        running = True
     # Once moved (now, or at an earlier start whose repointing didn't finish: appdir.MOVED_MARK till it
     # has), the paths written into the old folder are pointed at the new one: each only changes what still
     # points there, and a stale path that made the old folder again doesn't stop it.
@@ -179,15 +184,10 @@ def migrate(home: str | Path | None = None) -> None:
         old, new = Path(base) / OLD_APP, Path(base) / APP
         mark = new / appdir.MOVED_MARK
         if new.is_dir() and (mark.exists() or not old.exists()):
-            done = _repoint(old, new, given) and done
+            done = _repoint(old, new, given, obs=not running) and done
     old, new = home_base() / OLD_APP, home_base() / APP
     mark = new / appdir.MOVED_MARK
     moved = (old, new) if new.is_dir() and (mark.exists() or not old.exists()) else None
-    obs_home = given or default_home()
-    try:
-        running = os.name == "nt" and obs_setup.installed(obs_home) and live_stream.obs_running()
-    except OSError:
-        running = True
     if not running:   # (OBS writes its own settings over these when it exits)
         try:
             if obs_setup.rename(obs_home):
@@ -209,9 +209,10 @@ def migrate(home: str | Path | None = None) -> None:
                 pass
 
 
-def _repoint(old: Path, new: Path, home: Path | None = None) -> bool:
+def _repoint(old: Path, new: Path, home: Path | None = None, obs: bool = True) -> bool:
     """After the folder's moved: config.yaml's and OBS's stream output's paths into it, pointed at
-    its new place (in the new folder, its cloud profiles, and a --home elsewhere). Whether it all could be."""
+    its new place (in the new folder, its cloud profiles, and a --home elsewhere; OBS's only with `obs`,
+    as it isn't running). Whether it all could be."""
     from . import obs_setup
 
     ok = True
@@ -233,6 +234,9 @@ def _repoint(old: Path, new: Path, home: Path | None = None) -> bool:
             appdir.notes.append(f"Couldn't point {config}'s paths at {new} ({e})")
         if where not in homes:
             continue   # (a cloud profile: OBS is the self-hosted home's)
+        if not obs:
+            ok = False   # (OBS writes its own settings over these when it exits: next start)
+            continue
         try:
             if obs_setup.repoint(where, old, new):
                 appdir.notes.append(f"Pointed {where}'s OBS stream output at {new}")

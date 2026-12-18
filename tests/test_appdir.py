@@ -160,7 +160,7 @@ def test_paths_left_pointing_into_the_old_folder_are_fixed_at_a_later_start(tmp_
     (old / "config.yaml").write_text(f"log_dir: {old}/logs\n")
     (old / "cloud" / "bay-1").mkdir(parents=True)
     (old / "cloud" / "bay-1" / "config.yaml").write_text(f"live:\n  dir: {old}/obs/out\n")
-    monkeypatch.setattr(tray, "_repoint", lambda *a: False)   # (stopped right after the move)
+    monkeypatch.setattr(tray, "_repoint", lambda *a, **k: False)   # (stopped right after the move)
     tray.migrate()
     assert (new / "config.yaml").read_text() == f"log_dir: {old}/logs\n"
     (old / "logs").mkdir(parents=True)   # (made again meanwhile by the stale path)
@@ -173,6 +173,14 @@ def test_paths_left_pointing_into_the_old_folder_are_fixed_at_a_later_start(tmp_
     assert not (new / appdir.MOVED_MARK).exists()   # (all done)
 
 
+def test_obs_settings_wait_while_obs_is_running(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(obs_setup, "repoint", lambda *a: calls.append(a))
+    (tmp_path / "RoundLocker").mkdir()
+    assert not tray._repoint(tmp_path / "Shotcast", tmp_path / "RoundLocker", obs=False) and not calls
+    assert tray._repoint(tmp_path / "Shotcast", tmp_path / "RoundLocker") and calls
+
+
 def test_a_home_given_in_the_old_folder_follows_it_once_moved(tmp_path):
     old, new = tmp_path / "Shotcast", tmp_path / "RoundLocker"
     (old / "mine").mkdir(parents=True)
@@ -180,6 +188,8 @@ def test_a_home_given_in_the_old_folder_follows_it_once_moved(tmp_path):
     appdir.migrate(tmp_path)
     assert appdir.follow(old / "mine", tmp_path) == new / "mine"
     assert appdir.follow(old / "other", tmp_path) == old / "other"   # (nothing there to follow)
+    (old / "logs").mkdir(parents=True)   # (made again by a stale path)
+    assert appdir.follow(old / "mine", tmp_path) == new / "mine"
     assert appdir.follow(tmp_path / "elsewhere", tmp_path) == tmp_path / "elsewhere"
 
 

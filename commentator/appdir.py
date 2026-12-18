@@ -67,7 +67,7 @@ def follow(path: str | Path, base: str | Path) -> Path:
         rest = path.resolve().relative_to(old.resolve())
     except ValueError:
         return path
-    if path.exists() or old.exists() or not (new / rest).exists():
+    if path.exists() or not (new / rest).exists():
         return path
     return new / rest
 

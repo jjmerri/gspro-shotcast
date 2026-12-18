@@ -1328,10 +1328,12 @@ def main() -> None:
 
     if args.command == "tray" and args.write_icon:
         return cmd_tray(parser, args)
-    if args.command == "tray" and args.home:   # (a --home into the folder from before the rename, once it's moved)
+    if args.command == "tray" and args.home:   # (a --home naming either folder across the rename: see appdir)
         from . import tray
 
-        if (followed := appdir.follow(args.home, tray.home_base())) != Path(args.home):
+        if not args.self_test and Path(args.home).resolve() == (tray.home_base() / tray.APP).resolve():
+            args.home = None   # (the default folder, which is the old one till it's moved: tray.default_home)
+        elif (followed := appdir.follow(args.home, tray.home_base())) != Path(args.home):
             appdir.notes.append(f"{args.home} has moved: using {followed}")
             args.home = str(followed)
     if args.command == "tray" and not args.self_test:
