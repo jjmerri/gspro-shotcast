@@ -158,14 +158,29 @@ def test_paths_left_pointing_into_the_old_folder_are_fixed_at_a_later_start(tmp_
     old, new = tmp_path / "Shotcast", tmp_path / "RoundLocker"
     old.mkdir()
     (old / "config.yaml").write_text(f"log_dir: {old}/logs\n")
-    monkeypatch.setattr(tray, "_repoint", lambda *a: None)   # (stopped right after the move)
+    (old / "cloud" / "bay-1").mkdir(parents=True)
+    (old / "cloud" / "bay-1" / "config.yaml").write_text(f"live:\n  dir: {old}/obs/out\n")
+    monkeypatch.setattr(tray, "_repoint", lambda *a: False)   # (stopped right after the move)
     tray.migrate()
     assert (new / "config.yaml").read_text() == f"log_dir: {old}/logs\n"
+    (old / "logs").mkdir(parents=True)   # (made again meanwhile by the stale path)
     monkeypatch.undo()
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.setattr(cloud, "root_base", lambda: tmp_path)
     tray.migrate()
     assert (new / "config.yaml").read_text() == f"log_dir: {new}/logs\n"
+    assert (new / "cloud" / "bay-1" / "config.yaml").read_text() == f"live:\n  dir: {new}/obs/out\n"
+    assert not (new / appdir.MOVED_MARK).exists()   # (all done)
+
+
+def test_a_home_given_in_the_old_folder_follows_it_once_moved(tmp_path):
+    old, new = tmp_path / "Shotcast", tmp_path / "RoundLocker"
+    (old / "mine").mkdir(parents=True)
+    assert appdir.follow(old / "mine", tmp_path) == old / "mine"   # (not moved yet)
+    appdir.migrate(tmp_path)
+    assert appdir.follow(old / "mine", tmp_path) == new / "mine"
+    assert appdir.follow(old / "other", tmp_path) == old / "other"   # (nothing there to follow)
+    assert appdir.follow(tmp_path / "elsewhere", tmp_path) == tmp_path / "elsewhere"
 
 
 def test_a_home_inside_the_old_folder_keeps_it_where_it_is(tmp_path, monkeypatch):

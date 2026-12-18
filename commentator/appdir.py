@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 NAME = "RoundLocker"
 OLD_NAME = "Shotcast"
 ENV_PREFIX, OLD_ENV_PREFIX = "ROUNDLOCKER_", "SHOTCAST_"
+MOVED_MARK = ".moved-from-shotcast"   # in the new folder from the move till the paths into the old one are all fixed
 notes: list[str] = []   # what `migrate` did, for the tray's log once it has one
 
 
@@ -50,7 +51,25 @@ def migrate(base: str | Path) -> tuple[Path, Path] | None:
         notes.append(f"Couldn't move {old} to {new} ({e}); still using {old}, and trying again next start")
         return None
     notes.append(f"Moved {old} to {new}")
+    try:
+        (new / MOVED_MARK).write_text(str(old), encoding="utf-8")
+    except OSError as e:
+        notes.append(f"Couldn't mark {new} as just moved ({e})")
     return old, new
+
+
+def follow(path: str | Path, base: str | Path) -> Path:
+    """`path` (a --home), or where it's gone if it was inside <base>/Shotcast and that's been moved:
+    so a shortcut or script still giving the old place opens the moved folder, not a new empty one."""
+    path, base = Path(path), Path(base)
+    old, new = base / OLD_NAME, base / NAME
+    try:
+        rest = path.resolve().relative_to(old.resolve())
+    except ValueError:
+        return path
+    if path.exists() or old.exists() or not (new / rest).exists():
+        return path
+    return new / rest
 
 
 def env(name: str, default: str | None = None) -> str | None:

@@ -171,12 +171,18 @@ def migrate(home: str | Path | None = None) -> None:
         if given is not None and inside(given, old):
             continue   # (a --home inside the old folder: it stays where it is)
         appdir.migrate(base)
-    # Once moved (now, or at an earlier start whose repointing didn't finish), the paths written into
-    # the old folder are pointed at the new one, at every start: each only changes what still points there.
+    # Once moved (now, or at an earlier start whose repointing didn't finish: appdir.MOVED_MARK till it
+    # has), the paths written into the old folder are pointed at the new one: each only changes what still
+    # points there, and a stale path that made the old folder again doesn't stop it.
+    done = True
+    for base in dict.fromkeys((home_base(), cloud.root_base())):
+        old, new = Path(base) / OLD_APP, Path(base) / APP
+        mark = new / appdir.MOVED_MARK
+        if new.is_dir() and (mark.exists() or not old.exists()):
+            done = _repoint(old, new, given) and done
     old, new = home_base() / OLD_APP, home_base() / APP
-    moved = (old, new) if new.is_dir() and not old.exists() else None
-    if moved:
-        _repoint(old, new, given)
+    mark = new / appdir.MOVED_MARK
+    moved = (old, new) if new.is_dir() and (mark.exists() or not old.exists()) else None
     obs_home = given or default_home()
     try:
         running = os.name == "nt" and obs_setup.installed(obs_home) and live_stream.obs_running()
@@ -193,15 +199,25 @@ def migrate(home: str | Path | None = None) -> None:
             if migrate_run_value(moved):
                 appdir.notes.append(f"Start with Windows now starts {APP}")
         except OSError as e:
+            done = False
             appdir.notes.append(f"Couldn't rename the Start with Windows entry yet ({e})")
+    if done:
+        for base in dict.fromkeys((home_base(), cloud.root_base())):
+            try:
+                (Path(base) / APP / appdir.MOVED_MARK).unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
-def _repoint(old: Path, new: Path, home: Path | None = None) -> None:
+def _repoint(old: Path, new: Path, home: Path | None = None) -> bool:
     """After the folder's moved: config.yaml's and OBS's stream output's paths into it, pointed at
-    its new place (in the new folder, and in a --home elsewhere)."""
+    its new place (in the new folder, its cloud profiles, and a --home elsewhere). Whether it all could be."""
     from . import obs_setup
 
-    for where in dict.fromkeys(p for p in (new, home) if p is not None):
+    ok = True
+    homes = [p for p in (new, home) if p is not None]
+    profiles = sorted(c.parent for c in (new / "cloud").glob("*/config.yaml"))
+    for where in dict.fromkeys(homes + profiles):
         config = where / "config.yaml"
         try:
             text = config.read_text(encoding="utf-8")
@@ -213,12 +229,17 @@ def _repoint(old: Path, new: Path, home: Path | None = None) -> None:
         except FileNotFoundError:
             pass
         except OSError as e:
+            ok = False
             appdir.notes.append(f"Couldn't point {config}'s paths at {new} ({e})")
+        if where not in homes:
+            continue   # (a cloud profile: OBS is the self-hosted home's)
         try:
             if obs_setup.repoint(where, old, new):
                 appdir.notes.append(f"Pointed {where}'s OBS stream output at {new}")
         except OSError as e:
+            ok = False
             appdir.notes.append(f"Couldn't point {where}'s OBS stream output at {new} ({e})")
+    return ok
 
 
 SETTINGS_KEY = r"Software\Shotcast"   # (kept from before the rename: the installer's and the menu's settings)
