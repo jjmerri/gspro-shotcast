@@ -134,6 +134,18 @@ def test_obs_keeps_the_users_profile_and_scenes_under_the_new_name(tmp_path):
     assert user["General"]["Theme"] == "Mine"
 
 
+def test_obs_renames_are_put_back_when_user_ini_cant_follow(tmp_path, monkeypatch):
+    cfg = _old_obs(tmp_path, tmp_path / "x.m3u8")
+
+    def fails(*_):
+        raise PermissionError("user.ini locked")
+    monkeypatch.setattr(obs_setup, "_select", fails)
+    with pytest.raises(PermissionError):
+        obs_setup.rename(tmp_path)
+    assert (cfg / "basic" / "profiles" / "Shotcast").is_dir() and not (cfg / "basic" / "profiles" / "RoundLocker").exists()
+    assert sorted(p.name for p in (cfg / "basic" / "scenes").iterdir()) == ["Shotcast.json", "Shotcast.json.bak"]
+
+
 def test_obs_left_on_another_profile_stays_on_it(tmp_path):
     cfg = _old_obs(tmp_path, tmp_path / "x.m3u8")
     obs_setup._ini(cfg / "user.ini", {"Basic": {"Profile": "Mine", "ProfileDir": "Mine"}})
@@ -475,3 +487,21 @@ def test_obs_scenes_files_in_the_moved_folder_follow_it_and_a_profile_that_wont_
     assert _ini(cfg / "basic" / "profiles" / "Shotcast" / "basic.ini")["AdvOut"]["FFURL"] == str(new / "live" / "stream.m3u8")
     assert (cfg / "basic" / "profiles" / "Broken" / "basic.ini").read_text() == "no section here\n"
     assert not obs_setup.repoint(tmp_path, old, new)
+
+
+def test_a_season_in_the_old_folder_wins_over_settings_alone_in_the_new(tmp_path):
+    (tmp_path / "Shotcast" / "logs").mkdir(parents=True)
+    (tmp_path / "Shotcast" / "logs" / "season.db").write_text("rounds")
+    (tmp_path / "Shotcast" / "config.yaml").write_text("x: 1\n")
+    (tmp_path / "RoundLocker").mkdir()
+    (tmp_path / "RoundLocker" / "config.yaml").write_text("x: 2\n")
+    assert appdir.migrate(tmp_path) is None and appdir.folder(tmp_path) == tmp_path / "Shotcast"
+
+
+def test_a_path_with_a_yaml_doubled_apostrophe_is_repointed():
+    old = PureWindowsPath(r"C:\Users\O'Brien\AppData\Local\Shotcast")
+    new = PureWindowsPath(r"C:\Users\O'Brien\AppData\Local\RoundLocker")
+    text = "db_path: 'C:\\Users\\O''Brien\\AppData\\Local\\Shotcast\\logs\\season.db'\nlog: \"C:\\\\Users\\\\O'Brien\\\\AppData\\\\Local\\\\Shotcast\"\n"
+    assert appdir.repoint(text, old, new) == (
+        "db_path: 'C:\\Users\\O''Brien\\AppData\\Local\\RoundLocker\\logs\\season.db'\n"
+        "log: \"C:\\\\Users\\\\O'Brien\\\\AppData\\\\Local\\\\RoundLocker\"\n")

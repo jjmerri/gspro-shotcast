@@ -165,8 +165,10 @@ def rename(home: str | Path) -> bool:
     cfg = obs_folder(home) / "config" / "obs-studio"
     profiles, scenes = cfg / "basic" / "profiles", cfg / "basic" / "scenes"
     changed = False
+    renamed: list[tuple[Path, Path]] = []   # (undone if user.ini can't follow: OBS would make the old ones again)
     if (profiles / OLD_NAME).is_dir() and not (profiles / NAME).exists():
         os.rename(profiles / OLD_NAME, profiles / NAME)
+        renamed.append((profiles / OLD_NAME, profiles / NAME))
         changed = True
     ini = profiles / NAME / "basic.ini"
     if ini.exists() and _read_ini(ini).get("General", "Name", fallback=None) == OLD_NAME:
@@ -188,7 +190,23 @@ def rename(home: str | Path) -> bool:
             tmp.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, old)
         os.rename(old, new)
+        renamed.append((old, new))
         changed = True
+    try:
+        changed = _select(cfg, profiles, scenes) or changed
+    except (OSError, ValueError, configparser.Error):
+        for old, new in reversed(renamed):
+            try:
+                os.rename(new, old)
+            except OSError:
+                log.exception("Couldn't put OBS's %s back as %s", new, old)
+        raise
+    return changed
+
+
+def _select(cfg: Path, profiles: Path, scenes: Path) -> bool:
+    """user.ini's choice of profile and scene collection, where it was the old name's, pointed at the
+    renamed ones: whether it changed."""
     user = cfg / "user.ini"
     if user.exists():
         read = _read_ini(user)
@@ -201,8 +219,8 @@ def rename(home: str | Path) -> bool:
                if basic.get(k) == OLD_NAME and path.exists() and not was.exists()}
         if fix:
             _ini(user, {"Basic": fix})
-            changed = True
-    return changed
+            return True
+    return False
 
 
 def repoint(home: str | Path, old: Path, new: Path) -> bool:
