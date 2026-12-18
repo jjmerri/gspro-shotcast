@@ -33,6 +33,7 @@ APP = "RoundLocker"
 OLD_APP = "Shotcast"   # its name before (the Run value, the tray's lock): see migrate
 CHANGELOG_URL = "https://github.com/jjmerri/roundlocker/blob/main/commentator/changelog.md"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"   # (Windows' own on/off for it)
 STATS_PORT = 8765
 PUBLISH_AFTER_EDIT_S = 60.0   # a run of edits on the local page goes up once, this long after the last
 ROUND_STATUS_STALE_S = 4 * ROUND_STATUS_EVERY_S   # older than this: the booth may have stopped
@@ -139,6 +140,7 @@ def migrate_run_value(moved: tuple[Path, Path] | None = None) -> bool:
             try:
                 winreg.QueryValueEx(key, APP)   # (set already: that one's kept)
             except FileNotFoundError:
+                _carry_approval(winreg)
                 winreg.SetValueEx(key, APP, 0, kind, command)
             winreg.DeleteValue(key, OLD_APP)
             changed = True
@@ -151,6 +153,21 @@ def migrate_run_value(moved: tuple[Path, Path] | None = None) -> bool:
                 winreg.SetValueEx(key, APP, 0, kind, fixed)
                 changed = True
     return changed
+
+
+def _carry_approval(winreg) -> None:
+    """Windows' Startup apps switch for the old Run value (one turned off there stays off) onto the new one's name."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, APPROVED_KEY, 0,
+                            winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as key:
+            try:
+                state, kind = winreg.QueryValueEx(key, OLD_APP)
+            except FileNotFoundError:
+                return
+            winreg.SetValueEx(key, APP, 0, kind, state)
+            winreg.DeleteValue(key, OLD_APP)
+    except FileNotFoundError:
+        pass
 
 
 def migrate(home: str | Path | None = None) -> None:

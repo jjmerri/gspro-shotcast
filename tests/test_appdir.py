@@ -204,28 +204,34 @@ def test_a_home_inside_the_old_folder_keeps_it_where_it_is(tmp_path, monkeypatch
 class _Registry:
     HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ = 1, 2, 4, 1
 
-    def __init__(self, values):
-        self.values = values
+    def __init__(self, values, approved=None):
+        self.values, self.approved = values, approved
 
-    def OpenKey(self, *a):
+    def OpenKey(self, root, sub, *a):
+        values = self.values if sub == tray.RUN_KEY else self.approved
+        if values is None:
+            raise FileNotFoundError(sub)
+
         class Key:
             def __enter__(self):
                 return self
 
             def __exit__(self, *a):
                 return False
-        return Key()
+        key = Key()
+        key.values = values
+        return key
 
     def QueryValueEx(self, key, name):
-        if name not in self.values:
+        if name not in key.values:
             raise FileNotFoundError(name)
-        return self.values[name]
+        return key.values[name]
 
     def SetValueEx(self, key, name, _, kind, value):
-        self.values[name] = (value, kind)
+        key.values[name] = (value, kind)
 
     def DeleteValue(self, key, name):
-        del self.values[name]
+        del key.values[name]
 
 
 @pytest.mark.parametrize("before, after", [
@@ -241,6 +247,16 @@ def test_start_with_windows_moves_to_the_new_name_with_its_command(monkeypatch, 
                                      "QueryValueEx", "SetValueEx", "DeleteValue")}))
     assert tray.migrate_run_value() == ("Shotcast" in before)
     assert reg.values == after
+
+
+def test_start_with_windows_turned_off_in_windows_stays_off(monkeypatch):
+    reg = _Registry({"Shotcast": ("cmd", 1)}, {"Shotcast": (b"\x03" + bytes(11), 3), "Other": (b"\x02", 3)})
+    monkeypatch.setitem(sys.modules, "winreg", types.SimpleNamespace(**{
+        k: getattr(reg, k) for k in ("HKEY_CURRENT_USER", "KEY_QUERY_VALUE", "KEY_SET_VALUE", "REG_SZ", "OpenKey",
+                                     "QueryValueEx", "SetValueEx", "DeleteValue")}))
+    assert tray.migrate_run_value()
+    assert reg.values == {"RoundLocker": ("cmd", 1)}
+    assert reg.approved == {"RoundLocker": (b"\x03" + bytes(11), 3), "Other": (b"\x02", 3)}
 
 
 def test_start_with_windows_follows_its_home_into_the_moved_folder(monkeypatch):
