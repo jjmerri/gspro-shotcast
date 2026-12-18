@@ -12,6 +12,13 @@ from commentator import appdir, cloud, obs_setup, tray
 from commentator.config import load_config
 
 
+@pytest.fixture(autouse=True)
+def _no_real_registry(monkeypatch):
+    """An empty HKCU in place of the real one (on Windows, tray.migrate would move the machine's own
+    settings and Run value); a test with its own fake sets it over this."""
+    monkeypatch.setitem(sys.modules, "winreg", _Keys({}))
+
+
 def _ini(path: Path) -> configparser.ConfigParser:
     ini = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
     ini.optionxform = str
@@ -281,6 +288,11 @@ def test_start_with_windows_moves_to_the_new_name_with_its_command(monkeypatch, 
     assert reg.values == after
 
 
+def test_no_run_key_at_all_is_nothing_to_move(monkeypatch):
+    monkeypatch.setitem(sys.modules, "winreg", _Keys({}))
+    assert not tray.migrate_run_value((Path(r"C:\Local\Shotcast"), Path(r"C:\Local\RoundLocker")))
+
+
 def test_start_with_windows_turned_off_in_windows_stays_off(monkeypatch):
     reg = _Registry({"Shotcast": ("cmd", 1)}, {"Shotcast": (b"\x03" + bytes(11), 3), "Other": (b"\x02", 3)})
     monkeypatch.setitem(sys.modules, "winreg", types.SimpleNamespace(**{
@@ -319,7 +331,7 @@ def test_start_with_windows_follows_its_home_into_the_moved_folder(monkeypatch):
 
 class _Keys:
     """HKCU as a dict of keys (each a dict of name -> (value, kind)), for the settings key's move."""
-    HKEY_CURRENT_USER, KEY_READ, REG_SZ, REG_DWORD = 1, 2, 1, 4
+    HKEY_CURRENT_USER, KEY_READ, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ, REG_DWORD = 1, 2, 1, 2, 1, 4
 
     def __init__(self, keys, fail_at=None):
         self.keys, self.fail_at = keys, fail_at

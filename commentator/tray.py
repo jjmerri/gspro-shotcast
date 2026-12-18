@@ -133,7 +133,11 @@ def migrate_run_value(moved: tuple[Path, Path] | None = None) -> bool:
     import winreg
 
     changed = False
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as key:
+    try:
+        run = winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE)
+    except FileNotFoundError:
+        return False   # (no Run key at all: nothing starts with Windows, so nothing to move)
+    with run as key:
         try:
             command, kind = winreg.QueryValueEx(key, OLD_APP)
         except FileNotFoundError:
