@@ -1,6 +1,6 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/wordmark-on-dark.svg">
-  <img alt="Shotcast" src="docs/brand/wordmark-on-light.svg" width="300">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/wordmark-dark.svg">
+  <img alt="RoundLocker" src="docs/brand/wordmark-light.svg" width="360">
 </picture>
 
 # GSPro Shotcast
