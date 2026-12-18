@@ -80,7 +80,8 @@ UPLOAD_LOOK_S = 5.0                  # `cloud upload`: how often it looks again 
 COLLECT_S = 600                      # how long after approving a pairing the API still hands out its first pass
 REFRESH_TIMEOUT_S = 10.0
 STORE_VERSION = 3                    # 3: the API, tenant, device and machine are protected with the tokens
-_ENTROPY = b"shotcast-cloud-device"
+_ENTROPY = b"roundlocker-cloud-device"
+_OLD_ENTROPY = b"shotcast-cloud-device"   # a pass protected before the rename: read, then protected anew
 
 # What a paired booth's config keeps from config.yaml (booth_config, and the profile's seed): capture
 # (the GSPro connection and the screen read), commentary and voice (the personas, their asides'
@@ -428,7 +429,11 @@ def fingerprint() -> str:
             except Exception:   # noqa: BLE001 - one that can't be read: the others (and the salt) still tell
                 parts.append("")
     salt = _kept_hex(FINGERPRINT_SALT, 32, renew_bad=True)
-    return hashlib.sha256("\0".join(["shotcast-fingerprint", salt, *parts]).encode()).hexdigest()
+    # (Its label was "shotcast-fingerprint" before the rename: a PC paired then gives another fingerprint
+    # as it's next paired, so the site takes it for a new PC rather than the one it was. Accepted: it's
+    # sent only as a PC pairs. machine_id and hardware_ids keep their old labels: a stored pairing is
+    # bound to the one, and the cloud's records of a PC to the other.)
+    return hashlib.sha256("\0".join(["roundlocker-fingerprint", salt, *parts]).encode()).hexdigest()
 
 
 _hardware_digests: dict[str, str] = {}
@@ -657,10 +662,10 @@ def _number(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
-def _open_marker(raw: Any, path: Path) -> tuple[dict[str, Any], dict[str, Any], tuple]:
-    """(clear part, tokens, protected binding) of a marker's parsed JSON, the one check of every field
-    for whoever reads it (inspect, TokenStore.read): what comes back needs no checking further on.
-    Else _Bad (why)."""
+def _open_marker(raw: Any, path: Path) -> tuple[dict[str, Any], dict[str, Any], tuple, bool]:
+    """(clear part, tokens, protected binding, whether it was protected with the entropy from before
+    the rename) of a marker's parsed JSON, the one check of every field for whoever reads it (inspect,
+    TokenStore.read): what comes back needs no checking further on. Else _Bad (why)."""
     if not isinstance(raw, dict):
         raise _Bad(f"{path} isn't a pairing")
     if raw.get("v") != STORE_VERSION:
@@ -671,7 +676,8 @@ def _open_marker(raw: Any, path: Path) -> tuple[dict[str, Any], dict[str, Any], 
     for name in ("league_id", "bay_id"):
         _text(clear, name, optional=True)
     try:
-        secret = json.loads(unprotect(raw["secret"]))
+        opened, old = _unprotect(raw["secret"])
+        secret = json.loads(opened)
         tokens, bound, machine = secret["tokens"], secret["bind"], secret["machine"]
         if not (isinstance(bound, list) and len(bound) == 3 and all(isinstance(x, str) and x for x in bound)):
             raise ValueError("no binding")
@@ -692,7 +698,7 @@ def _open_marker(raw: Any, path: Path) -> tuple[dict[str, Any], dict[str, Any], 
                    "pass was issued for)", changed=True)
     if machine != machine_id():
         raise _Bad(f"{path} was paired on another computer", changed=True)
-    return clear, tokens, tuple(bound)
+    return clear, tokens, tuple(bound), old
 
 
 def _verify_profile(home: Path, bound: tuple) -> None:
@@ -753,7 +759,7 @@ def inspect() -> Profile | None:
             raise _Bad(f"{path} can't be read ({e})") from None
         if isinstance(raw, dict):
             clear = {k: v for k, v in raw.items() if k != "secret"}
-        clear, _tokens, bound = _open_marker(raw, path)
+        clear, _tokens, bound, _old = _open_marker(raw, path)
         home = home_for(bound)
         _verify_profile(home, bound)
     except _Bad as e:
@@ -1003,7 +1009,7 @@ def show_fingerprint(fingerprint: str) -> str:
 
 # ---- the token store ------------------------------------------------------------------------
 
-def _dpapi(data: bytes, protect: bool) -> bytes:
+def _dpapi(data: bytes, protect: bool, entropy: bytes = _ENTROPY) -> bytes:
     import ctypes
     from ctypes import wintypes
 
@@ -1023,10 +1029,10 @@ def _dpapi(data: bytes, protect: bool) -> bytes:
         return Blob(len(b), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), buf
 
     src, _keep = blob(data)
-    ent, _keep2 = blob(_ENTROPY)
+    ent, _keep2 = blob(entropy)
     out = Blob()
     UI_FORBIDDEN = 0x1
-    if not fn(ctypes.byref(src), "Shotcast Cloud" if protect else None, ctypes.byref(ent), None, None,
+    if not fn(ctypes.byref(src), "RoundLocker Cloud" if protect else None, ctypes.byref(ent), None, None,
               UI_FORBIDDEN, ctypes.byref(out)):
         raise ctypes.WinError()   # type: ignore[attr-defined]
     try:
@@ -1046,13 +1052,26 @@ def protect(data: bytes) -> str:
 def unprotect(text: str) -> bytes:
     """On Windows only what DPAPI protected for this user is read: never a `plain:` one (development's,
     elsewhere), which anyone could have written."""
+    return _unprotect(text)[0]
+
+
+def _unprotect(text: str) -> tuple[bytes, bool]:
+    """unprotect's, and whether it took the entropy from before the rename (_OLD_ENTROPY): a pass
+    protected then is still read, and protected anew (TokenStore.old) as it's next used."""
     kind, _, body = str(text).partition(":")
     raw = base64.b64decode(body)
     if sys.platform == "win32":
         if kind == "dpapi":
-            return _dpapi(raw, False)
+            try:
+                return _dpapi(raw, False), False
+            except OSError:
+                try:
+                    return _dpapi(raw, False, _OLD_ENTROPY), True
+                except OSError:
+                    pass
+                raise
     elif kind == "plain":
-        return raw
+        return raw, False
     raise CloudError("this PC's RoundLocker Cloud pairing can't be read here; pair it again")
 
 
@@ -1071,6 +1090,7 @@ class TokenStore:
 
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
+        self.old = False   # the last read's pass was protected as before the rename (Cloud.access_token renews it)
 
     def lock(self, timeout: float = 120.0):
         from .locks import file_lock
@@ -1086,7 +1106,7 @@ class TokenStore:
         except (OSError, ValueError) as e:
             raise CloudError(f"couldn't read {self.path} ({e}); pair this PC again") from None
         try:
-            clear, tokens, _bound = _open_marker(raw, self.path)
+            clear, tokens, _bound, self.old = _open_marker(raw, self.path)
         except _Bad as e:
             raise (PairingChanged if e.changed else CloudError)(f"{e}; pair this PC again") from None
         return clear | {"tokens": tokens}
@@ -1276,6 +1296,11 @@ class Cloud:
         is needed even if it hasn't run out (unless another process has already replaced it)."""
         with self.store.lock():
             rec = self._mine()
+            if self.store.old:   # (protected as before the rename: protected anew, its tokens as they are)
+                try:
+                    self.store.write(rec)
+                except OSError:
+                    pass   # (it's still read as it is: tried again next time)
             tok = rec["tokens"]
             if tok["access_token"] != stale and tok["access_exp"] - REFRESH_EARLY_S > self.clock():
                 return tok["access_token"]

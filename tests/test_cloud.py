@@ -1046,6 +1046,44 @@ def test_on_windows_only_a_dpapi_protected_pass_is_read(monkeypatch):
     assert cloud.unprotect("dpapi:" + "eA==") == b"opened:x"
 
 
+def test_a_pass_protected_before_the_rename_is_read_and_protected_anew(api, monkeypatch):
+    import types
+
+    def fake_dpapi(data, protect, entropy=None):   # (DPAPI opens only what was protected with the same entropy)
+        entropy = entropy or cloud._ENTROPY
+        if protect:
+            return entropy + b"|" + data
+        if not data.startswith(entropy + b"|"):
+            raise OSError(13, "The data is invalid")
+        return data[len(entropy) + 1:]
+
+    def entropy_of(store):
+        return base64.b64decode(json.loads(store.path.read_text())["secret"].partition(":")[2]).partition(b"|")[0]
+
+    store = cloud.store()
+    paired(api)
+    rec = store.read()
+    monkeypatch.setattr(cloud, "sys", types.SimpleNamespace(**{**vars(cloud.sys), "platform": "win32"}))
+    monkeypatch.setattr(cloud, "_dpapi", fake_dpapi)
+    new = cloud._ENTROPY
+    monkeypatch.setattr(cloud, "_ENTROPY", cloud._OLD_ENTROPY)
+    store.write(rec)   # (as a PC paired before the rename has it)
+    monkeypatch.setattr(cloud, "_ENTROPY", new)
+    assert entropy_of(store) == b"shotcast-cloud-device"
+    assert cloud.locate().connected and store.read() == rec and store.old
+    c = cloud.Cloud(store, clock=lambda: api.now, sleep=lambda s: None)
+    assert c.access_token() == "a1" and api.n == 1   # (its tokens as they were: no refresh)
+    assert entropy_of(store) == b"roundlocker-cloud-device"
+    assert store.read() == rec and not store.old and cloud.locate().connected
+    json.loads(store.path.read_text())   # (still the whole file)
+    monkeypatch.setattr(cloud, "_OLD_ENTROPY", b"another")
+    store.write(rec)
+    assert store.read() == rec   # (the new entropy's needs no fallback)
+    monkeypatch.setattr(cloud, "_ENTROPY", b"neither")
+    with pytest.raises(cloud.CloudError, match="pair this PC again"):
+        store.read()
+
+
 def test_a_paired_profiles_env_ignores_old_ai_and_voice_keys(api, monkeypatch):
     prof = paired(api)
     prof.env.write_text("OPENAI_API_KEY=mine\nAWS_ACCESS_KEY_ID=AKIA\nAWS_SECRET_ACCESS_KEY=s\nNTFY_TOPIC=t\n"
