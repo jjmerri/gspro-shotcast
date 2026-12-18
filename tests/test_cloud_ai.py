@@ -143,7 +143,7 @@ async def test_first_ticket_and_pass_send_available_hardware(proxy, ai, monkeypa
 async def test_free_taste_update_refusal_reaches_the_tray(proxy, ai):
     from commentator.tray import health_issues
 
-    message = "Update Shotcast to use the free taste"
+    message = "Update RoundLocker to use the free taste"
     proxy.admissions.append(httpx.Response(403, json={"error": "not_in_plan", "action": "fix", "message": message}))
     ai.select("round", 1, 1)
     with pytest.raises(Quiet, match="not_in_plan"):
@@ -151,7 +151,7 @@ async def test_free_taste_update_refusal_reaches_the_tray(proxy, ai):
     assert ai.quiet and not proxy.requests and proxy.pass_requests[0].content == b""
     cfg = profile_config()
     cloud_booth.Uploads(cfg, cloud.startup)._health()
-    assert ("warn", f"Shotcast booth quiet: {message} (not_in_plan)") in health_issues(cfg.log_dir, cloud_booth.HEALTH)
+    assert ("warn", f"RoundLocker booth quiet: {message} (not_in_plan)") in health_issues(cfg.log_dir, cloud_booth.HEALTH)
 
 
 async def test_chat_renews_a_pass_before_expiry_and_finish_only_requires_a_ticket(proxy, ai):
@@ -662,7 +662,7 @@ async def test_other_admission_refusals_are_remembered_once(proxy, ai, caplog, s
     with pytest.raises(Quiet):
         await ai.post("line", {})
     assert len(proxy.tickets) == 1 and not proxy.requests
-    assert caplog.text.count("Shotcast booth quiet:") == 1
+    assert caplog.text.count("RoundLocker booth quiet:") == 1
     assert "unknown-secret" not in str(cloud_booth.ai_issues) + caplog.text
 
 

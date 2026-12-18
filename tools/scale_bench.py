@@ -44,7 +44,7 @@ TARGETS = {"build after a round": 30.0, "page first load after a round": 2.0}
 
 def _snapshot(src: str | Path, out: str | Path) -> None:
     """Copy a season file (with a WAL beside it, if any) without opening it: SQLite opening even a
-    read-only file can write beside it. Copy it with Shotcast closed, or the copy may be torn."""
+    read-only file can write beside it. Copy it with RoundLocker closed, or the copy may be torn."""
     src = Path(src)
     with tempfile.TemporaryDirectory(prefix="scale-bench-") as tmp:
         staged = Path(tmp) / src.name

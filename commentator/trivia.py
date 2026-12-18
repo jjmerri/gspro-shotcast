@@ -16,7 +16,7 @@ import httpx
 log = logging.getLogger(__name__)
 
 _API = "https://en.wikipedia.org/w/api.php"
-_UA = "gspro-shotcast/1.0 (booth course trivia; https://github.com/jjmerri/gspro-shotcast)"
+_UA = "roundlocker/1.0 (booth course trivia; https://github.com/jjmerri/roundlocker)"
 # Words that don't identify a course: a search hit has to share some other word with the name.
 _GENERIC = {"the", "golf", "course", "courses", "club", "links", "country", "resort", "national", "and", "at",
             "of", "by", "gc", "cc", "old", "new", "north", "south", "east", "west", "black", "blue", "red"}

@@ -921,7 +921,7 @@ class PuttReadConfig(BaseModel):
 
 
 class ThemeConfig(BaseModel):
-    # The stats page's colours (docs/tracking.md#theme), as hex like "#3B7C5E"; empty: Shotcast's own.
+    # The stats page's colours (docs/tracking.md#theme), as hex like "#3B7C5E"; empty: RoundLocker's own.
     # Set by publish, so they last through publishes and updates. The shades it doesn't set (selected
     # rows, charts' backgrounds) are mixed from these, or are `highlight` if set.
     background: str | None = None   # the page
@@ -964,7 +964,7 @@ class PublishConfig(BaseModel):
     recaps: bool = True
     # The page's name (its title and header) and the name of its last section's tab (Schedule,
     # Broadcasts, Booth), here and on the booth's own copy of the page.
-    site_name: str = "Shotcast"
+    site_name: str = "RoundLocker"
     more_tab: str = "More"
     # The units the page shows distances and speeds in, for everyone who opens it: yards ("yd") or
     # meters ("m"), mph or km/h ("kmh"). The stats stay in yards, feet and mph whatever GSPro is set to.
@@ -1028,7 +1028,7 @@ class LiveConfig(BaseModel):
     # (tools/aws/stats-site.yaml) must keep live/s/ longer than both (180 days).
     keep_days: int = Field(7, ge=0)
     # Keep each stream on this PC too, this many days, as one .ts per stream in local_dir (relative to
-    # the Shotcast folder; plays in Windows Media Player or VLC). The stats page opened from the tray
+    # the RoundLocker folder; plays in Windows Media Player or VLC). The stats page opened from the tray
     # plays them from there. Works with or without the bucket. 0: not kept here.
     local_dir: str = "recordings"
     local_keep_days: int = Field(7, ge=0)

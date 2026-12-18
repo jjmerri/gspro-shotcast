@@ -3,13 +3,16 @@
   <img alt="RoundLocker" src="docs/brand/wordmark-light.svg" width="360">
 </picture>
 
-# GSPro Shotcast
+# RoundLocker
 
-[![tests](https://github.com/jjmerri/gspro-shotcast/actions/workflows/tests.yml/badge.svg)](https://github.com/jjmerri/gspro-shotcast/actions/workflows/tests.yml)
+[![tests](https://github.com/jjmerri/roundlocker/actions/workflows/tests.yml/badge.svg)](https://github.com/jjmerri/roundlocker/actions/workflows/tests.yml)
 
 Shot tracking, season stats and an AI broadcast booth for **GSPro** simulator golf.
 
-- **Shot tracking.** GSPro shows a scorecard and forgets it. Shotcast keeps every swing: launch
+RoundLocker was called **Shotcast** (this repository was `jjmerri/gspro-shotcast`): see
+[DEPLOY.md](DEPLOY.md#the-rename-from-shotcast) for what the rename moves and changes on a PC.
+
+- **Shot tracking.** GSPro shows a scorecard and forgets it. RoundLocker keeps every swing: launch
   data, where it finished, what it scored, plus every round's card and stats (fairways, greens,
   putts, scrambling). It all goes into one local SQLite file. No cloud services, accounts or API
   keys needed.
@@ -25,13 +28,13 @@ Shot tracking, season stats and an AI broadcast booth for **GSPro** simulator go
 
 Use the tracking on its own, or turn the booth on for the full broadcast.
 
-**Try the self-hosted demo: [self-hosted-demo.shotcastgolf.com](https://self-hosted-demo.shotcastgolf.com/)**.
+**Try the self-hosted demo: [self-hosted-demo.roundlocker.com](https://self-hosted-demo.roundlocker.com/)**.
 It's the published stats page a self-hosted booth puts up, with no password, so you can click
 around everything a league sees; a short guided tour offers itself on the first visit (and the
 **Tour** button runs it again). The rounds, shots,
 round replays and booth commentary are real, from the author's sim, with the players' names
 changed. For a moment from a recorded round,
-[watch this birdie putt on 8 at Premonition](https://self-hosted-demo.shotcastgolf.com/#vods?player=Josh+Mercer&vod=20261104-133911-67149a&at=1504).
+[watch this birdie putt on 8 at Premonition](https://self-hosted-demo.roundlocker.com/#vods?player=Josh+Mercer&vod=20261104-133911-67149a&at=1504).
 The league is made up from those rounds: a
 finished week, its standings, and the booth's recap video of it. The **Live** tab loops one
 recorded hole as if it were on now, and its chat is scripted: what you type there shows only to
@@ -124,7 +127,7 @@ German, Italian, Portuguese or Dutch with the cloud voices; see [Languages](docs
 About $0.40-0.60 per 18-hole round with the default cloud models,
 or $0 fully local.
 
-On a PC paired with **Shotcast Cloud**, Shotcast supplies the models and streams the Google
+On a PC paired with **RoundLocker Cloud**, RoundLocker supplies the models and streams the Google
 voices selected in the booth settings; no provider keys are needed. No hole is charged until GSPro
 accepts a stroke on it, so the opener airs after the first drive. If there's no allowance for the
 next hole, the tray explains why commentary is quiet and shots keep recording. An already admitted
@@ -195,7 +198,7 @@ League file + Squabbit ─────────► standings, handicaps, stor
 ## Requirements
 
 - A Windows PC running **GSPro**, windowed or borderless (not exclusive fullscreen).
-  Shotcast runs on the same PC. It reads GSPro's screen; checked on 16:10 (3450×2160) and 16:9
+  RoundLocker runs on the same PC. It reads GSPro's screen; checked on 16:10 (3450×2160) and 16:9
   (1920×1080) screens, and `screen-check --fix` fits it to others.
 - Any launch monitor GSPro supports. Built and tested with a **Uneekor EYE XO2**; others record
   the same shots and scores, with club data only when the monitor sends it
@@ -207,7 +210,7 @@ League file + Squabbit ─────────► standings, handicaps, stor
 
 ## Tested on, and known limits
 
-Shotcast has run a season of weekly league nights on one setup: a Windows PC with GSPro
+RoundLocker has run a season of weekly league nights on one setup: a Windows PC with GSPro
 on a 3450×2160 (16:10) screen and a Uneekor EYE XO2 through GSPconnect. Anything
 beyond that is supported on paper but not yet run live:
 
@@ -233,15 +236,15 @@ beyond that is supported on paper but not yet run live:
 
 ### The Windows app (easiest)
 
-1. Download **`Shotcast-Setup-<version>.exe`** from the latest
-   [release](https://github.com/jjmerri/gspro-shotcast/releases/latest) and run it. It installs
+1. Download **`RoundLocker-Setup-<version>.exe`** from the latest
+   [release](https://github.com/jjmerri/roundlocker/releases/latest) and run it. It installs
    for your Windows user only (no administrator prompt) and brings its own Python. The installer
    isn't code-signed yet, so Windows SmartScreen may say "Windows protected your PC": choose
    **More info → Run anyway**. Releases are built from this repository by GitHub Actions
    ([windows-app.yml](.github/workflows/windows-app.yml)), and each lists the installer's
    SHA-256 next to it. The installer finds GSPro (usually `C:\GSProV1`)
    and asks for its folder if it can't.
-2. Shotcast starts in the **tray** (the golf ball by the clock; it may be under the ^ arrow) and,
+2. RoundLocker starts in the **tray** (the lime RL by the clock; it may be under the ^ arrow) and,
    unless you untick **Options → Start with Windows** in its menu, every time Windows starts. It records every shot and round without any
    API keys. Click the icon for the **stats page**; right-click it for the menu:
    - **Check the screen read...**: start GSPro, get to a hole, choose this and bring GSPro to the
@@ -253,7 +256,7 @@ beyond that is supported on paper but not yet run live:
      to turn the AI booth off.
    - **Test the booth...**: tries each model once and has both commentators say a line through
      the speakers, with what to do about anything that fails (a key turned down, an account with
-     no credit, the wrong sound output). Run it between rounds (or `shotcast test-booth` from **More →
+     no credit, the wrong sound output). Run it between rounds (or `roundlocker test-booth` from **More →
      Command prompt**).
    - **Settings...**: every feature setting. The booth (what it calls, voices, the ON AIR badge),
      asides (news, weather, scores, course trivia), the live chat, API keys (each with a **Check**),
@@ -262,11 +265,11 @@ beyond that is supported on paper but not yet run live:
      (**Settings → Advanced**). After Save the booth restarts on its own between rounds; during a
      round (or when it can't tell) it asks first.
    - **Set up the live stream...** (needs the stats page shared): downloads OBS Studio (224 MB) into
-     the Shotcast folder and sets it up for the page's Live tab. If Windows Firewall then asks
+     the RoundLocker folder and sets it up for the page's Live tab. If Windows Firewall then asks
      about OBS Studio, choose **Cancel**: nothing needs it reachable from other machines.
      Once it's on, **Start/Stop the live stream** works it by hand, and the setup is under **More →
      Set up the live stream again (OBS)...**.
-   - **More**: open the Shotcast folder, the logs or (with round videos kept on the PC) the
+   - **More**: open the RoundLocker folder, the logs or (with round videos kept on the PC) the
      recordings folder, edit `config.yaml` or `.env` by hand, and the command prompt.
    - **Create a problem report**: zips the booth's and GSPro's logs, the prompts the booth sent the
      AI models and what they answered, the perf log (every 5 s: how much CPU, memory and GPU the
@@ -276,10 +279,10 @@ beyond that is supported on paper but not yet run live:
      GSPro is on) and `config.yaml` into `logs\reports`, for whoever is helping you. It has player
      names and screenshots (whatever was on the screen) but never the API keys in `.env`, and your
      Windows account name is taken out of every file path in it. It then offers to send it to
-     Shotcast support and gives you a short code to pass on instead of the file (reports sent are
+     RoundLocker support and gives you a short code to pass on instead of the file (reports sent are
      deleted after two weeks).
    - **Warnings** (when there are any), **Restart the booth**, **Back up now** (the menu shows the
-     last backup), **Check for updates** / **Restart to update**, **What's new**, **About Shotcast**, **Quit** (it asks first).
+     last backup), **Check for updates** / **Restart to update**, **What's new**, **About RoundLocker**, **Quit** (it asks first).
    - **Options**: the switches you set once: **Check for updates automatically**, **Install updates
      automatically**, **Start with Windows** and **Notify when the booth is ready**.
 
@@ -290,25 +293,25 @@ beyond that is supported on paper but not yet run live:
    ready, with any warnings, unless you untick **Options → Notify when the booth is ready** in the menu), then green when everything's fine, orange with warnings, red when
    the booth isn't running. Updates are checked every few hours (unless you untick it under **Options**; see the
    [privacy policy](PRIVACY.md)), downloaded and offered in the menu. A downloaded update installs
-   itself when Shotcast next starts (before the booth does), or once GSPro's been closed for 30
+   itself when RoundLocker next starts (before the booth does), or once GSPro's been closed for 30
    minutes, or GSPro's open but nobody's hit a shot for 30 minutes (then a window counts down a
    minute first, with **Postpone** to wait another 30); always with no round on and the stream off
    air, never mid-round. Untick **Options → Install updates
    automatically** to only update from the menu. One that didn't take isn't tried by itself again. An update that changes the season database's format first copies it to
-   `pre-update-*.db.gz` in the backup folder (the last three are kept; `shotcast restore` puts one
+   `pre-update-*.db.gz` in the backup folder (the last three are kept; `roundlocker restore` puts one
    back for going back to the earlier version), and the booth doesn't start if that copy can't be
-   made. Updating shows the installer's progress, then Shotcast starts again, shows
+   made. Updating shows the installer's progress, then RoundLocker starts again, shows
    **What's new** since the version it replaced ([the changelog](commentator/changelog.md)) and
    republishes the stats page a minute later; the stats page shows its part once on Home. Your settings, season database and backups are in
-   `%LOCALAPPDATA%\Shotcast`, which updating and uninstalling leave alone.
-3. **Where things are.** The docs give paths from the Shotcast folder (`%LOCALAPPDATA%\Shotcast`;
-   **More → Open the Shotcast folder**): `logs\season.db`, `config.yaml`, `.env`, and a league
+   `%LOCALAPPDATA%\RoundLocker`, which updating and uninstalling leave alone.
+3. **Where things are.** The docs give paths from the RoundLocker folder (`%LOCALAPPDATA%\RoundLocker`;
+   **More → Open the RoundLocker folder**): `logs\season.db`, `config.yaml`, `.env`, and a league
    file you add as `data\league.json`.
 4. **Commands** such as `publish`, `import-league` and `restore` run from **More → Command
-   prompt**: type `shotcast <command>` there (`shotcast --help` lists them; they're the
+   prompt**: type `roundlocker <command>` there (`roundlocker --help` lists them; they're the
    `python -m commentator <command>` in the docs).
-5. **Uninstall** from Windows Settings → Apps → Shotcast. It removes the app and its "Start with
-   Windows" entry and keeps `%LOCALAPPDATA%\Shotcast`; delete that folder too to remove your
+5. **Uninstall** from Windows Settings → Apps → RoundLocker. It removes the app and its "Start with
+   Windows" entry and keeps `%LOCALAPPDATA%\RoundLocker`; delete that folder too to remove your
    settings and season.
 
 No league file is needed; players are recorded and called by their GSPro names. Add one later to

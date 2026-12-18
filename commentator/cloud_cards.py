@@ -1,6 +1,6 @@
-"""A venue bay's claim card (shotcast-cloud's docs/dev/claims.md): as a round ends, one QR code in
+"""A venue bay's claim card (roundlocker-cloud's docs/dev/claims.md): as a round ends, one QR code in
 a corner of the screen. A customer scans it with their phone, picks which player they
-are, and the round is added to their Shotcast account. Only where the cloud says the bay shows it
+are, and the round is added to their RoundLocker account. Only where the cloud says the bay shows it
 (`claim_cards` in its answer about this PC: a venue's bays), and only while the booth runs paired
 (cloud_booth starts it). What the cloud said is kept in the season file (cloud_rounds.note_tenant):
 at a venue, cloud_history.forget drops a sent round from this PC once its day is over.
@@ -211,7 +211,7 @@ class Cards:
         except (cloud.NotPaired, cloud.PairingChanged):
             raise
         except Exception:   # noqa: BLE001 - the network, a refresh refused: asked again later
-            log.debug("Shotcast Cloud: couldn't ask whether this bay shows claim cards", exc_info=True)
+            log.debug("RoundLocker Cloud: couldn't ask whether this bay shows claim cards", exc_info=True)
             got = None
         self.asked_at = None if isinstance(got, bool) else now
         if not isinstance(got, bool):
@@ -219,7 +219,7 @@ class Cards:
         try:   # (kept for the season file's own tidying: a venue's sent rounds go after their day)
             cloud_rounds.note_tenant(self.db_path, self.key, got)
         except Exception:   # noqa: BLE001 - a busy file: noted with the next round's answer
-            log.debug("Shotcast Cloud: couldn't note whether this bay is a venue's", exc_info=True)
+            log.debug("RoundLocker Cloud: couldn't note whether this bay is a venue's", exc_info=True)
         return got
 
     def look(self, now: float) -> None:
@@ -300,7 +300,7 @@ class Cards:
             if self.stopped.is_set():
                 return
             self.shown = Shown(uuid, cards, since, claim_link(self.api, [(c.name, c.code) for c in cards]))
-            log.info("Shotcast Cloud: claim card up for %s player(s) of round %s", len(cards), uuid)
+            log.info("RoundLocker Cloud: claim card up for %s player(s) of round %s", len(cards), uuid)
             self.window(self.shown, self.where)
 
     def _finished(self, shown: Shown, now: float) -> bool:
@@ -321,7 +321,7 @@ class Cards:
         except (cloud.NotPaired, cloud.PairingChanged):
             raise
         except Exception:   # noqa: BLE001 - the network, an answer that isn't JSON: asked again
-            log.debug("Shotcast Cloud: couldn't ask who has claimed round %s", shown.uuid, exc_info=True)
+            log.debug("RoundLocker Cloud: couldn't ask who has claimed round %s", shown.uuid, exc_info=True)
             return
         if all(c.claimed for c in shown.snapshot()):
             shown.all_claimed_at = shown.all_claimed_at if shown.all_claimed_at is not None else now
@@ -343,7 +343,7 @@ class Cards:
             except asyncio.CancelledError:
                 raise
             except Exception:   # noqa: BLE001 - a busy season file: looked at again
-                log.debug("Shotcast Cloud: claim cards: %s failed", step.__name__, exc_info=True)
+                log.debug("RoundLocker Cloud: claim cards: %s failed", step.__name__, exc_info=True)
             await asyncio.sleep(seconds)
 
     async def run(self) -> None:
@@ -369,7 +369,7 @@ REDRAW_MS = 500
 QUIET = 4   # light modules around a QR code, which a scanner needs
 
 
-_dragged_to: tuple[int, int] | None = None   # where on its monitor someone dragged the card to (till Shotcast restarts)
+_dragged_to: tuple[int, int] | None = None   # where on its monitor someone dragged the card to (till RoundLocker restarts)
 
 
 class Window:

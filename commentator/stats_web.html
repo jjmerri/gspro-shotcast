@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Shotcast</title>
+<title>RoundLocker</title>
 <meta name="more-tab" content="More">
 <meta name="units" content="yd,mph">
 <link rel="manifest" href="manifest.webmanifest">
@@ -240,7 +240,7 @@
 </head>
 <body>
 <header>
-  <h1><svg id="logo" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" rx="30" fill="#121715"/><g transform="translate(43.71 22) scale(0.8400)"><g transform="scale(0.09765625)"><path fill="#d4f53c" fill-rule="evenodd" d="M0 0H192V832H495V1024H0ZM63 112H129A31 31 0 0 1 160 143V143A31 31 0 0 1 129 174H63A31 31 0 0 1 32 143V143A31 31 0 0 1 63 112ZM63 236H129A31 31 0 0 1 160 267V267A31 31 0 0 1 129 298H63A31 31 0 0 1 32 267V267A31 31 0 0 1 63 236ZM138 492H138A24 24 0 0 1 162 516V622A24 24 0 0 1 138 646H138A24 24 0 0 1 114 622V516A24 24 0 0 1 138 492Z"/><path fill="#d4f53c" d="M232 485H357L495 793H368Z"/><path fill="#ffffff" fill-rule="evenodd" d="M192 0H357C541 0 541 486 357 486H192ZM232 92V394H310C440 394 440 92 310 92Z"/></g></g></svg><span id="sitename">Shotcast</span></h1>
+  <h1><svg id="logo" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" rx="30" fill="#121715"/><g transform="translate(43.71 22) scale(0.8400)"><g transform="scale(0.09765625)"><path fill="#d4f53c" fill-rule="evenodd" d="M0 0H192V832H495V1024H0ZM63 112H129A31 31 0 0 1 160 143V143A31 31 0 0 1 129 174H63A31 31 0 0 1 32 143V143A31 31 0 0 1 63 112ZM63 236H129A31 31 0 0 1 160 267V267A31 31 0 0 1 129 298H63A31 31 0 0 1 32 267V267A31 31 0 0 1 63 236ZM138 492H138A24 24 0 0 1 162 516V622A24 24 0 0 1 138 646H138A24 24 0 0 1 114 622V516A24 24 0 0 1 138 492Z"/><path fill="#d4f53c" d="M232 485H357L495 793H368Z"/><path fill="#ffffff" fill-rule="evenodd" d="M192 0H357C541 0 541 486 357 486H192ZM232 92V394H310C440 394 440 92 310 92Z"/></g></g></svg><span id="sitename">RoundLocker</span></h1>
   <nav id="tabs"></nav>
   <div class="seg" id="ctx">
     <button data-ctx="" class="on">All</button>
@@ -1674,7 +1674,7 @@ function shareCard(r) {
   g.fillStyle = BG; g.fillRect(0, 0, W, H);
   g.fillStyle = ACCENT; g.fillRect(0, 0, W, 10);
   drawLogo(g, 60, 42, 36);
-  font(28, 600); text("GSPro Shotcast", 108, 70, DIM);
+  font(28, 600); text("RoundLocker", 108, 70, DIM);
   font(30); text(r.date || "", W - 60, 70, DIM, "right");
   font(58, 700); text(r.course || "", 60, 150);
   font(38, 500); text(sideName(r) + (r.format && r.format !== "individual" ? ` · ${r.format.replace("_", " ")}` : "")

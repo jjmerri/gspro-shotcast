@@ -76,7 +76,7 @@ def test_download_keeps_only_a_file_matching_its_hash(tmp_path):
 
 
 def test_a_new_home_records_only_and_keeps_existing_files(tmp_path):
-    home, first = tray.prepare_home(tmp_path / "Shotcast")
+    home, first = tray.prepare_home(tmp_path / "RoundLocker")
     assert first and (home / ".env").exists() and (home / "logs").is_dir()
     assert load_config(home / "config.yaml").commentary.enabled is False
     (home / "config.yaml").write_text("commentary:\n  enabled: true\n")

@@ -53,7 +53,7 @@ from .round_record import frozen
 log = logging.getLogger(__name__)
 
 PAGE = Path(__file__).with_name("stats_web.html")
-SITE_NAME, MORE_TAB, UNITS = "Shotcast", "More", "yd,mph"   # publish.site_name, .more_tab, .units
+SITE_NAME, MORE_TAB, UNITS = "RoundLocker", "More", "yd,mph"   # publish.site_name, .more_tab, .units
 VENDOR = Path(__file__).with_name("stats_vendor")
 APP = Path(__file__).with_name("stats_app")   # the service worker and icons, at the site's root
 CONTEXTS = {"all": None, "league": "league", "tournament": "tournament", "practice": "practice"}
@@ -375,8 +375,8 @@ def page(site_name: str = SITE_NAME, more_tab: str = MORE_TAB, theme: dict[str, 
     ("yd,mph", "m,kmh"...: PublishConfig.units) and its colours (publish.theme). Without a theme, the
     page exactly as it ships."""
     html = PAGE.read_text(encoding="utf-8")
-    swaps = [("<title>Shotcast</title>", f"<title>{escape(site_name)}</title>"),
-             ('<span id="sitename">Shotcast</span>', f'<span id="sitename">{escape(site_name)}</span>'),
+    swaps = [("<title>RoundLocker</title>", f"<title>{escape(site_name)}</title>"),
+             ('<span id="sitename">RoundLocker</span>', f'<span id="sitename">{escape(site_name)}</span>'),
              ('<meta name="more-tab" content="More">', f'<meta name="more-tab" content="{escape(more_tab)}">'),
              (f'<meta name="units" content="{UNITS}">', f'<meta name="units" content="{escape(units)}">')]
     if css := theme_css(theme or {}):

@@ -1,11 +1,11 @@
-"""A paired booth's playing history from Shotcast Cloud (shotcast-cloud's docs/dev/history-pack.md).
+"""A paired booth's playing history from RoundLocker Cloud (roundlocker-cloud's docs/dev/history-pack.md).
 
 A cloud profile's season file holds only what this bay recorded since pairing, so when players are
 starting the booth asks the cloud for each one's history (`POST /api/devices/history`, one name a
 call): the rows the cloud keeps of every round of theirs it counts, at any of the tenant's bays, as
 the PCs sent them. Each answer goes into a file of its own beside the season file (`FILE`), never
 into the season file: the uploader, the repairs and the stats page never meet a cloud row, and an
-older Shotcast never sees one.
+older RoundLocker never sees one.
 
 The booth reads its past from both (`attach`): the history file's rows, and the season file's own
 whose round the history file doesn't hold for that player (practice stretches, rounds not sent or
@@ -172,7 +172,7 @@ class Bad(ValueError):
 class Throttled(Exception):
     def __init__(self, wait: float) -> None:
         self.wait = wait
-        super().__init__(f"Shotcast Cloud: this PC's history allowance is spent; asking again in {int(wait)}s")
+        super().__init__(f"RoundLocker Cloud: this PC's history allowance is spent; asking again in {int(wait)}s")
 
 
 def path_for(db_path: str) -> Path:
@@ -214,7 +214,7 @@ def attach(db: sqlite3.Connection, path: str | Path) -> dict[str, str]:
     shapes = {t: [r[1] for r in db.execute(f"PRAGMA main.table_info({t})")] for t in TABLES}
     have = {t: {r[1] for r in db.execute(f"PRAGMA {SCHEMA}.table_info({t})")} for t in TABLES}
     if any(have[t] and not set(shapes[t]) <= have[t] for t in TABLES):
-        # Made by an older Shotcast, before a column the season file has now: it holds only what the
+        # Made by an older RoundLocker, before a column the season file has now: it holds only what the
         # cloud said, which is asked for again.
         log.info("History file made in an older shape: emptied, and asked for again")
         for t in (*TABLES, "held", "asked", "all_time"):
@@ -465,7 +465,7 @@ def all_time(got: dict) -> dict | None:
                     b is None or _count(b) for b in best):
                 raise Bad("a course's best isn't one")
     except Bad as e:
-        log.warning("Shotcast Cloud's all-time record left out of a history answer: %s", e)
+        log.warning("RoundLocker Cloud's all-time record left out of a history answer: %s", e)
         return None
     return {"rounds": at["rounds"], "courses_total": at["courses_total"], "courses": cols}
 
@@ -729,13 +729,13 @@ def forget(db: sqlite3.Connection, prof: Any, today: str) -> tuple[int, int]:
         raise
     rounds, walk_in_rounds = sum(kind == "round" for _, kind in gone), sum(kind == "round" for _, kind in walk_ins)
     if gone:
-        log.info("Shotcast Cloud: %d of this PC's earlier rounds no longer kept here (the cloud has them), "
+        log.info("RoundLocker Cloud: %d of this PC's earlier rounds no longer kept here (the cloud has them), "
                  "and %d practice stretches over %d days old", rounds, len(gone) - rounds, PRACTICE_DAYS)
     if walk_ins:
-        log.info("Shotcast Cloud: %d of this venue bay's earlier rounds (the cloud has them) and %d practice "
+        log.info("RoundLocker Cloud: %d of this venue bay's earlier rounds (the cloud has them) and %d practice "
                  "stretches no longer kept here", walk_in_rounds, len(walk_ins) - walk_in_rounds)
     if dropped_codes > 0:
-        log.info("Shotcast Cloud: the claim codes of %d player(s) in rounds over %d days ago no longer kept here",
+        log.info("RoundLocker Cloud: the claim codes of %d player(s) in rounds over %d days ago no longer kept here",
                  dropped_codes, CODE_DAYS)
     return rounds + walk_in_rounds, len(gone) - rounds + len(walk_ins) - walk_in_rounds
 
@@ -755,11 +755,11 @@ def fetch(cl: Any, name: str, before: str) -> Any:
             wait = 300.0
         raise Throttled(min(max(wait, 1.0), 86400.0) if wait == wait else 300.0)
     if r.status_code != 200:
-        raise CloudError(f"Shotcast Cloud didn't give the history (HTTP {r.status_code}: {_message(r)})")
+        raise CloudError(f"RoundLocker Cloud didn't give the history (HTTP {r.status_code}: {_message(r)})")
     try:
         return r.json()
     except ValueError:
-        raise CloudError("Shotcast Cloud's history answer isn't JSON") from None
+        raise CloudError("RoundLocker Cloud's history answer isn't JSON") from None
 
 
 def _daemon(work: Callable[[], Any]) -> asyncio.Future:
@@ -828,7 +828,7 @@ class Asks:
         try:
             self._ask()
         except Exception as e:   # noqa: BLE001 - the season file busy (the session's date), say
-            self._say(type(e).__name__, f"Shotcast Cloud: histories not asked for: {e}")
+            self._say(type(e).__name__, f"RoundLocker Cloud: histories not asked for: {e}")
 
     def _ask(self) -> None:
         if self.stopped or time.monotonic() < self.hold:
@@ -873,7 +873,7 @@ class Asks:
             self.answered[name] = before
             self.said.clear()
             self.on_index(name, index)
-            log.info("Shotcast Cloud: %s's history loaded", name)
+            log.info("RoundLocker Cloud: %s's history loaded", name)
         except asyncio.CancelledError:
             raise
         except Throttled as e:
@@ -881,13 +881,13 @@ class Asks:
             self._say("throttled", str(e))
         except (cloud.NotPaired, cloud.PairingChanged, cloud.TooOld) as e:
             self.stopped = True
-            log.warning("Shotcast Cloud: no more histories asked for: %s", e)
+            log.warning("RoundLocker Cloud: no more histories asked for: %s", e)
         except Bad as e:
-            self._say("bad", f"Shotcast Cloud's history answer was dropped: {e}")
+            self._say("bad", f"RoundLocker Cloud's history answer was dropped: {e}")
         except cloud.Unreachable as e:
-            self._say("offline", f"Shotcast Cloud: history not asked for (the booth goes on with what it has): {e}")
+            self._say("offline", f"RoundLocker Cloud: history not asked for (the booth goes on with what it has): {e}")
         except Exception as e:   # noqa: BLE001 - a refusal, a busy file: the last answer is kept
-            self._say(type(e).__name__, f"Shotcast Cloud: history not loaded (the last one is kept): {e}")
+            self._say(type(e).__name__, f"RoundLocker Cloud: history not loaded (the last one is kept): {e}")
         finally:
             if self.calls.get(name) is asyncio.current_task():
                 del self.calls[name]
@@ -912,7 +912,7 @@ def start(cfg: Any, store: Any, on_index: Callable[[str, float | None], None]) -
     def pass_() -> Any:
         cl = cloud.Cloud(cloud.store(), expect=bound)
         if cl.identity != identity:
-            raise cloud.PairingChanged("this PC's Shotcast Cloud pairing changed; restart Shotcast to use it")
+            raise cloud.PairingChanged("this PC's RoundLocker Cloud pairing changed; restart RoundLocker to use it")
         return cl
 
     def day() -> str:
@@ -921,5 +921,5 @@ def start(cfg: Any, store: Any, on_index: Callable[[str, float | None], None]) -
     try:
         forget(store.db, prof, day())
     except Exception as e:   # noqa: BLE001 - the file busy, say: all of it is kept, and looked at next start
-        log.warning("Shotcast Cloud: this PC's earlier rounds kept for now (%s)", e)
+        log.warning("RoundLocker Cloud: this PC's earlier rounds kept for now (%s)", e)
     return Asks(path, pass_, day, on_index)

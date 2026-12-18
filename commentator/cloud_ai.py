@@ -25,7 +25,7 @@ AUTH_PAUSED = "Booth authorization paused for 60 seconds (auth_paused)"
 # httpx's default caps (100 connections, 20 idle) are kept.
 KEEPALIVE_S = 60
 # The cloud sends this exact message with not_in_plan when a free taste needs hardware IDs.
-_TASTE_UPDATE = "Update Shotcast to use the free taste"
+_TASTE_UPDATE = "Update RoundLocker to use the free taste"
 
 
 # Runtime-only config: "shotcast" is not a self-hosted YAML or Settings choice.
@@ -312,7 +312,7 @@ class CloudAI:
     def _silence(self, reason: str, *, refused_players: int = 0) -> None:
         if not self.quiet:
             self.refused_players = refused_players
-            self.quiet = f"Shotcast booth quiet: {reason}"
+            self.quiet = f"RoundLocker booth quiet: {reason}"
             log.warning("%s", self.quiet)
             self.issue(self.quiet)
 
@@ -483,7 +483,7 @@ class CloudAI:
             await self._check_pairing()
             await self._ticket(hole, increase=True)
         except Quiet as exc:
-            log.debug("Shotcast admission: %s", exc)
+            log.debug("RoundLocker admission: %s", exc)
             if self.hole == hole and not self.quiet and not self.pause_until and not self.suspended.is_set():
                 self.issue(f"Hole admission unavailable: {exc}")
 
@@ -562,7 +562,7 @@ class CloudAI:
             elif exc.action == "wait" and not auth_failure:
                 self._silence(str(exc))
             else:
-                log.warning("Shotcast AI: %s", exc)
+                log.warning("RoundLocker AI: %s", exc)
             if exc.action == "renew" and self.token == auth["X-RoundLocker-AI-Pass"]:
                 self.token = ""
             if retried or exc.action not in ("renew", "retry"):

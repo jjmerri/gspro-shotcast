@@ -1,5 +1,5 @@
 """A paired booth's leagues: which of the account's leagues a round is for (the pick), taking that
-league up between rounds, the decision kept with the round (shotcast-cloud's
+league up between rounds, the decision kept with the round (roundlocker-cloud's
 docs/dev/league-cloud.md, A2a), and "League round?" on screen when the players' answer would decide
 a round the booth can't. A self-hosted booth, or a replay, has none of this: `_pick_round` is
 _classify_round of its league file's league, as before.
@@ -49,7 +49,7 @@ class LeaguesMixin:
         # (the profile's history file, read at start, is never a paired booth's: the empty league's history)
         self.history = getattr(self.league, "history", None) or History({})
         leagues = self._leagues()
-        log.info("Shotcast Cloud: %s", "; ".join(
+        log.info("RoundLocker Cloud: %s", "; ".join(
             f"league {lg.name} ({lg.cloud_id}, {'ready' if lg.live else 'waiting for its pack'})" for lg in leagues)
             if leagues else "no league setups kept yet: every round is practice")
 
@@ -73,7 +73,7 @@ class LeaguesMixin:
             try:
                 fresh = cloud_league.load(logs, bound, default)
             except Exception as e:   # noqa: BLE001 - what was read last stands
-                log.warning("Shotcast Cloud: the leagues kept can't be read (%s)", e)
+                log.warning("RoundLocker Cloud: the leagues kept can't be read (%s)", e)
                 return self._cloud_leagues
             # A league read from the same setup and pack is the same object: an opener prepared under
             # it, or the league taken up, stays its own across a sync that changed something else.
@@ -90,7 +90,7 @@ class LeaguesMixin:
             try:
                 await self._league_syncs.ready()
             except Exception:
-                log.exception("Shotcast Cloud: waiting for the league sync failed; the pick reads what's kept")
+                log.exception("RoundLocker Cloud: waiting for the league sync failed; the pick reads what's kept")
 
     def _decide_round(self, names: list[str], course: str | None, holes: tuple[int, int] | tuple[()] | None = None,
                       at: float | None = None, but: str | None = None) -> Pick:
@@ -184,7 +184,7 @@ class LeaguesMixin:
             uuid = self.store.records.continuing(self.store.course_name(course), names)
             kept = cloud_league.decision(self.store.db, uuid) if uuid else None
         except Exception:
-            log.exception("Shotcast Cloud: the continued round's league decision couldn't be read")
+            log.exception("RoundLocker Cloud: the continued round's league decision couldn't be read")
             return None
         if kept is None:
             return self._decide_round(names, course, but=uuid) if uuid else None
@@ -243,7 +243,7 @@ class LeaguesMixin:
             if pick.outcome == cloud_league.UNDECIDED:
                 self._ask_league_round(r, pick.asks)
         except Exception:
-            log.exception("Shotcast Cloud: round %s's league decision couldn't be kept", r.id)
+            log.exception("RoundLocker Cloud: round %s's league decision couldn't be kept", r.id)
 
     def _keep_decision(self, r, outcome: str | None = None, league_id: str | None = None,
                        week_id: str | None = None, how: str = "auto", asked: list[str] | None = None) -> None:

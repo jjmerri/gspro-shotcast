@@ -1,7 +1,7 @@
 """The league's week results and season standings, live from Squabbit's leaderboards.
 
 The rules (places, points, standings: Board) are roundlocker_scoring.board's, shared with
-Shotcast Cloud (scoring/); this is the Squabbit side: reading its leaderboards into a Board.
+RoundLocker Cloud (scoring/); this is the Squabbit side: reading its leaderboards into a Board.
 
 Squabbit scores the league: each week's leaderboard has every team's net to par once they've posted.
 A week's places come from those nets (ties share a place), and the season's points from the league's

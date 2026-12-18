@@ -71,7 +71,7 @@ class PairedEngine(Engine):
     def _make_minimap(self):
         if self.screen is not None and "minimap" in self.ai.roles:
             if why := JevMinimap.available("shotcast"):
-                log.warning("Shotcast minimap unavailable: %s", why)
+                log.warning("RoundLocker minimap unavailable: %s", why)
                 return None
             from ..cloud_vision import ProxyVision
 
@@ -277,7 +277,7 @@ class PairedEngine(Engine):
             await asyncio.sleep(300)
 
     async def run(self) -> None:
-        log.info("Checking booth allowance; recording while Shotcast Cloud answers")
+        log.info("Checking booth allowance; recording while RoundLocker Cloud answers")
         sync = asyncio.create_task(self._monitor_booth(), name="booth-sync")
         try:
             await super().run()

@@ -984,7 +984,7 @@ async def test_a_minimap_without_a_pin_leaves_the_screen_for_a_problem_report(tm
 
 
 async def test_a_holes_map_removed_while_the_booth_runs_is_grabbed_at_its_next_tee(tmp_path):
-    """Shotcast Cloud can have a hole's map removed (cloud_rounds.send_pictures deletes this PC's copy):
+    """RoundLocker Cloud can have a hole's map removed (cloud_rounds.send_pictures deletes this PC's copy):
     the running booth grabs the hole again the next time it's played, without a restart."""
     import io
 

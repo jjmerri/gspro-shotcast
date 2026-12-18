@@ -1,10 +1,10 @@
-"""Build and publish the public Shotcast demo site (tools/demo/demo-site.yaml, the shotcast-demo stack).
+"""Build and publish the public RoundLocker demo site (tools/demo/demo-site.yaml, the shotcast-demo stack).
 
 Maintainer-only: the app never runs this, and nothing here changes what a user installs or publishes. It
 uses the production code (stats_site, highlights, the Engine's recap) on a copy of a real season
 database, made safe to show:
 
-  * Josh (who built Shotcast, and agreed to be shown) keeps his first name, his rounds and the booth's
+  * Josh (who built RoundLocker, and agreed to be shown) keeps his first name, his rounds and the booth's
     commentary on them, as "Josh Mercer". Everyone else gets a made-up name everywhere it appears (stats,
     teams, the shots' raw data, anything the booth said), and the booth's words about anyone else's shots
     are dropped. Where the recordings' booth says his real surname, it's muted (MUTES, --mute).
@@ -27,7 +27,7 @@ A build from --db keeps its redacted copy of the season, and --upload stores it 
 site's code changes without the real database. It skips the recap (which costs model and TTS calls);
 the last one uploaded stays.
 
-The stack, once (and again with DomainName/CertificateArn once self-hosted-demo.shotcastgolf.com's certificate is
+The stack, once (and again with DomainName/CertificateArn once self-hosted-demo.roundlocker.com's certificate is
 issued; DNS is on Cloudflare: a CNAME from demo to the DistributionDomain output):
 
     aws cloudformation deploy --stack-name shotcast-demo --template-file tools/demo/demo-site.yaml \\
@@ -468,7 +468,7 @@ def build(db_src: Path, recap: bool) -> None:
         store.record_week_result(1, WEEK1_END, team, sum(holes.values()), ids[0], holes)
 
     reels: dict = {}
-    stats_site.build(db_path, SITE, reels=reels, site_name="Shotcast demo", news=False)
+    stats_site.build(db_path, SITE, reels=reels, site_name="RoundLocker demo", news=False)
     add_tour()
     _, of_row = round_groups(store.db)
     t = time.time()

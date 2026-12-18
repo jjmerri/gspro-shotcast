@@ -1,4 +1,4 @@
-"""The league week: Squabbit's leaderboard and the sim's closest to the pin; paired with Shotcast
+"""The league week: Squabbit's leaderboard and the sim's closest to the pin; paired with RoundLocker
 Cloud, the league's pack's (cloud_talk: the board per flight, closest to the pin, the longest drive and
 the holes, with this bay's rounds it doesn't have yet), and nothing without it.
 
@@ -233,7 +233,7 @@ class WeekMixin:
         try:
             return Talk(lg, self.store)
         except Exception:
-            log.exception("Shotcast Cloud: the league's talk facts can't be read")
+            log.exception("RoundLocker Cloud: the league's talk facts can't be read")
             return None
 
     def _posted_word(self, r: Round, talk=FRESH):
@@ -253,7 +253,7 @@ class WeekMixin:
         try:
             return talk.board() if talk is not None else None
         except Exception:
-            log.exception("Shotcast Cloud: the league's week board can't be read")
+            log.exception("RoundLocker Cloud: the league's week board can't be read")
             return None
 
     def _pack_week(self, r: Round, talk=FRESH):
@@ -302,7 +302,7 @@ class WeekMixin:
         try:
             return talk.week_ctp(week_id, r.ctp_holes, but=but, team_of=self._team_label)
         except Exception:
-            log.exception("Shotcast Cloud: the week's closest to the pin can't be read")
+            log.exception("RoundLocker Cloud: the week's closest to the pin can't be read")
             return None
 
     def _league_longest_drive(self) -> tuple[str, float] | None:
@@ -315,7 +315,7 @@ class WeekMixin:
         try:
             return talk.longest_drive() if talk is not None else None
         except Exception:
-            log.exception("Shotcast Cloud: the league's longest drive can't be read")
+            log.exception("RoundLocker Cloud: the league's longest drive can't be read")
             return None
 
     def _league_hole_scoring(self, course: str | None, hole: int | None) -> list[int]:
@@ -327,7 +327,7 @@ class WeekMixin:
         try:
             return talk.hole_scoring(course, hole) if talk is not None else []
         except Exception:
-            log.exception("Shotcast Cloud: the league's hole scoring can't be read")
+            log.exception("RoundLocker Cloud: the league's hole scoring can't be read")
             return []
 
     def _cloud_standings(self, r: Round) -> list[str]:
@@ -410,7 +410,7 @@ class WeekMixin:
         try:
             sims = talk.sim_nets(self._week_id(r), but=r.uuid)
         except Exception:
-            log.exception("Shotcast Cloud: this bay's week results can't be read")
+            log.exception("RoundLocker Cloud: this bay's week results can't be read")
             sims = {}
         # By team ID, each in the flight it played in (a team renamed or moved since stays itself).
         ids = talk.league.team_ids

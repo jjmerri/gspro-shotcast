@@ -170,7 +170,7 @@ class Engine(HudWatchMixin,
         self._own_handicaps_task: asyncio.Task | None = None   # (_refresh_own_handicaps)
         self._own_handicaps_wanted = False
         self._own_handicaps_inline = 0   # counts inline workings out, so an older thread's result is dropped
-        # Paired with Shotcast Cloud: the players' histories asked for (cloud_history.Asks; None
+        # Paired with RoundLocker Cloud: the players' histories asked for (cloud_history.Asks; None
         # self-hosted), and the handicap index each answer gave, over our own.
         self._history_asks = None
         self._cloud_indexes: dict[str, float] = {}
@@ -382,7 +382,7 @@ class Engine(HudWatchMixin,
         # The live stream on the stats page: OBS's output, mirrored to the bucket (live_stream.py).
         self.live_mirror = None
         self.live_local = None   # the stream kept on the PC (live_stream.Mirror with a LocalRecorder)
-        self.live_cloud = None   # paired: the stream sent to Shotcast Cloud (cloud_stream.CloudStream)
+        self.live_cloud = None   # paired: the stream sent to RoundLocker Cloud (cloud_stream.CloudStream)
         self._live_stop_task: asyncio.Task | None = None
         self._obs_lock = threading.Lock()
         self._live_last_shot = time.monotonic()

@@ -212,7 +212,7 @@ class HudWatchMixin:
         course, hole = r.course or self.current_course, self.hole_number
         if self.screen is None or not course or not hole or (course, hole) in self._hole_snaps:
             return
-        # One map per hole serves every round there. Asked at each tee, not remembered: Shotcast Cloud
+        # One map per hole serves every round there. Asked at each tee, not remembered: RoundLocker Cloud
         # can have the one kept removed (cloud_rounds.send_pictures deletes it), and then it's grabbed again.
         if self.store.has_hole_image(course, hole):
             return

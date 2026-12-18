@@ -1,6 +1,6 @@
 """Write a made-up round into a season file, through the booth's own writes, in a moment.
 
-For testing what happens after a round (Shotcast Cloud's upload, the stats page) without playing
+For testing what happens after a round (RoundLocker Cloud's upload, the stats page) without playing
 one: the round gets its record, players' slots, every stroke, a line on each tee shot, each side's
 scorecard and each player's round, as the booth writes them at a round's end. The commentary, the
 screen reads and GSPro aren't involved (tools/simulate.py drives those).

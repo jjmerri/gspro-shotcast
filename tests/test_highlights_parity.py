@@ -1,4 +1,4 @@
-"""The shared highlight rules (roundlocker_scoring.highlights, which Shotcast Cloud picks reels with) pick
+"""The shared highlight rules (roundlocker_scoring.highlights, which RoundLocker Cloud picks reels with) pick
 as the app's own (commentator/highlights.py) do: every highlights test runs with the app's pick,
 finish, talk and clip timing (_post) each checked against the shared ones on the same input."""
 import sqlite3

@@ -39,7 +39,7 @@ class OpenRouterClient(LLMClient):
             raise RuntimeError("OPENROUTER_API_KEY is not set")
         self._http = httpx.AsyncClient(
             base_url=cfg.base_url or DEFAULT_BASE_URL,
-            headers={"Authorization": f"Bearer {key}", "X-Title": "Shotcast"},
+            headers={"Authorization": f"Bearer {key}", "X-Title": "RoundLocker"},
             timeout=cfg.timeout_seconds,
         )
 

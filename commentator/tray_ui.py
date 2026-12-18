@@ -23,8 +23,8 @@ from .settings_files import env_value, set_env, set_yaml
 
 log = logging.getLogger(__name__)
 
-TITLE = "Shotcast"
-KEYS_HELP = "https://github.com/jjmerri/gspro-shotcast/blob/main/docs/setup.md"
+TITLE = "RoundLocker"
+KEYS_HELP = "https://github.com/jjmerri/roundlocker/blob/main/docs/setup.md"
 
 
 class Ui:
@@ -394,10 +394,10 @@ def _http_check(method: str, url: str, **kw) -> str:
 
 
 def check_key(name: str, values: dict[str, str], cfg, paired: bool = False) -> str:
-    """Try a key against its service. '' if it works, else what went wrong. `paired` (with Shotcast
+    """Try a key against its service. '' if it works, else what went wrong. `paired` (with RoundLocker
     Cloud): provider keys aren't used or tested."""
     if paired:
-        return "That's the self-hosted booth's: it isn't used while this PC is paired with Shotcast Cloud."
+        return "That's the self-hosted booth's: it isn't used while this PC is paired with RoundLocker Cloud."
     v = values.get(name, "").strip()
     if name == "AWS_ACCESS_KEY_ID":
         secret = values.get("AWS_SECRET_ACCESS_KEY", "").strip()
@@ -436,8 +436,8 @@ def check_key(name: str, values: dict[str, str], cfg, paired: bool = False) -> s
             return str(e)
     if name == "NTFY_TOPIC":
         server = (getattr(cfg.notify, "server", None) or "https://ntfy.sh").rstrip("/")
-        return _http_check("POST", f"{server}/{v}", content="Test from Shotcast settings: pushes reach this phone.".encode(),
-                           headers={"Title": "Shotcast"})
+        return _http_check("POST", f"{server}/{v}", content="Test from RoundLocker settings: pushes reach this phone.".encode(),
+                           headers={"Title": "RoundLocker"})
     return "There's no check for this one."
 
 
@@ -578,7 +578,7 @@ CONFIG_FIELDS: list[tuple[str, str, tuple[str, ...], str, str]] = [
     ("Sharing", "Speeds", ("publish", "speed_unit"), "choice:mph|kmh", "mph or km/h (kmh) on the stats page."),
     ("Sharing", "Stats page colours", (), "heading", ""),
     ("Sharing", "Background", ("publish", "theme", "background"), "text",
-     "Hex like #3B7C5E, to match your league's site. Any left empty keep Shotcast's own."),
+     "Hex like #3B7C5E, to match your league's site. Any left empty keep RoundLocker's own."),
     ("Sharing", "Panels", ("publish", "theme", "panel"), "text", "The header, cards and tables."),
     ("Sharing", "Borders", ("publish", "theme", "border"), "text", ""),
     ("Sharing", "Text", ("publish", "theme", "text"), "text", ""),
@@ -604,7 +604,7 @@ CONFIG_FIELDS: list[tuple[str, str, tuple[str, ...], str, str]] = [
     ("Video", "Stop after the sign-off (seconds)", ("live", "stop_after_seconds"), "float", ""),
     ("Video", "Stop after no shots for (minutes)", ("live", "idle_minutes"), "float", "0: never."),
     ("Video", "Start OBS with the booth", ("live", "launch_obs"), "bool", ""),
-    ("Video", "OBS program", ("live", "obs_path"), "text", "Empty: the one Shotcast set up, else Program Files."),
+    ("Video", "OBS program", ("live", "obs_path"), "text", "Empty: the one RoundLocker set up, else Program Files."),
     ("Video", "GSPro's sound device", ("live", "game_sound_device"), "text",
      "The Windows output GSPro plays to, for its sound in the stream (docs/tracking.md#game-sound). Empty: none."),
     ("Video", "Game sound level (dB)", ("live", "game_sound_db"), "float", "Below the voices, like -10."),
@@ -614,17 +614,17 @@ CONFIG_FIELDS: list[tuple[str, str, tuple[str, ...], str, str]] = [
      "Each stream OBS records (the tray's \"Set up the live stream\") as a .ts file; 0: not kept. "
      "About 1.2 GB an hour."),
     ("Video", "Recordings folder", ("live", "local_dir"), "text",
-     "In the Shotcast folder unless it's a full path (like D:\\Golf videos)."),
+     "In the RoundLocker folder unless it's a full path (like D:\\Golf videos)."),
     ("Alerts", "Health checks", ("health", "enabled"), "bool",
      "Warns on the ON AIR badge when the booth stops reading GSPro the way it should."),
     ("Alerts", "Phone pushes", ("notify", "provider"), "choice:ntfy|none", "ntfy sends them to NTFY_TOPIC."),
     ("Alerts", "Push levels", ("notify", "levels"), "list", "fail, warn."),
     ("Alerts", "Push when it's all cleared", ("notify", "cleared"), "bool", ""),
     ("Alerts", "Don't repeat a push for (hours)", ("notify", "repeat_hours"), "float", ""),
-    ("Advanced", "Shotcast's CPU priority", ("process_priority",), "choice:below_normal|normal|idle",
+    ("Advanced", "RoundLocker's CPU priority", ("process_priority",), "choice:below_normal|normal|idle",
      "below_normal keeps GSPro smooth."),
-    ("Advanced", "CPU cores for Shotcast", ("max_cpu_cores",), "int", "Empty: all of them."),
-    ("Advanced", "Log what Shotcast costs the PC", ("perf_log",), "bool",
+    ("Advanced", "CPU cores for RoundLocker", ("max_cpu_cores",), "int", "Empty: all of them."),
+    ("Advanced", "Log what RoundLocker costs the PC", ("perf_log",), "bool",
      "CPU, memory and GPU every 5 s, for problem reports."),
 ]
 
@@ -657,7 +657,7 @@ def _paired_field(keys: tuple[str, ...]) -> bool:
 
 
 def fields_for(paired: bool) -> tuple[list, list, list]:
-    """(tabs, config fields, .env fields) the Settings window has. Paired with Shotcast Cloud: only the
+    """(tabs, config fields, .env fields) the Settings window has. Paired with RoundLocker Cloud: only the
     settings a cloud profile uses, never service routes or provider keys."""
     if not paired:
         return TABS, CONFIG_FIELDS, ENV_FIELDS
@@ -667,12 +667,12 @@ def fields_for(paired: bool) -> tuple[list, list, list]:
 
 
 def check_paired_changes(config_changes: dict, env_changes: dict, web: bool = False) -> None:
-    """Paired with Shotcast Cloud: ValueError for a change to anything a cloud profile doesn't keep, and
+    """Paired with RoundLocker Cloud: ValueError for a change to anything a cloud profile doesn't keep, and
     with booth settings kept from the website (`web`), to one of theirs (cloud_settings.owned)."""
     bad = [".".join(k) for k in config_changes if not _paired_field(k)]
     bad += list(env_changes)
     if bad:
-        raise ValueError("Not used while this PC is paired with Shotcast Cloud: " + ", ".join(bad))
+        raise ValueError("Not used while this PC is paired with RoundLocker Cloud: " + ", ".join(bad))
     if web:
         from .cloud_settings import owned
 
@@ -795,7 +795,7 @@ class SettingsWindow:
         env_path = self.home / ".env"
         self.env_text = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
         self.win = w = tk.Toplevel(ui.root)
-        w.title("Shotcast settings")
+        w.title("RoundLocker settings")
         w.minsize(self._px(560), self._px(420))
         w.protocol("WM_DELETE_WINDOW", self.close)
         self.vars: dict[Any, Any] = {}
@@ -816,7 +816,7 @@ class SettingsWindow:
                 note = "Uses the account's booth allowance. Off: shots and rounds are still recorded."
             self._config_row(tab_name, label, keys, kind, note)
         if not self.paired:
-            self._note("API keys", "Keys stay on this PC, in .env in the Shotcast folder. "
+            self._note("API keys", "Keys stay on this PC, in .env in the RoundLocker folder. "
                                    "Check tries one against its service.")
             self._note("API keys", uses_note(self.cfg))
             for tab_name, label, key, secret, checkable in env_fields:
@@ -987,7 +987,7 @@ class SettingsWindow:
 
         f, tab = self.frames["GSPro"], "GSPro"
         self._note(tab, "The folder GSPro is installed in (the one with GSPLauncher.exe; usually C:\\GSProV1). "
-                        "Shotcast reads GSPconnect's shot log and the course files from it.")
+                        "RoundLocker reads GSPconnect's shot log and the course files from it.")
         r = self._next(tab)
         current = gspro_dir.folder_of(self.cfg.source.connector_log) or ""
         self.gspro = tk.StringVar(value=current)
@@ -1036,7 +1036,7 @@ class SettingsWindow:
                         "Save or cancel this window before editing the files by hand.")
         for text, fn in (("Edit config.yaml", lambda: edit_file(self.home / "config.yaml")),
                          ("Edit .env" if self.paired else "Edit .env (API keys)", lambda: edit_file(self.home / ".env")),
-                         ("Open the Shotcast folder", lambda: open_file(self.home)),
+                         ("Open the RoundLocker folder", lambda: open_file(self.home)),
                          ("Open logs", lambda: open_file(self.home / "logs"))):
             ttk.Button(f, text=text, command=fn, width=28).grid(row=self._next(tab), column=0, sticky="w", pady=self._px(3))
 
@@ -1091,7 +1091,7 @@ class SettingsWindow:
                                                       env_path.read_text(encoding="utf-8") if env_path.exists() else "",
                                                       config_changes, env_changes, gspro)
             except ValueError as e:
-                messagebox.showerror("Shotcast settings", str(e), parent=self.win)
+                messagebox.showerror("RoundLocker settings", str(e), parent=self.win)
                 return
             write_atomic(config_path, config_text)
             write_atomic(env_path, env_text)
@@ -1122,7 +1122,7 @@ class SettingsWindow:
             log.info("Settings saved between rounds: restarting the booth to use them")
             threading.Thread(target=self.tray.restart_booth, daemon=True).start()
             return
-        if messagebox.askyesno("Shotcast settings", "Saved. The booth uses them once it restarts, and a round "
+        if messagebox.askyesno("RoundLocker settings", "Saved. The booth uses them once it restarts, and a round "
                                "may be in progress.\n\nRestart the booth now? (It takes a few seconds; "
                                "No keeps the round going, and they apply at the next restart.)",
                                parent=self.ui.root):

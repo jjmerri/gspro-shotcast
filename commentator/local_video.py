@@ -141,7 +141,7 @@ def delete(folder: str | Path, session: str) -> dict | None:
 
 
 def folder(live, home: str | Path = ".") -> Path | None:
-    """Where the booth keeps the round videos (config live.local_dir, from the Shotcast folder), or None
+    """Where the booth keeps the round videos (config live.local_dir, from the RoundLocker folder), or None
     when they aren't kept."""
     return Path(home, live.local_dir) if live.enabled and live.local_keep_days else None
 

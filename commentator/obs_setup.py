@@ -1,5 +1,5 @@
 """Sets OBS up for the live stream (docs/tracking.md#live-stream), from the tray: downloads OBS's
-portable build into the Shotcast folder (its settings stay in there, apart from any other OBS),
+portable build into the RoundLocker folder (its settings stay in there, apart from any other OBS),
 writes its settings so its recording output is the HLS stream the booth mirrors, and then, with OBS
 running, adds a Game Capture of GSPro over obs-websocket.
 """
@@ -118,7 +118,7 @@ def write_settings(home: str | Path, password: str, playlist: Path, port: int = 
     rename(home)   # (an earlier setup's, under the old name: kept, not made again)
     folder = obs_folder(home)
     (folder / "portable_mode.txt").touch()
-    (folder / "disable_updater.txt").touch()   # this copy is updated with Shotcast's setup
+    (folder / "disable_updater.txt").touch()   # this copy is updated with RoundLocker's setup
     cfg = folder / "config" / "obs-studio"
     _ini(cfg / "global.ini", {"General": {"LastVersion": LAST_VERSION}})
     _ini(cfg / "user.ini", {"Basic": {"Profile": NAME, "ProfileDir": NAME,

@@ -93,7 +93,7 @@ class Store(ShotsMixin,
         self.db.commit()
 
     def attach_history(self, path: str) -> None:
-        """A paired booth's history from Shotcast Cloud (cloud_history): its file attached, and the booth's
+        """A paired booth's history from RoundLocker Cloud (cloud_history): its file attached, and the booth's
         past (the side's and player's earlier rounds, booth_history's nights before today) read through
         views of it and of this file's own rows. Never called self-hosted: every read is this file's."""
         from .. import cloud_history
@@ -103,7 +103,7 @@ class Store(ShotsMixin,
         self.history.past_shots, self.history.attached = views["shots"], cloud_history.SCHEMA
 
     def all_time(self, player: str):
-        """A paired booth's all-time record of a player from Shotcast Cloud (cloud_history.record, a
+        """A paired booth's all-time record of a player from RoundLocker Cloud (cloud_history.record, a
         recall.AllTime), else None: self-hosted, or no answer with one kept."""
         if not self.history.attached:
             return None

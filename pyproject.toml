@@ -30,7 +30,7 @@ dependencies = [
 capture = ["mss>=9", "rapidocr>=3", "onnxruntime>=1.17", "scapy>=2.5"]
 # Claude calls (the default pre-shot look, opener and closer) and the Google voices. The GPT calls
 # and the OpenAI voices need no extra package.
-# (segno: the QR codes on a Shotcast Cloud venue bay's claim cards, commentator/cloud_cards.py.)
+# (segno: the QR codes on a RoundLocker Cloud venue bay's claim cards, commentator/cloud_cards.py.)
 cloud = ["anthropic", "google-cloud-texttospeech>=2.27", "segno>=1.6"]
 # Optional: the fast minimap hazard read by TypeSafe's Jev (minimap.provider: jev).
 jev = ["typesafe-sdk>=0.7"]
@@ -51,7 +51,7 @@ roundlocker = "commentator.__main__:main"
 shotcast = "commentator.__main__:main"   # (its name before the rename)
 
 [tool.setuptools.packages.find]
-# roundlocker_scoring (scoring/: the league scoring rules, shared with Shotcast Cloud) ships inside the app.
+# roundlocker_scoring (scoring/: the league scoring rules, shared with RoundLocker Cloud) ships inside the app.
 where = [".", "scoring/src"]
 include = ["commentator*", "roundlocker_scoring*"]
 
@@ -63,6 +63,6 @@ asyncio_mode = "auto"
 testpaths = ["tests", "scoring/tests"]
 pythonpath = ["scoring/src", "."]   # this checkout's scoring package, whatever the venv maps
 # In parallel, one worker per core (-n0 runs serially: quicker for one test); tests.cloud_isolation
-# keeps every test away from this PC's own Shotcast Cloud pairing; tests.shard adds --shard I/N (CI's
+# keeps every test away from this PC's own RoundLocker Cloud pairing; tests.shard adds --shard I/N (CI's
 # Windows run is split with it).
 addopts = "-n auto -p tests.cloud_isolation -p tests.shard"

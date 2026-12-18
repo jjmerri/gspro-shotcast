@@ -1,7 +1,7 @@
 """Rejects commentary lines that state numbers or outcomes the facts don't support.
 
 The checks of a line against its facts (check_line, the number, score and margin rules, meta_talk,
-bare_acknowledgement) are roundlocker_scoring.grounding's, shared with Shotcast Cloud; the booth's own
+bare_acknowledgement) are roundlocker_scoring.grounding's, shared with RoundLocker Cloud; the booth's own
 (repeated phrases, calls held to, players' notes) are here.
 """
 

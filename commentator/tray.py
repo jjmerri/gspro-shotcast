@@ -1,9 +1,9 @@
-"""The Windows app: a tray icon that runs Shotcast in the background.
+"""The Windows app: a tray icon that runs RoundLocker in the background.
 
-`shotcast tray` (what the installer's shortcut and "Start with Windows" run) keeps the booth running
+`roundlocker tray` (what the installer's shortcut and "Start with Windows" run) keeps the booth running
 as a child process (restarting it if it crashes), serves the stats page on this PC, and puts the
 rest in the tray menu: the stats page, health warnings, settings, the screen check, a backup, updates
-and starting with Windows. Your files live in the home folder (%LOCALAPPDATA%\\Shotcast by default):
+and starting with Windows. Your files live in the home folder (%LOCALAPPDATA%\\RoundLocker by default):
 config.yaml, .env, the league file and logs\\ (the season database, backups and logs), apart from
 the app, so updating or reinstalling never touches them.
 """
@@ -31,7 +31,7 @@ log = logging.getLogger(__name__)
 
 APP = "RoundLocker"
 OLD_APP = "Shotcast"   # its name before (the Run value, the tray's lock): see migrate
-CHANGELOG_URL = "https://github.com/jjmerri/gspro-shotcast/blob/main/commentator/changelog.md"
+CHANGELOG_URL = "https://github.com/jjmerri/roundlocker/blob/main/commentator/changelog.md"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 STATS_PORT = 8765
 PUBLISH_AFTER_EDIT_S = 60.0   # a run of edits on the local page goes up once, this long after the last
@@ -251,7 +251,7 @@ def set_notifies_when_ready(on: bool) -> None:
 
 
 def installs_updates() -> bool:
-    """Whether a downloaded update installs by itself: as Shotcast starts, or once GSPro's been closed
+    """Whether a downloaded update installs by itself: as RoundLocker starts, or once GSPro's been closed
     (or nobody's struck a ball) IDLE_INSTALL_S (the menu's tick box). Off, it waits for Restart to update."""
     return _flag("InstallUpdates", True)
 
@@ -661,7 +661,7 @@ class Tray:
     def __init__(self, home: Path, cfg, first_run: bool = False, paired=None, launch_home: Path | None = None) -> None:
         from .updater import current_version
 
-        # Paired with Shotcast Cloud as the tray starts (a cloud.Profile, whose home `home` is): its
+        # Paired with RoundLocker Cloud as the tray starts (a cloud.Profile, whose home `home` is): its
         # mode till it stops (commentator.cloud). `launch_home`: the self-hosted home it was started
         # for, which "Start with Windows" keeps (the pairing is looked for afresh at each start).
         self.cloud = paired
@@ -933,7 +933,7 @@ class Tray:
 
             open_test(self.ui, self)
         else:
-            self.info("Run  shotcast test-booth  in the Command prompt (More) to test the booth"
+            self.info("Run  roundlocker test-booth  in the Command prompt (More) to test the booth"
                       + (" (paired: the speakers)." if getattr(self, "cloud", None) is not None else "."))
 
     def round_in_progress(self, since: float | None = None) -> bool | None:
@@ -1050,7 +1050,7 @@ class Tray:
         try:
             if obs_setup.installed(self.home) or self.ui is None or self.ui.ask(
                     f"Set up the live stream on the stats page?\n\nThis downloads OBS Studio {obs_setup.OBS_VERSION} "
-                    f"({obs_setup.OBS_ZIP_MB} MB) into the Shotcast folder, apart from any other OBS, and sets it up "
+                    f"({obs_setup.OBS_ZIP_MB} MB) into the RoundLocker folder, apart from any other OBS, and sets it up "
                     f"to stream GSPro's screen and sound while rounds are played."):
                 threading.Thread(target=self._setup_live, name="live-setup", daemon=True).start()
                 return
@@ -1093,16 +1093,16 @@ class Tray:
             kept = (f" Each round's video is kept on this PC for {cfg.live.local_keep_days} days "
                     f"(More, Open the recordings folder)." if cfg.live.local_keep_days else "")
             if cfg.publish.bucket:
-                self.info("The live stream is set up. OBS starts with Shotcast, runs by the clock and streams "
+                self.info("The live stream is set up. OBS starts with RoundLocker, runs by the clock and streams "
                           "GSPro while rounds are played (on the stats page's Live tab); \"Start the live "
                           "stream\" in this menu tries it now." + kept)
             elif kept:
-                self.info("OBS is set up. It starts with Shotcast, runs by the clock and records GSPro while "
+                self.info("OBS is set up. It starts with RoundLocker, runs by the clock and records GSPro while "
                           "rounds are played." + kept + " Publishing the stats page (Settings, Sharing) "
                           "streams it on the page's Live tab too.")
             else:
                 self.info("OBS is set up. The live stream plays on the stats page's Live tab, so it starts "
-                          "once the stats page is published (Settings, Sharing): then OBS starts with Shotcast "
+                          "once the stats page is published (Settings, Sharing): then OBS starts with RoundLocker "
                           "and streams GSPro while rounds are played.")
         except Exception as e:
             log.exception("Setting up the live stream failed")
@@ -1112,9 +1112,9 @@ class Tray:
             self._refresh()
 
     def _console_env(self, env: dict | None = None) -> dict | None:
-        """A console's environment: `env` (None: this process's, as it is). Paired with Shotcast Cloud,
+        """A console's environment: `env` (None: this process's, as it is). Paired with RoundLocker Cloud,
         without the profile's AI and voice keys and OBS's password this tray loaded: the window can stay open past an
-        unpair, and a Shotcast started in it loads the keys of whatever it then runs as for itself."""
+        unpair, and a RoundLocker started in it loads the keys of whatever it then runs as for itself."""
         if getattr(self, "cloud", None) is None:
             return env
         from .cloud import ENV_KEYS, LOCAL_ENV_KEYS
@@ -1128,13 +1128,13 @@ class Tray:
         self.notify("Bring GSPro to the front: the screen check reads it in 8 seconds.")
 
     def command_prompt(self, *_) -> None:
-        """A terminal in the home folder where `shotcast <command>` runs this app's Python."""
+        """A terminal in the home folder where `roundlocker <command>` runs this app's Python."""
         from . import dotenv
 
         py = Path(python_exe()).parent
         # (each command there loads .env itself, as it is then: none inherits a key since taken out of it)
         env = {**dotenv.without_files(os.environ), "PATH": os.pathsep.join([str(py), str(py / "Scripts"), os.environ.get("PATH", "")])}
-        hello = "Shotcast commands: shotcast --help (for example shotcast publish, shotcast backup)"
+        hello = "RoundLocker commands: roundlocker --help (for example roundlocker publish, roundlocker backup)"
         subprocess.Popen(["cmd", "/k", "echo", hello], cwd=self.home, env=self._console_env(env),
                          creationflags=NEW_CONSOLE)
 
@@ -1178,7 +1178,7 @@ class Tray:
                     "player names, but no API keys.")
             url = self.cfg.report.upload_url
             if url and self.ui is not None and self.ui.ask(
-                    f"Saved {path.name}. {what}\n\nSend it to Shotcast support now? You'll get a short "
+                    f"Saved {path.name}. {what}\n\nSend it to RoundLocker support now? You'll get a short "
                     "code to pass on to whoever is helping you. Reports are deleted after two weeks."):
                 try:
                     code = report.show_code(report.upload(path, url))
@@ -1232,21 +1232,21 @@ class Tray:
             if release is None:
                 self.checked_at = datetime.now()
                 if told:
-                    self.info(f"Shotcast {self.version} is the latest version.")
+                    self.info(f"RoundLocker {self.version} is the latest version.")
                 return
             path = updater.download(release, self.home / "updates")
             self.update = (release, path)
             self._refresh()
-            later = ("it installs itself when Shotcast next starts, or once nobody's played for a while"
+            later = ("it installs itself when RoundLocker next starts, or once nobody's played for a while"
                      if installs_updates() else "choose Restart to update in the tray menu")
-            text = (f"Shotcast {release.version} is downloaded and ready (you have {self.version}).\n\n"
-                    "Update now? Shotcast restarts for it, so not in the middle of a round. "
+            text = (f"RoundLocker {release.version} is downloaded and ready (you have {self.version}).\n\n"
+                    "Update now? RoundLocker restarts for it, so not in the middle of a round. "
                     f"Later: {later}.")
             if told:
                 if self.ui is not None and self.ui.ask(text):
                     self.apply_update()
             else:
-                self.notify(f"Shotcast {release.version} is ready: {later}.")
+                self.notify(f"RoundLocker {release.version} is ready: {later}.")
         except Exception as e:
             log.warning("Update check failed: %r", e)
             if told:
@@ -1280,13 +1280,13 @@ class Tray:
             log.info("Season backup before the update: %s", path.name if path else "no database yet")
         except Exception:
             log.exception("Season backup before the update failed (updating anyway: it doesn't touch the season)")
-        # The folder Shotcast starts in again: paired, the self-hosted one it was started for, never
+        # The folder RoundLocker starts in again: paired, the self-hosted one it was started for, never
         # the cloud profile (which would then be taken for the self-hosted home once unpaired).
         home = (getattr(self, "launch_home", None) or self.home).resolve()
         updater.install(installer, version, home if home != default_home().resolve() else None)
 
     def install_at_start(self) -> bool:
-        """As Shotcast starts, before the booth: an update downloaded earlier installs now, unless
+        """As RoundLocker starts, before the booth: an update downloaded earlier installs now, unless
         something's on anyway (GSPro open, a booth left from before, a round or the stream). True when
         it's installing, and this app should end."""
         from . import updater
@@ -1296,11 +1296,11 @@ class Tray:
         if not found or updater.auto_tried(folder, found[0]):
             return False
         if gspro_running() or other_booths() or self.round_in_progress() or not self.surely_off_air():
-            log.info("Not installing the downloaded update to %s as Shotcast starts: GSPro or a booth is running", found[0])
+            log.info("Not installing the downloaded update to %s as RoundLocker starts: GSPro or a booth is running", found[0])
             # Offered in the menu, and installed once idle, without waiting for the next check.
             self.update = (updater.Release(version=found[0], url="", sha256_url="", name=found[1].name, page=""), found[1])
             return False
-        log.info("Installing the downloaded update to %s as Shotcast starts", found[0])
+        log.info("Installing the downloaded update to %s as RoundLocker starts", found[0])
         updater.mark_auto(folder, found[0])
         self._install(*found)
         return True
@@ -1330,7 +1330,7 @@ class Tray:
         if open_:
             mins = int(ago // 60)
             if not self.ui.countdown(
-                    f"Shotcast {version} is ready, and nobody's hit a shot in {mins} minutes, so it installs "
+                    f"RoundLocker {version} is ready, and nobody's hit a shot in {mins} minutes, so it installs "
                     "in {s} seconds. GSPro stays open; the booth is back in about a minute.",
                     INSTALL_WARN_S, "Install now", "Postpone"):
                 self._postponed_until = self._clock() + IDLE_INSTALL_S
@@ -1349,7 +1349,7 @@ class Tray:
             self.apply_update()
         except Exception:
             log.exception("Installing the update to %s failed", version)
-            self.notify(f"Shotcast {version} didn't install: choose Restart to update in the menu.")
+            self.notify(f"RoundLocker {version} didn't install: choose Restart to update in the menu.")
             return False
         return True
 
@@ -1390,7 +1390,7 @@ class Tray:
 
     def whats_new(self, *_) -> None:
         """What's new, from the menu: the last few releases."""
-        if not self._whats_new(f"What's new in Shotcast {self.version}",
+        if not self._whats_new(f"What's new in RoundLocker {self.version}",
                                [r for r in changelog.releases() if not changelog.newer(r.version, self.version)][:5]):
             webbrowser.open(CHANGELOG_URL)
 
@@ -1407,13 +1407,13 @@ class Tray:
         edit_file(self.home / ".env")
 
     def about(self, *_) -> None:
-        webbrowser.open("https://github.com/jjmerri/gspro-shotcast#readme")
+        webbrowser.open("https://github.com/jjmerri/roundlocker#readme")
 
     def quit_asked(self, *_) -> None:
         """Quit from the menu: it's the last item, easy to hit by mistake, and takes the booth and the
         stream off air, so it asks first."""
         if self.ui is not None and self.ui.ok and not self.ui.ask(
-                "Quit Shotcast?\n\nThe booth stops commenting and the live stream goes off air until it's started again."):
+                "Quit RoundLocker?\n\nThe booth stops commenting and the live stream goes off air until it's started again."):
             log.info("Quit from the menu: cancelled")
             return
         log.info("Quit from the menu")
@@ -1450,7 +1450,7 @@ class Tray:
                         self.icon.stop()
                     finally:
                         # Its loop has been seen to go on after this: the tray stayed up with no booth,
-                        # holding the one-copy lock, so starting Shotcast again did nothing.
+                        # holding the one-copy lock, so starting RoundLocker again did nothing.
                         threading.Thread(target=_exit_after, args=(QUIT_GRACE_S,), name="quit-watchdog",
                                          daemon=True).start()
             finally:
@@ -1522,13 +1522,13 @@ class Tray:
             item("More", pystray.Menu(
                 item("Set up the live stream again (OBS)...", safe(self.setup_live),
                      visible=lambda _: self.cfg.live.enabled and self.cloud is None),
-                item("Open the Shotcast folder", safe(self.open_folder)),
+                item("Open the RoundLocker folder", safe(self.open_folder)),
                 item("Open the recordings folder", safe(self.open_recordings),
                      visible=lambda _: self.cfg.live.enabled and bool(self.cfg.live.local_keep_days)),
                 item("Open logs", safe(self.open_logs)),
                 item("Edit config.yaml", safe(self.edit_config)),
                 item("Edit .env" if self.cloud else "Edit .env (API keys)", safe(self.edit_keys)),
-                item("Command prompt (shotcast commands)", safe(self.command_prompt)),
+                item("Command prompt (roundlocker commands)", safe(self.command_prompt)),
             )),
             sep,
             item(lambda _: self.update_label(),
@@ -1536,7 +1536,7 @@ class Tray:
             item("Options", pystray.Menu(
                 item("Check for updates automatically", safe(self.toggle_update_checks),
                      checked=lambda _: checks_for_updates()),
-                item("Install updates automatically (as Shotcast starts, or when nobody's playing)",
+                item("Install updates automatically (as RoundLocker starts, or when nobody's playing)",
                      safe(self.toggle_update_installs), checked=lambda _: installs_updates()),
                 item("Start with Windows", safe(self.toggle_start_with_windows),
                      checked=lambda _: starts_with_windows()),
@@ -1544,7 +1544,7 @@ class Tray:
                      checked=lambda _: notifies_when_ready()),
             )),
             item("What's new", safe(self.whats_new)),
-            item(f"About Shotcast {self.version}", safe(self.about)),
+            item(f"About RoundLocker {self.version}", safe(self.about)),
             item("Quit...", self.quit_asked),
         )
 
@@ -1568,7 +1568,7 @@ class Tray:
         return "orange" if issues else "green"
 
     def issues(self) -> list[tuple[str, str]]:
-        """The booth's open issues and, paired with Shotcast Cloud, how its uploads stand; failures first."""
+        """The booth's open issues and, paired with RoundLocker Cloud, how its uploads stand; failures first."""
         return sorted(health_issues(self.cfg.log_dir) + self.cloud_issues(), key=lambda i: i[0] != "fail")
 
     def cloud_issues(self) -> list[tuple[str, str]]:
@@ -1578,7 +1578,7 @@ class Tray:
             return []
         from .cloud_booth import HEALTH
 
-        mine = [("fail", f"Shotcast Cloud: {prof.problem}")] if prof.problem else []
+        mine = [("fail", f"RoundLocker Cloud: {prof.problem}")] if prof.problem else []
         return mine + [i for i in health_issues(self.cfg.log_dir, HEALTH) if i not in mine]
 
     # -- running
@@ -1663,7 +1663,7 @@ class Tray:
             if self.install_at_start():
                 return
         except Exception:
-            log.exception("Installing the downloaded update as Shotcast starts failed")
+            log.exception("Installing the downloaded update as RoundLocker starts failed")
         self.start_stats()
         if other_booths():
             self.booth.state = "other"
@@ -1676,7 +1676,7 @@ class Tray:
             icon.visible = True
             threading.Thread(target=self._watch, name="watch", daemon=True).start()
             if self.first_run:
-                self.info("Shotcast is running and recording your shots. Its icon is in the taskbar's "
+                self.info("RoundLocker is running and recording your shots. Its icon is in the taskbar's "
                           "notification area (under ^ if it's hidden): right-click it for the stats page and "
                           "Settings. Then, with GSPro on a hole, choose Check the screen read.")
             self._after_update()
@@ -1771,4 +1771,4 @@ def self_test(home: Path, cfg) -> None:
     out = subprocess.run([python_exe(), "-m", "commentator", "check", "--help"], cwd=home,
                          capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stderr
-    print(f"OK: Shotcast {tray.version}, home {home}, stats at {tray.stats_url}")
+    print(f"OK: RoundLocker {tray.version}, home {home}, stats at {tray.stats_url}")

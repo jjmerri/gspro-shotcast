@@ -370,7 +370,7 @@ def scrub_jsonl(data: bytes, scrub) -> str:
 
 def env_files(config_path: Path, paired: bool = False) -> list[Path]:
     """Both .env files the booth loads (__main__._load_env): beside the code and beside config.yaml
-    (`paired`, a Shotcast Cloud profile's: its own only)."""
+    (`paired`, a RoundLocker Cloud profile's: its own only)."""
     if paired:
         return [config_path.resolve().parent / ".env"]
     from . import dotenv
@@ -681,8 +681,8 @@ def _last_lm_type(logs: list[Path]) -> str | None:
 def build(cfg: Config, config_path: Path = Path("config.yaml"), description: str = "",
           paired: bool = False) -> Path:
     """Write the report zip into folder(cfg) and return its path. `description` is the sender's own
-    words on what went wrong (optional), at the top of summary.txt. `paired`: Shotcast started paired
-    with Shotcast Cloud (cloud.startup), so it's the profile's report."""
+    words on what went wrong (optional), at the top of summary.txt. `paired`: RoundLocker started paired
+    with RoundLocker Cloud (cloud.startup), so it's the profile's report."""
     with _building:
         return _build(cfg, config_path, description, paired)
 
@@ -691,7 +691,7 @@ def _build(cfg: Config, config_path: Path, description: str = "", paired: bool =
     from .updater import current_version
 
     log_dir = Path(cfg.log_dir)
-    # Paired with Shotcast Cloud: the report is the profile's, so what GSPro and the launch monitor's
+    # Paired with RoundLocker Cloud: the report is the profile's, so what GSPro and the launch monitor's
     # software kept (their logs, GSPro.db, the round file, and the booth's copies of GSPro's log and
     # round files), from before the pairing too, is left out.
     env: dict[str, str] = {}
@@ -704,10 +704,11 @@ def _build(cfg: Config, config_path: Path, description: str = "", paired: bool =
     out_dir = folder(cfg)
     out_dir.mkdir(parents=True, exist_ok=True)
     # A random tail: the CLI and the tray can make one in the same second, in separate processes.
-    path = out_dir / f"shotcast-report-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}.zip"
+    path = out_dir / f"roundlocker-report-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}.zip"
     summary: list[str] = [
+        # (Its first words, Shotcast's from before the rename, are what the report-drop stack checks for.)
         f"Shotcast problem report, {time.strftime('%Y-%m-%d %H:%M:%S %Z')}",
-        f"Shotcast {current_version()} on {platform.platform()}, Python {platform.python_version()}",
+        f"RoundLocker {current_version()} on {platform.platform()}, Python {platform.python_version()}",
         "",
         "== What went wrong (the sender's words) ==",
         scrub_private(_SECRET_LINE.sub(r"\1<redacted>", scrub(description.strip()))) or "(none given)",
@@ -758,7 +759,7 @@ def _build(cfg: Config, config_path: Path, description: str = "", paired: bool =
         source = cfg.source
         summary.append(f"source.type: {source.type}")
         if paired:
-            summary.append("GSPro's and the launch monitor's own files: left out (paired with Shotcast Cloud)")
+            summary.append("GSPro's and the launch monitor's own files: left out (paired with RoundLocker Cloud)")
         summary.append("Connector log " + _describe(Path(source.connector_log)))
         for p in [] if paired else _gspro_logs(cfg):
             summary.append("GSPro log " + _describe(p))
@@ -927,7 +928,8 @@ def _build(cfg: Config, config_path: Path, description: str = "", paired: bool =
             return p.stat().st_mtime
         except OSError:
             return 0.0
-    older = [p for p in sorted(out_dir.glob("shotcast-report-*.zip"), key=age) if p != path]
+    older = [p for p in sorted([*out_dir.glob("roundlocker-report-*.zip"), *out_dir.glob("shotcast-report-*.zip")],
+                               key=age) if p != path]   # (shotcast-: from before the rename)
     for old in older[:max(0, len(older) - (KEEP_REPORTS - 1))]:
         try:
             old.unlink(missing_ok=True)
@@ -1012,12 +1014,12 @@ def fetch(code: str, out_dir: Path, stack: str = "shotcast-report-drop", region:
     outputs = session.client("cloudformation").describe_stacks(StackName=stack)["Stacks"][0]["Outputs"]
     bucket = next(o["OutputValue"] for o in outputs if o["OutputKey"] == "BucketName")
     out_dir.mkdir(parents=True, exist_ok=True)
-    dest = out_dir / f"shotcast-report-{code}.zip"
+    dest = out_dir / f"roundlocker-report-{code}.zip"
     try:
         session.client("s3").download_file(bucket, f"kept/{code}.zip", str(dest))
     except Exception as e:
         if getattr(e, "response", {}).get("Error", {}).get("Code") in ("404", "NoSuchKey"):
-            raise ValueError(f"No report under {show_code(code)}: mistyped, not a Shotcast report, "
+            raise ValueError(f"No report under {show_code(code)}: mistyped, not a RoundLocker report, "
                              "or over two weeks old") from None
         raise
     return dest

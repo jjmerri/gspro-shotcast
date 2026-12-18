@@ -1,4 +1,4 @@
-"""The live chat on Shotcast Cloud, booth side: what members watching this bay's stream say on their
+"""The live chat on RoundLocker Cloud, booth side: what members watching this bay's stream say on their
 leagues' Live tabs (the cloud's docs/dev/chat.md), offered to the booth through the same calls it
 makes of the site stack's chat table (chat.ChatTable), so engine/chat.py reads and answers it the
 same way. The cloud keeps the chat open while the stream is live, so there's no on-air heartbeat.
@@ -66,7 +66,7 @@ class CloudChat:
         for _ in range(MAX_PAGES):
             r = cloud.request("GET", f"/api/streams/{sid}/chat", params={"after": self._last})
             if r.status_code != 200:
-                raise RuntimeError(f"Shotcast Cloud's chat answered {r.status_code}")
+                raise RuntimeError(f"RoundLocker Cloud's chat answered {r.status_code}")
             rows = (r.json() or {}).get("messages") or []
             now = _server_time(r)
             for row in rows:
@@ -103,4 +103,4 @@ class CloudChat:
             return
         r = self.stream.cloud_of().request("POST", f"/api/streams/{sid}/chat/aired", body={"ids": [n]})
         if r.status_code != 204:
-            raise RuntimeError(f"Shotcast Cloud didn't take the aired mark: {r.status_code}")
+            raise RuntimeError(f"RoundLocker Cloud didn't take the aired mark: {r.status_code}")

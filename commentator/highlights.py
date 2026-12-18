@@ -617,7 +617,7 @@ def finish(shots: list[dict], talk: tuple | None = None) -> dict | None:
 
 
 # A team's shot that a league week's lead turned on, for its recap (recap.turn_moments): the shared
-# package's, used by Shotcast Cloud too (it reads only a round's shots).
+# package's, used by RoundLocker Cloud too (it reads only a round's shots).
 turn_shot = shared.turn_shot
 counted_players = shared.counted_players
 LONG_PUTT_FEET = shared.LONG_PUTT_FEET   # a putt holed from this far is worth showing where a lead turned

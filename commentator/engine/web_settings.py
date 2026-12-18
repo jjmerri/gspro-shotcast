@@ -46,19 +46,19 @@ class WebSettingsMixin:
             new = cloud_settings.values(cloud_settings.parse(doc["settings"]), cloud_settings.AT_START)
         except Exception as e:   # noqa: BLE001 - what's taken up stands (and it's said once)
             held["revision"] = doc["revision"]
-            log.warning("Shotcast Cloud: booth settings revision %s can't be used (what's taken up stands): %s",
+            log.warning("RoundLocker Cloud: booth settings revision %s can't be used (what's taken up stands): %s",
                         doc["revision"], e)
             return
         old = held["values"]
         changed = {k: v for k, v in new.items() if old.get(k) != v}
-        log.info("Shotcast Cloud: taking up booth settings revision %s%s", doc["revision"],
+        log.info("RoundLocker Cloud: taking up booth settings revision %s%s", doc["revision"],
                  f": {', '.join(changed)}" if changed else " (nothing the booth uses changed)")
         try:
             if changed:
                 cloud_settings.apply(self.cfg, changed)
                 self._settings_changed({k.split(".", 1)[0] for k in changed}, changed, old)
         except Exception:   # (the round is picked all the same; the next pick tries this revision again)
-            log.exception("Shotcast Cloud: booth settings revision %s couldn't be taken up", doc["revision"])
+            log.exception("RoundLocker Cloud: booth settings revision %s couldn't be taken up", doc["revision"])
             return
         held["revision"], held["values"] = doc["revision"], new
 
@@ -85,7 +85,7 @@ class WebSettingsMixin:
         self._putt_read_ok = (cfg.putt_read.enabled and self.screen is not None and cfg.screen.capture == "monitor")
         if "commentary.enabled" in changed:
             if getattr(self.live_llm, "provider", None) == "off":   # (a recording-only booth: no clients)
-                log.info("Shotcast Cloud: commentary %s on the web; this booth started recording only, so it "
+                log.info("RoundLocker Cloud: commentary %s on the web; this booth started recording only, so it "
                          "takes that up when it starts again", "on" if cfg.commentary.enabled else "off")
             else:
                 self.set_commentary(cfg.commentary.enabled)
@@ -119,5 +119,5 @@ class WebSettingsMixin:
 
                 self.news_llm = build_llm(cfg.llm.news)
             except Exception as e:   # noqa: BLE001 - (a key missing, say)
-                log.warning("Shotcast Cloud: the asides' model (llm.news) couldn't be built (%s); the closer's "
+                log.warning("RoundLocker Cloud: the asides' model (llm.news) couldn't be built (%s); the closer's "
                             "writes them till the booth starts again", e)

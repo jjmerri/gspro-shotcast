@@ -213,7 +213,7 @@ def test_a_round_the_cloud_refuses_is_tried_again_later_and_doesnt_hold_up_the_n
     clock[0] += cloud_rounds.REFUSED_S
     api.answers = [httpx.Response(422, json={"error": "something_new", "message": "no"})]
     assert look().waiting == 1 and _upload(cfg, refused)["tries"] == 2
-    clock[0] += cloud_rounds.REFUSED_S                           # (put right on Shotcast Cloud meanwhile)
+    clock[0] += cloud_rounds.REFUSED_S                           # (put right on RoundLocker Cloud meanwhile)
     assert look().sent == [refused] and cloud_rounds.outstanding(cfg.db_path) == []
 
 
@@ -386,7 +386,7 @@ def test_a_413_lambda_wrote_itself_is_the_rounds_alone_and_doesnt_hold_up_the_ne
     api.answers = [httpx.Response(413, json={"Message": "8392551 byte payload is too large for the Invoke API"})]
     out = _drain(cl, cfg)
     assert out.sent == [good] and out.waiting == 1 and _upload(cfg, big)["tries"] == 1
-    assert _upload(cfg, big)["error"] == "Shotcast Cloud: HTTP 413: the round is too big to send"
+    assert _upload(cfg, big)["error"] == "RoundLocker Cloud: HTTP 413: the round is too big to send"
 
 
 @pytest.mark.parametrize("answer", [httpx.Response(404, json={"detail": "Not Found"}),
@@ -409,10 +409,10 @@ def test_the_upload_command_fails_while_a_round_is_refused_and_says_why(tmp_path
     monkeypatch.setattr(cloud_rounds, "CEILING_S", 0.0)   # (no waiting out the quiet here)
     s.db.close()
     api.answers = [httpx.Response(422, json={"error": "invalid_body", "message": "not a round"})]
-    with pytest.raises(SystemExit, match="1 round.*still aren't on Shotcast Cloud") as e:
+    with pytest.raises(SystemExit, match="1 round.*still aren't on RoundLocker Cloud") as e:
         cloud.main(["upload"])
     assert "Sent 0 round(s); 1 to retry" in capsys.readouterr().out and u in str(e.value) and "not a round" in str(e.value)
-    cloud.main(["upload"])                                # (put right on Shotcast Cloud: another run sends it)
+    cloud.main(["upload"])                                # (put right on RoundLocker Cloud: another run sends it)
     assert "Sent 1" in capsys.readouterr().out and u in api.rounds
 
 
@@ -776,7 +776,7 @@ def test_the_upload_command_doesnt_wait_for_a_round_that_cant_be_read(api, monke
         raise ValueError("a row that can't be read")
     monkeypatch.setattr(cloud_rounds, "body", body)
     monkeypatch.setattr(cloud.time, "sleep", lambda s: pytest.fail("it waited"))
-    with pytest.raises(SystemExit, match="1 round.*still aren't on Shotcast Cloud") as e:
+    with pytest.raises(SystemExit, match="1 round.*still aren't on RoundLocker Cloud") as e:
         cloud.main(["upload"])
     assert u in str(e.value)
 

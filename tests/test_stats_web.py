@@ -1903,7 +1903,7 @@ def test_alerts_in_another_sites_iframe_point_to_the_page_in_its_own_tab():
         + re.search(r"\nfunction drawAppPanel\(.*?\n}\n", page, re.S).group(0)
     script = """
 const location = {origin: "https://x.cloudfront.net", href: "https://x.cloudfront.net/#home?player="};
-const self = {}, box = {innerHTML: ""}, $ = () => box, siteTitle = () => "Shotcast", isIOS = () => true;
+const self = {}, box = {innerHTML: ""}, $ = () => box, siteTitle = () => "RoundLocker", isIOS = () => true;
 let top = self;
 const window = {self, get top() { return top; }};
 """ + fns + """

@@ -16,7 +16,7 @@ gets one build's video with another's lines:
 The engine builds it (Engine._build_recap): this module finds the moments, times the lines and
 publishes. How the week's told, which clips play and the request for the lines (the week's facts,
 race, choose, prompt, schema, script and the constants they share) are roundlocker_scoring.recap's,
-shared with Shotcast Cloud, and imported here as they always were.
+shared with RoundLocker Cloud, and imported here as they always were.
 """
 
 from __future__ import annotations

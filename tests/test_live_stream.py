@@ -343,9 +343,9 @@ def test_obs_download_is_checked_and_keeps_an_earlier_setup(tmp_path):
     obs_setup.download(tmp_path, sha256=sha, opener=opener)
     assert obs_setup.installed(tmp_path) and not (tmp_path / "obs/bin/64bit/obs64.pdb").exists()
     (tmp_path / "obs/config/obs-studio").mkdir(parents=True)
-    (tmp_path / "obs/config/obs-studio/user.ini").write_text("[Basic]\nProfile=Shotcast\n")
+    (tmp_path / "obs/config/obs-studio/user.ini").write_text("[Basic]\nProfile=RoundLocker\n")
     obs_setup.download(tmp_path, sha256=sha, opener=opener)          # a newer OBS: same scenes
-    assert "Shotcast" in (tmp_path / "obs/config/obs-studio/user.ini").read_text()
+    assert "RoundLocker" in (tmp_path / "obs/config/obs-studio/user.ini").read_text()
     assert sorted(p.name for p in tmp_path.iterdir()) == ["obs"]
 
 
@@ -415,7 +415,7 @@ def test_tray_sets_up_the_live_stream(tmp_path, monkeypatch):
     from commentator import obs_setup, tray
     from commentator.config import load_config
 
-    home, _ = tray.prepare_home(tmp_path / "Shotcast")
+    home, _ = tray.prepare_home(tmp_path / "RoundLocker")
     (home / "obs").mkdir()                                           # as downloaded
     monkeypatch.delenv(live_stream.PASSWORD_ENV, raising=False)
     monkeypatch.setattr(live_stream, "obs_running", lambda: False)

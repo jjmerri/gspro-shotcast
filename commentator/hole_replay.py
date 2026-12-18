@@ -32,7 +32,7 @@ import sqlite3
 from collections import Counter
 from typing import Any, Callable, Iterable
 
-from roundlocker_scoring.replay import (  # (the parts with no database: shared with Shotcast Cloud)
+from roundlocker_scoring.replay import (  # (the parts with no database: shared with RoundLocker Cloud)
     ROUND_HOURS,
     _HOLE,
     _fill_gaps,

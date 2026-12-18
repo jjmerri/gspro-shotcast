@@ -1,4 +1,4 @@
-"""A paired booth's settings from Shotcast Cloud (commentator/cloud_settings.py, engine/web_settings.py):
+"""A paired booth's settings from RoundLocker Cloud (commentator/cloud_settings.py, engine/web_settings.py):
 the website-owned ones are the app's defaults with the kept document laid over them, the PC's and the
 service's stay the profile's; fetched only when the sync's revision moves, the last good copy kept
 through failures; taken up between rounds; and nothing of it self-hosted or replaying."""

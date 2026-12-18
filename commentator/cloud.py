@@ -1,33 +1,33 @@
-"""Shotcast Cloud from the sim PC: pair it as a bay of a tenant (a home league or a venue).
+"""RoundLocker Cloud from the sim PC: pair it as a bay of a tenant (a home league or a venue).
 
 Hidden for now (there's no sign-up yet): nothing changes until this PC is paired, which is only done
-from the command line, and a pairing (or unpairing) takes effect when Shotcast next starts:
+from the command line, and a pairing (or unpairing) takes effect when RoundLocker next starts:
 
-    python -m commentator.cloud pair --api https://app.shotcastgolf.com [--name "Sim PC"]
+    python -m commentator.cloud pair --api https://app.roundlocker.com [--name "Sim PC"]
     python -m commentator.cloud status
     python -m commentator.cloud upload      send settled rounds now
     python -m commentator.cloud sync        bring the leagues kept here up to date now
     python -m commentator.cloud unpair [--force]
 
-Paired, the PC is a capture device (shotcast-cloud's docs/dev/thin-pc.md): it records rounds and sends
+Paired, the PC is a capture device (roundlocker-cloud's docs/dev/thin-pc.md): it records rounds and sends
 them up (cloud_rounds), with no league file of its own: the tenant's leagues' setups and packs are
 kept in the profile (cloud_leagues, deleted when the PC is unpaired), each round picks its league
 from them (cloud_league, engine/leagues.py) and goes up with that pick as a hint; the cloud decides.
 As players set up, the booth asks the cloud for their histories (cloud_history), kept in a
 file of their own beside the season file and read with it (deleted, with the leagues, when the PC
 is unpaired; an unpair without --force also deletes each earlier pairing's profile whose every round
-is on Shotcast Cloud: `_forget_earlier`). It runs as a separate Shotcast, a cloud
+is on RoundLocker Cloud: `_forget_earlier`). It runs as a separate RoundLocker, a cloud
 profile: the pairing marker (`marker`, with the tokens) is the machine's, at a fixed place that no
-config points to (`root`), and pairing makes the profile's own Shotcast home beside it (`home_for`):
+config points to (`root`), and pairing makes the profile's own RoundLocker home beside it (`home_for`):
 its config.yaml, .env, season file and logs.
 Everything (the booth, the tray, the command line) looks for the marker first, as it starts
-(`locate`): with none, it's the self-hosted Shotcast, exactly as before; with one, it runs from the
+(`locate`): with none, it's the self-hosted RoundLocker, exactly as before; with one, it runs from the
 profile's home and never opens the self-hosted config.yaml or .env, nor uses the service keys it was
 started with (`clean_env`). A marker that's there but can't be trusted (unreadable, edited, made on
 another PC, its profile or season file missing or another pairing's, its config.yaml invalid) is
-damage (`Damaged`): nothing starts, and it never falls back to the self-hosted Shotcast; only `cloud
+damage (`Damaged`): nothing starts, and it never falls back to the self-hosted RoundLocker; only `cloud
 status` and `cloud unpair --force` run, to repair it. A pairing the API no longer accepts (a refused
-refresh) still captures in its profile, sending nothing, and the tray says so. While Shotcast runs
+refresh) still captures in its profile, sending nothing, and the tray says so. While RoundLocker runs
 paired it holds its profile's lifecycle lock (`running`), so it isn't unpaired from under it. The
 profile's config.yaml was seeded at pair time from the self-hosted one's allow-list (`CARRIED`, less
 private bits) and is read through `booth_config`, which applies the allow-list again and forces the
@@ -93,11 +93,11 @@ CARRIED = ("personas", "llm", "tts", "source", "screen", "commentary", "news", "
 # Legacy provider keys to strip from environments handed to child processes. Never loaded or seeded.
 ENV_KEYS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_TTS_API_KEY", "AZURE_SPEECH_KEY", "OPENROUTER_API_KEY")
 # Also read from a profile's .env (never seeded into it, nor offered in the paired tray's settings): the
-# PC's own OBS's WebSocket password, for the live stream to Shotcast Cloud (cloud_stream), set there by hand.
+# PC's own OBS's WebSocket password, for the live stream to RoundLocker Cloud (cloud_stream), set there by hand.
 LOCAL_ENV_KEYS = ("OBS_WEBSOCKET_PASSWORD",)
 FIX = ("To repair it: `python -m commentator.cloud unpair --force`, then pair this PC again "
        "(`python -m commentator.cloud pair --api https://...`).")
-REPAIR = ("Shotcast Cloud no longer accepts this PC: remove it from the sims on the site, then "
+REPAIR = ("RoundLocker Cloud no longer accepts this PC: remove it from the sims on the site, then "
           "`python -m commentator.cloud unpair --force` and pair it again")
 # The API's error codes that end a pairing (its devices.py): the pass is spent or the PC was removed.
 REPAIR_CODES = frozenset({"refresh_token_invalid", "device_not_paired", "device_signed_out"})
@@ -105,18 +105,18 @@ SIGNED_OUT = "device_signed_out"     # this PC's own unpair went through (its an
 NAME_MAX = 64                        # a PC's name on the API (its devices.NAME_MAX)
 BACKUP_DAYS = 7                      # paired: the local backups kept (the newest of each of the last 7 days with one)
 LIFECYCLE = ("run", "tray")          # <home>/<who>.lock: held by a paired booth (`run`) and tray (`running`)
-# Inherited from the environment Shotcast was started in, and removed from it when paired (clean_env),
+# Inherited from the environment RoundLocker was started in, and removed from it when paired (clean_env),
 # so a paired booth only uses its profile's .env: the AI and voice services' keys and endpoint
 # overrides, and the self-hosted booth's services' (AWS, ntfy, Squabbit, SuperSaaS, OBS, TypeSafe).
 SCRUBBED = ("OPENAI_", "OPENROUTER_", "ANTHROPIC_", "CLAUDE_", "GOOGLE_", "GEMINI_", "GCLOUD_", "AZURE_", "SPEECH_",
             "ELEVENLABS_", "AWS_", "BOTO_", "NTFY_", "SQUABBIT_", "SUPERSAAS_", "OBS_", "TYPESAFE_")
-# The switch for everything Shotcast Cloud in this app. Shotcast Cloud isn't open yet, so it's off:
-# nothing here runs, a pairing file (a developer's) is ignored, and Shotcast is the self-hosted one,
+# The switch for everything RoundLocker Cloud in this app. RoundLocker Cloud isn't open yet, so it's off:
+# nothing here runs, a pairing file (a developer's) is ignored, and RoundLocker is the self-hosted one,
 # exactly as before. PREVIEW_ENV=1 turns it on for one process and what it starts (development,
 # against a test API); a PC paired that way is paired only while it's set.
 ENABLED = False
 PREVIEW_ENV = "ROUNDLOCKER_CLOUD_PREVIEW"   # (or the old SHOTCAST_CLOUD_PREVIEW: appdir.env)
-startup: Profile | None = None       # the pairing Shotcast started in (set once by __main__): None, self-hosted
+startup: Profile | None = None       # the pairing RoundLocker started in (set once by __main__): None, self-hosted
 
 
 class CloudError(Exception):
@@ -139,11 +139,11 @@ class Damaged(CloudError):
 
     def __init__(self, problem: str) -> None:
         self.problem = problem
-        super().__init__(f"This PC's Shotcast Cloud pairing can't be used: {problem}. {FIX}")
+        super().__init__(f"This PC's RoundLocker Cloud pairing can't be used: {problem}. {FIX}")
 
 
 class Unreachable(CloudError):
-    """Shotcast Cloud couldn't be reached (the network), or stayed busy: tried again later."""
+    """RoundLocker Cloud couldn't be reached (the network), or stayed busy: tried again later."""
 
 
 class PairingChanged(CloudError):
@@ -152,15 +152,15 @@ class PairingChanged(CloudError):
 
 
 class TooOld(CloudError):
-    """The API needs a newer Shotcast (426)."""
+    """The API needs a newer RoundLocker (426)."""
 
     def __init__(self, minimum: str | None) -> None:
         self.minimum = minimum or "a newer version"
-        super().__init__(f"Shotcast Cloud needs Shotcast {self.minimum} or later: update Shotcast")
+        super().__init__(f"RoundLocker Cloud needs RoundLocker {self.minimum} or later: update RoundLocker")
 
 
 def enabled() -> bool:
-    """Whether Shotcast Cloud is switched on in this app (ENABLED, or PREVIEW_ENV=1)."""
+    """Whether RoundLocker Cloud is switched on in this app (ENABLED, or PREVIEW_ENV=1)."""
     return ENABLED or appdir.env("CLOUD_PREVIEW") == "1"
 
 
@@ -468,7 +468,7 @@ def machine_id() -> str:
 
 
 def clean_env() -> list[str]:
-    """Paired, as Shotcast starts: drop the service keys and endpoint overrides it inherited (SCRUBBED),
+    """Paired, as RoundLocker starts: drop the service keys and endpoint overrides it inherited (SCRUBBED),
     so only the profile's .env sets them. Returns the names dropped."""
     gone = [k for k in os.environ if k.upper().startswith(SCRUBBED)]
     for k in gone:
@@ -548,7 +548,7 @@ def _safe(text: Any) -> str:
 
 
 def folder_key(rec: dict[str, Any]) -> tuple:
-    """What a profile is for: the pairing's API, tenant and device. (Shotcast Cloud binds a device to
+    """What a profile is for: the pairing's API, tenant and device. (RoundLocker Cloud binds a device to
     one bay for good, so the device is the bay; a bay renamed on the site is the same profile.)"""
     return identity(rec)[:3]
 
@@ -664,7 +664,7 @@ def _open_marker(raw: Any, path: Path) -> tuple[dict[str, Any], dict[str, Any], 
     if not isinstance(raw, dict):
         raise _Bad(f"{path} isn't a pairing")
     if raw.get("v") != STORE_VERSION:
-        raise _Bad(f"{path} is from another version of Shotcast")
+        raise _Bad(f"{path} is from another version of RoundLocker")
     clear = {k: v for k, v in raw.items() if k != "secret"}
     for name in ("api", "tenant_id", "device_id", "sim_name"):
         _text(clear, name)
@@ -681,14 +681,14 @@ def _open_marker(raw: Any, path: Path) -> tuple[dict[str, Any], dict[str, Any], 
         if not (isinstance(machine, str) and machine):
             raise ValueError("no computer")
     except Exception as e:   # noqa: BLE001 - a damaged file, or another Windows user's
-        raise _Bad(f"this PC's Shotcast Cloud pass can't be read ({e})") from None
+        raise _Bad(f"this PC's RoundLocker Cloud pass can't be read ({e})") from None
     try:   # (each address checked as one before it's put in its compared form)
         same = check_api(bound[0]) == bound[0] and [check_api(clear["api"]), clear["tenant_id"],
                                                     clear["device_id"]] == bound
     except CloudError:
         same = False
     if not same:
-        raise _Bad(f"{path} was changed outside Shotcast (its address, tenant or device isn't the one its "
+        raise _Bad(f"{path} was changed outside RoundLocker (its address, tenant or device isn't the one its "
                    "pass was issued for)", changed=True)
     if machine != machine_id():
         raise _Bad(f"{path} was paired on another computer", changed=True)
@@ -701,9 +701,9 @@ def _verify_profile(home: Path, bound: tuple) -> None:
     from .config import load_config
 
     if not home.is_dir():
-        raise _Bad(f"its Shotcast profile ({home}) is missing")
+        raise _Bad(f"its RoundLocker profile ({home}) is missing")
     if folder_identity(home) != bound:
-        raise _Bad(f"{home} was made for another Shotcast Cloud pairing")
+        raise _Bad(f"{home} was made for another RoundLocker Cloud pairing")
     db = home / "logs" / "season.db"
     if not db.is_file():
         raise _Bad(f"its season file ({db}) is missing")
@@ -712,7 +712,7 @@ def _verify_profile(home: Path, bound: tuple) -> None:
     except sqlite3.Error as e:
         raise _Bad(f"its season file ({db}) can't be read ({e})") from None
     if got != bound:
-        raise _Bad(f"{db} isn't this Shotcast Cloud pairing's")
+        raise _Bad(f"{db} isn't this RoundLocker Cloud pairing's")
     if not (home / "config.yaml").is_file():
         raise _Bad(f"its config.yaml ({home / 'config.yaml'}) is missing")
     try:
@@ -730,9 +730,9 @@ def _seen(path: Path) -> str | None:
 
 
 def inspect() -> Profile | None:
-    """This PC's pairing as it stands: None with no marker (the self-hosted Shotcast), else its Profile,
+    """This PC's pairing as it stands: None with no marker (the self-hosted RoundLocker), else its Profile,
     with `damage` set when it can't be trusted. Every field is checked here, so a damaged marker is
-    damage, never an error further on. Reads only: nothing is made. With Shotcast Cloud switched
+    damage, never an error further on. Reads only: nothing is made. With RoundLocker Cloud switched
     off (`enabled`), None whatever is there."""
     if not enabled():
         return None
@@ -764,9 +764,9 @@ def inspect() -> Profile | None:
 
 
 def locate() -> Profile | None:
-    """The cloud profile to run in, or None: no marker, so this is the self-hosted Shotcast. Checked
+    """The cloud profile to run in, or None: no marker, so this is the self-hosted RoundLocker. Checked
     before anything is logged or captured. Raises Damaged for a pairing that can't be trusted: nothing
-    starts then, and nothing falls back to the self-hosted Shotcast."""
+    starts then, and nothing falls back to the self-hosted RoundLocker."""
     prof = inspect()
     if prof is not None and prof.damage:
         raise Damaged(prof.damage)
@@ -781,18 +781,18 @@ def expectation(prof: Profile | None) -> str:
 def check_expected(prof: Profile | None) -> None:
     """A booth started by the tray runs only in the pairing the tray started in: PairingChanged when
     this PC was paired or unpaired since (else a booth restarted after an unpair would run as the
-    self-hosted Shotcast inside the cloud profile, and one restarted after a pairing, in a profile
+    self-hosted RoundLocker inside the cloud profile, and one restarted after a pairing, in a profile
     its tray knows nothing of)."""
     want = appdir.env("CLOUD_EXPECT")
     if enabled() and want is not None and want != expectation(prof):
-        raise PairingChanged("this PC was paired with Shotcast Cloud, or unpaired, since Shotcast started: "
-                             "quit Shotcast and start it again")
+        raise PairingChanged("this PC was paired with RoundLocker Cloud, or unpaired, since RoundLocker started: "
+                             "quit RoundLocker and start it again")
 
 
 def _lifecycle(home: Path, who: str, timeout: float):
     from .locks import file_lock
 
-    return file_lock(home / f"{who}.lock", timeout, "Shotcast is running with this pairing: it holds")
+    return file_lock(home / f"{who}.lock", timeout, "RoundLocker is running with this pairing: it holds")
 
 
 @contextmanager
@@ -805,11 +805,11 @@ def running(prof: Profile, who: str, wait: float = 30.0):
     with _lifecycle(prof.home, who, wait):
         now = inspect()
         if now is None:
-            raise PairingChanged("this PC was unpaired from Shotcast Cloud as Shotcast started: start it again")
+            raise PairingChanged("this PC was unpaired from RoundLocker Cloud as RoundLocker started: start it again")
         if now.damage:
             raise Damaged(now.damage)
         if now.bound != prof.bound or now.home != prof.home:
-            raise PairingChanged("this PC's Shotcast Cloud pairing changed as Shotcast started: start it again")
+            raise PairingChanged("this PC's RoundLocker Cloud pairing changed as RoundLocker started: start it again")
         yield now
 
 
@@ -827,7 +827,7 @@ def load_profile_env(path: Path) -> list[str]:
         else:
             left.append(k)
     if left:
-        log.warning("Not used while paired with Shotcast Cloud (%s): %s", path, ", ".join(dict.fromkeys(left)))
+        log.warning("Not used while paired with RoundLocker Cloud (%s): %s", path, ", ".join(dict.fromkeys(left)))
     return names
 
 
@@ -872,11 +872,11 @@ def make_profile(key: tuple | list, rec: dict[str, Any], seed: dict[str, Any] | 
             _write_new(mark, json.dumps({"key": list(key), "sim_name": rec.get("sim_name"),
                                          "made_at": time.time()}, indent=1))
         elif folder_identity(home) != tuple(key):
-            raise CloudError(f"{home} was made for another Shotcast Cloud pairing")
+            raise CloudError(f"{home} was made for another RoundLocker Cloud pairing")
         if not (home / "config.yaml").exists():
             body = yaml.safe_dump(seed if seed is not None else seed_config(Config()), sort_keys=False,
                                   allow_unicode=True)
-            _write_new(home / "config.yaml", "# Shotcast Cloud profile: this PC's booth while it's paired.\n" + body)
+            _write_new(home / "config.yaml", "# RoundLocker Cloud profile: this PC's booth while it's paired.\n" + body)
         if not (home / ".env").exists():
             _write_new(home / ".env", "", 0o600)
         logs = home / "logs"
@@ -917,7 +917,7 @@ def booth_config(cfg: Any, prof: Profile | None, replay: bool = False) -> Any:
     the local backups shortened to BACKUP_DAYS daily copies, none weekly; and all AI through the
     paired booth proxy.
     The live stream itself (OBS, its folder and when it's on air) is the profile config's own `live`
-    settings: on there, it goes to Shotcast Cloud (cloud_stream), never to a bucket; off by default.
+    settings: on there, it goes to RoundLocker Cloud (cloud_stream), never to a bucket; off by default.
     With it on, the booth reads and answers the cloud's chat (cloud_chat), at the chat's defaults.
     The booth settings kept from the website (cloud_settings), once there are any, are laid over the
     profile config's website-owned settings first (the chat's among them; it's on with the stream
@@ -944,7 +944,7 @@ def booth_config(cfg: Any, prof: Profile | None, replay: bool = False) -> Any:
     out.backup.s3, out.backup.dir = False, None                       # (local copies, in the profile)
     # Their job paired is tonight's file and the rounds not yet sent, not history the cloud has: a week.
     out.backup.daily, out.backup.weekly = BACKUP_DAYS, 0
-    if src.live.enabled:   # (streamed to Shotcast Cloud: nothing kept on the PC, no bucket)
+    if src.live.enabled:   # (streamed to RoundLocker Cloud: nothing kept on the PC, no bucket)
         out.live = src.live
         out.live.keep_days, out.live.local_keep_days = 0, 0
     else:
@@ -965,7 +965,7 @@ def booth_config(cfg: Any, prof: Profile | None, replay: bool = False) -> Any:
 
 
 def web_stats_url(prof: Profile | None) -> str | None:
-    """The stats page on Shotcast Cloud for a pairing's default league (a home tenant's league), at its
+    """The stats page on RoundLocker Cloud for a pairing's default league (a home tenant's league), at its
     verified API origin (Profile.origin) only: none for a pairing that can't be trusted."""
     if prof is None or not prof.origin:
         return None
@@ -976,7 +976,7 @@ def web_stats_url(prof: Profile | None) -> str | None:
 
 
 def web_booth_url(prof: Profile | None) -> str | None:
-    """The booth settings on Shotcast Cloud for a pairing's default league (web_stats_url's page)."""
+    """The booth settings on RoundLocker Cloud for a pairing's default league (web_stats_url's page)."""
     url = web_stats_url(prof)
     return url and url + "#booth"
 
@@ -989,10 +989,10 @@ def check_api(api: str) -> str:
         local = u.hostname in ("localhost", "127.0.0.1", "::1")
         u.port
     except ValueError:
-        raise CloudError(f"{api!r} isn't a Shotcast Cloud address (https://host)") from None
+        raise CloudError(f"{api!r} isn't a RoundLocker Cloud address (https://host)") from None
     if not u.hostname or u.scheme.lower() not in ("https", "http") or (u.scheme.lower() == "http" and not local) \
             or u.path.strip("/") or u.query or u.fragment or u.username or u.password:
-        raise CloudError(f"{api!r} isn't a Shotcast Cloud address (https://host)")
+        raise CloudError(f"{api!r} isn't a RoundLocker Cloud address (https://host)")
     return canon(raw)
 
 
@@ -1053,7 +1053,7 @@ def unprotect(text: str) -> bytes:
             return _dpapi(raw, False)
     elif kind == "plain":
         return raw
-    raise CloudError("this PC's Shotcast Cloud pairing can't be read here; pair it again")
+    raise CloudError("this PC's RoundLocker Cloud pairing can't be read here; pair it again")
 
 
 def binding(rec: dict[str, Any]) -> list:
@@ -1127,14 +1127,14 @@ def _http(api: str, http: Any = None) -> Any:
     from .updater import current_version
 
     # The environment's proxy and certificate settings apply, as to any program on the PC: a venue
-    # whose network goes through a proxy reaches Shotcast Cloud through it. (What that lets the PC's
+    # whose network goes through a proxy reaches RoundLocker Cloud through it. (What that lets the PC's
     # own operator see is their own pass; the API limits what a pass can do.) A client that can't be
     # made at all (a stale SSL_CERT_FILE, say) is the network failing, not a crash.
     try:
         return httpx.Client(base_url=api, timeout=30.0, follow_redirects=False,
-                            headers={"User-Agent": f"Shotcast/{current_version()}"})
+                            headers={"User-Agent": f"RoundLocker/{current_version()}"})
     except Exception as e:   # noqa: BLE001 - no client at all (its certificates can't be loaded, say)
-        raise Unreachable(f"couldn't reach Shotcast Cloud: {e}") from None
+        raise Unreachable(f"couldn't reach RoundLocker Cloud: {e}") from None
 
 
 def _message(r: Any) -> str:
@@ -1172,7 +1172,7 @@ def _send(http: Any, method: str, path: str, body: Any = None, headers: dict | N
         return http.request(method, path, content=data if method != "GET" else None, headers=h, params=params,
                             **extra)
     except (httpx.TransportError, OSError) as e:   # (the network: no answer at all)
-        raise Unreachable(f"couldn't reach Shotcast Cloud: {e}") from None
+        raise Unreachable(f"couldn't reach RoundLocker Cloud: {e}") from None
 
 
 def _sync_name(path: Path) -> None:
@@ -1236,9 +1236,9 @@ class Cloud:
         self.elapsed = time.monotonic if clock is time.time else clock
         rec = store.read()
         if rec is None:
-            raise NotPaired("this PC isn't paired with Shotcast Cloud")
+            raise NotPaired("this PC isn't paired with RoundLocker Cloud")
         if expect is not None and tuple(binding(rec)) != tuple(expect):
-            raise PairingChanged("this PC's Shotcast Cloud pairing isn't the one checked; nothing sent")
+            raise PairingChanged("this PC's RoundLocker Cloud pairing isn't the one checked; nothing sent")
         if rec.get("refused"):
             refused = Refused(REPAIR)
             refused.code = rec.get("refused_code")
@@ -1252,7 +1252,7 @@ class Cloud:
         """Every request that carries a token: only to the API the tokens were issued for."""
         base = canon(str(getattr(self.http, "base_url", "") or ""))
         if base != canon(moved(self.bound[0])):
-            raise PairingChanged(f"this PC's Shotcast Cloud pass is for {self.bound[0]}, not {base or 'this address'}; "
+            raise PairingChanged(f"this PC's RoundLocker Cloud pass is for {self.bound[0]}, not {base or 'this address'}; "
                                  "nothing sent")
         return _send(self.http, method, path, *args, **kw)
 
@@ -1265,9 +1265,9 @@ class Cloud:
         """The stored pairing, read under the store's lock, if it's still this one."""
         rec = self.store.read()
         if rec is None:
-            raise NotPaired("this PC was unpaired from Shotcast Cloud")
+            raise NotPaired("this PC was unpaired from RoundLocker Cloud")
         if identity(rec) != self.identity or binding(rec) != self.bound:
-            raise PairingChanged("this PC's Shotcast Cloud pairing changed meanwhile; stopped")
+            raise PairingChanged("this PC's RoundLocker Cloud pairing changed meanwhile; stopped")
         return rec
 
     def access_token(self, stale: str | None = None) -> str:
@@ -1295,7 +1295,7 @@ class Cloud:
             rec |= fresh
             self._save(rec)   # before using it: on the disk before any request is made with the new pass
             if identity(rec) != self.identity:
-                raise PairingChanged("Shotcast Cloud now has this PC as another bay or tenant; stopped")
+                raise PairingChanged("RoundLocker Cloud now has this PC as another bay or tenant; stopped")
             self.device |= fresh
             return got["access_token"]
 
@@ -1308,7 +1308,7 @@ class Cloud:
                 return
             except OSError as e:
                 if attempt == 5:
-                    raise CloudError(f"couldn't save this PC's new Shotcast Cloud pass: {e}") from None
+                    raise CloudError(f"couldn't save this PC's new RoundLocker Cloud pass: {e}") from None
                 self.sleep(0.5 * (attempt + 1))
 
     def _refresh(self, refresh_token: str) -> dict:
@@ -1322,12 +1322,12 @@ class Cloud:
                                {"refresh_token": refresh_token},
                           timeout=min(REFRESH_TIMEOUT_S, max(deadline - self.elapsed(), 1.0)))
             except Unreachable:
-                problem = "Shotcast Cloud couldn't refresh this PC's pass (unreachable)"
+                problem = "RoundLocker Cloud couldn't refresh this PC's pass (unreachable)"
             else:
                 # A 5xx can come from a proxy after the API rotated it, so it's retried like a lost answer.
                 if r.status_code < 500 and r.status_code != 429:
                     break
-                problem = f"Shotcast Cloud couldn't refresh this PC's pass (http_{r.status_code})"
+                problem = f"RoundLocker Cloud couldn't refresh this PC's pass (http_{r.status_code})"
             attempt += 1
             wait = 2.0 * attempt
             if self.elapsed() + wait + 1.0 >= deadline:
@@ -1352,7 +1352,7 @@ class Cloud:
             raise refused
         got = _tokens(got) if r.status_code == 200 else None
         if got is None or got["device_id"] != self.device.get("device_id"):
-            raise Unreachable("Shotcast Cloud didn't refresh this PC's pass (invalid_refresh)")
+            raise Unreachable("RoundLocker Cloud didn't refresh this PC's pass (invalid_refresh)")
         return got
 
     def request(self, method: str, path: str, body: Any = None, headers: dict | None = None,
@@ -1380,7 +1380,7 @@ class Cloud:
         except ValueError:
             got = None
         if not isinstance(got, dict):
-            raise CloudError(f"Shotcast Cloud: {_message(r)}")
+            raise CloudError(f"RoundLocker Cloud: {_message(r)}")
         return got
 
     def revoke(self) -> None:
@@ -1388,7 +1388,7 @@ class Cloud:
         204 confirms it: anything else, a refused refresh (Refused) too, raises."""
         r = self.request("DELETE", "/api/devices/me")
         if r.status_code != 204:
-            raise CloudError(f"Shotcast Cloud didn't confirm removing this PC: {_message(r)}")
+            raise CloudError(f"RoundLocker Cloud didn't confirm removing this PC: {_message(r)}")
 
 
 def forget(st: TokenStore, bound: tuple | None, seen: str | None = None) -> None:
@@ -1447,10 +1447,10 @@ def _pair(store: TokenStore, api: str, name: str | None, http: Any, clock: Calla
     _too_old(r)
     if r.status_code != 201:
         wait = r.headers.get("Retry-After")
-        raise CloudError(f"Shotcast Cloud didn't start pairing: {_message(r)}"
+        raise CloudError(f"RoundLocker Cloud didn't start pairing: {_message(r)}"
                          + (f" (try again in {wait}s)" if wait else ""))
     start = r.json()
-    say(f"On a phone or computer signed in to Shotcast Cloud as the owner, open\n"
+    say(f"On a phone or computer signed in to RoundLocker Cloud as the owner, open\n"
         f"  {start['verification_uri_complete']}\n"
         f"and check the code {start['user_code']} and this PC's fingerprint {show_fingerprint(mine)}.\n"
         f"Waiting for approval (the code lasts {start['expires_in'] // 60} minutes)...")
@@ -1526,8 +1526,8 @@ def _self_hosted_config(config: str | None) -> Path | None:
     if config is not None:
         path = Path(config)
         if _in_profile(path):
-            raise CloudError(f"{path} is a Shotcast Cloud profile's (another pairing's settings and keys), not "
-                             "the self-hosted Shotcast's: give that one's config.yaml")
+            raise CloudError(f"{path} is a RoundLocker Cloud profile's (another pairing's settings and keys), not "
+                             "the self-hosted RoundLocker's: give that one's config.yaml")
     else:
         path = Path("config.yaml")   # (not a cloud profile's: a prompt left open in one, say)
         if not path.is_file() or _in_profile(path):
@@ -1536,7 +1536,7 @@ def _self_hosted_config(config: str | None) -> Path | None:
 
 
 def check_self_hosted(config: str | Path) -> None:
-    """Unpaired, as Shotcast starts: the self-hosted Shotcast never runs in a cloud profile's home (a
+    """Unpaired, as RoundLocker starts: the self-hosted RoundLocker never runs in a cloud profile's home (a
     prompt left open in one across an unpair, or --home naming one): its season file and keys are a
     pairing's, kept for it, not the self-hosted booth's to carry on in. CloudError says so."""
     if not enabled():
@@ -1545,8 +1545,8 @@ def check_self_hosted(config: str | Path) -> None:
     # relative (logs/season.db, say) would still be the profile's.
     for where in (Path(config), Path.cwd() / "config.yaml"):
         if _in_profile(where):
-            raise CloudError(f"{where.resolve().parent} is a Shotcast Cloud profile, kept from when this PC "
-                             "was paired: the self-hosted Shotcast doesn't run in it. Start Shotcast from its "
+            raise CloudError(f"{where.resolve().parent} is a RoundLocker Cloud profile, kept from when this PC "
+                             "was paired: the self-hosted RoundLocker doesn't run in it. Start RoundLocker from its "
                              "own folder (or its Start menu shortcut).")
 
 
@@ -1570,7 +1570,7 @@ def _seed(config: str | None) -> dict:
 
 def _installer_gspro(seed: dict[str, Any]) -> None:
     """The GSPro folder picked in the installer goes into a new profile's settings when the
-    self-hosted Shotcast hasn't taken it up yet (a PC paired straight after installing, before its
+    self-hosted RoundLocker hasn't taken it up yet (a PC paired straight after installing, before its
     first start: the paired tray never applies the pick). The pick is left pending for the
     self-hosted config.yaml, which this doesn't touch."""
     from . import gspro_dir
@@ -1592,41 +1592,41 @@ def main(argv: list[str] | None = None) -> None:
 
     p = argparse.ArgumentParser(prog="python -m commentator.cloud", description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("pair", help="Pair this PC with Shotcast Cloud as one of a tenant's sims")
-    s.add_argument("--api", required=True, help="the site's address, e.g. https://app.shotcastgolf.com")
+    s = sub.add_parser("pair", help="Pair this PC with RoundLocker Cloud as one of a tenant's sims")
+    s.add_argument("--api", required=True, help="the site's address, e.g. https://app.roundlocker.com")
     s.add_argument("--name", help="what the owner sees this PC as (default: its computer name)")
     s.add_argument("--config", help="the self-hosted config.yaml to start the profile's settings from "
                                     "(default: this folder's, else the Windows app's)")
     sub.add_parser("status", help="Which tenant and sim this PC is, and how its rounds stand")
     s = sub.add_parser("upload", help="Send this PC's finished rounds now")
     s.add_argument("--retry-refused", action="store_true",
-                   help="try again the rounds Shotcast Cloud refused too often to be tried again by themselves")
-    sub.add_parser("sync", help="Bring the leagues this PC keeps from Shotcast Cloud up to date now")
-    s = sub.add_parser("unpair", help="Stop using Shotcast Cloud and remove this PC from its tenant")
+                   help="try again the rounds RoundLocker Cloud refused too often to be tried again by themselves")
+    sub.add_parser("sync", help="Bring the leagues this PC keeps from RoundLocker Cloud up to date now")
+    s = sub.add_parser("unpair", help="Stop using RoundLocker Cloud and remove this PC from its tenant")
     s.add_argument("--force", action="store_true",
-                   help="unpair even with rounds not yet on Shotcast Cloud, or if it can't be reached")
+                   help="unpair even with rounds not yet on RoundLocker Cloud, or if it can't be reached")
     a = p.parse_args(argv)
     if not enabled():
-        sys.exit("Shotcast Cloud isn't available yet: Shotcast runs self-hosted, on this PC, as it always can.")
+        sys.exit("RoundLocker Cloud isn't available yet: RoundLocker runs self-hosted, on this PC, as it always can.")
     st = store()
-    restart = "Restart Shotcast to apply."
+    restart = "Restart RoundLocker to apply."
     try:
         if a.cmd == "pair":
             if inspect() is not None:
                 sys.exit("This PC is already paired (or its pairing is damaged): unpair it first.")
             seed = _seed(a.config)
             d = pair(st, a.api, a.name, prepare=lambda rec: make_profile(folder_key(rec), rec, seed))
-            print(f"Paired as {d['name']!r} (sim {d['sim_name']!r}) {_default_league(d)}; its Shotcast is in "
+            print(f"Paired as {d['name']!r} (sim {d['sim_name']!r}) {_default_league(d)}; its RoundLocker is in "
                   f"{home_for(folder_key(d))}. No provider keys are copied. "
                   + restart)
             if n := _left_behind(home_for(folder_key(d))):
                 # (a pairing's rounds go up under that pairing only: there's no way to move them to this one)
-                print(f"Note: {n} round(s) from an earlier pairing of this PC weren't confirmed as on Shotcast "
+                print(f"Note: {n} round(s) from an earlier pairing of this PC weren't confirmed as on RoundLocker "
                       "Cloud. They can't be sent under this pairing: what didn't arrive stays on this PC only.")
             return
         prof = inspect()   # (damaged, it can still be looked at and unpaired)
         if prof is None:
-            sys.exit("This PC isn't paired with Shotcast Cloud.")
+            sys.exit("This PC isn't paired with RoundLocker Cloud.")
         if a.cmd == "status":
             _status(prof)
         elif a.cmd == "upload":
@@ -1657,10 +1657,10 @@ def main(argv: list[str] | None = None) -> None:
                 sys.exit(str(e))
             print(f"Sent {sent} round(s); {out.waiting} to retry")
             # How the queue stands now, not only what this run did: any finished round that still
-            # isn't on Shotcast Cloud (one that failed before, too) fails the command.
+            # isn't on RoundLocker Cloud (one that failed before, too) fails the command.
             left = [(u, what) for u, what in cloud_rounds.outstanding(str(prof.db)) if what != "in progress"]
             if left:
-                sys.exit(f"{len(left)} round(s) still aren't on Shotcast Cloud:\n{_describe(left)}")
+                sys.exit(f"{len(left)} round(s) still aren't on RoundLocker Cloud:\n{_describe(left)}")
         elif a.cmd == "sync":
             from . import cloud_leagues
 
@@ -1695,7 +1695,7 @@ def main(argv: list[str] | None = None) -> None:
 
 
 def _left_behind(home: Path) -> int:
-    """How many rounds in this PC's other profiles (earlier pairings') aren't on Shotcast Cloud. A
+    """How many rounds in this PC's other profiles (earlier pairings') aren't on RoundLocker Cloud. A
     profile that can't be read counts for none: this is only for a note as the PC is paired."""
     from . import cloud_rounds
 
@@ -1714,7 +1714,7 @@ def _left_behind(home: Path) -> int:
 
 
 def _local(prof: Profile) -> list[tuple[str, str]] | None:
-    """The profile's rounds not yet on Shotcast Cloud, read here (None when its season file can't be)."""
+    """The profile's rounds not yet on RoundLocker Cloud, read here (None when its season file can't be)."""
     from . import cloud_rounds
 
     if prof.home is None or not prof.db.is_file():
@@ -1739,7 +1739,7 @@ def _status(prof: Profile) -> None:
                   + ("; the league is suspended" if me.get("league_active") is False else ""))
         except CloudError as e:
             print(f"Paired as {prof.rec.get('name')!r} (sim {prof.rec.get('sim_name')!r}); "
-                  f"Shotcast Cloud didn't answer: {e}")
+                  f"RoundLocker Cloud didn't answer: {e}")
     print(f"Profile: {prof.home or 'unknown'}")
     if prof.home is not None and prof.db.is_file():
         try:
@@ -1755,20 +1755,20 @@ def _status(prof: Profile) -> None:
 
 
 def _unpair(prof: Profile, st: TokenStore, force: bool) -> None:
-    """Without `force`: refuses while Shotcast runs with this pairing (its lifecycle lock), and, under
+    """Without `force`: refuses while RoundLocker runs with this pairing (its lifecycle lock), and, under
     that lock, unless it's still the pairing checked and every round is acknowledged; then the API
     must confirm removing the PC (204) before the pairing is forgotten here. With `force`: says what's
     left behind, and forgets it here whatever the API said (or a damaged pairing). Either way the
     profile's copies of the cloud's (the history file, the leagues) are deleted and its season file,
     backups, settings and logs kept (`_forget_cloud_copies`); without `force`, each earlier pairing's
-    whole profile whose every round is on Shotcast Cloud is deleted too (`_forget_earlier`)."""
+    whole profile whose every round is on RoundLocker Cloud is deleted too (`_forget_earlier`)."""
     if prof.damage:
         if not force:
             sys.exit(f"Not unpaired: {prof.damage}. Pass --force to forget this PC's pairing here.")
         left = _local(prof)
         if left:
             print(f"Left on this PC only, never sent ({prof.home}):\n{_describe(left)}")
-        print("The pairing couldn't be used, so Shotcast Cloud wasn't asked to remove this PC: remove it "
+        print("The pairing couldn't be used, so RoundLocker Cloud wasn't asked to remove this PC: remove it "
               "from the sims on the site.")
         forget(st, None, prof.seen)
         _forget_cloud_copies(prof)
@@ -1779,7 +1779,7 @@ def _unpair(prof: Profile, st: TokenStore, force: bool) -> None:
                 for who in LIFECYCLE:
                     held.enter_context(_lifecycle(prof.home, who, 0))
             except TimeoutError:
-                sys.exit("Not unpaired: Shotcast is running with this pairing; stop Shotcast first.")
+                sys.exit("Not unpaired: RoundLocker is running with this pairing; stop RoundLocker first.")
             now = inspect()
             if now is None or now.damage or now.bound != prof.bound:
                 sys.exit("Not unpaired: this PC's pairing changed meanwhile; run it again.")
@@ -1787,28 +1787,28 @@ def _unpair(prof: Profile, st: TokenStore, force: bool) -> None:
         if left is None:
             left = [("?", "the season file can't be read")]
         if left and not force:
-            sys.exit(f"Not unpaired: {len(left)} round(s) aren't on Shotcast Cloud yet:\n{_describe(left)}\n"
+            sys.exit(f"Not unpaired: {len(left)} round(s) aren't on RoundLocker Cloud yet:\n{_describe(left)}\n"
                      "Let them upload (cloud upload), or pass --force to unpair and leave them on this PC only.")
         try:
             Cloud(st, expect=prof.bound).revoke()
         except Refused as e:
             if e.code == SIGNED_OUT:   # (an earlier unpair got through; its answer never arrived)
-                print("Shotcast Cloud had already removed this PC (an earlier unpair).")
+                print("RoundLocker Cloud had already removed this PC (an earlier unpair).")
             elif not force:
-                sys.exit("Not unpaired: Shotcast Cloud no longer accepts this PC, so it can't confirm removing "
+                sys.exit("Not unpaired: RoundLocker Cloud no longer accepts this PC, so it can't confirm removing "
                          "it. Remove this PC from the sims on the site, then unpair with --force.")
             else:
-                print("Shotcast Cloud no longer accepts this PC, so removing it wasn't confirmed: remove it from "
+                print("RoundLocker Cloud no longer accepts this PC, so removing it wasn't confirmed: remove it from "
                       "the sims on the site.")
         except CloudError as e:
             if not force:
                 sys.exit(f"Not unpaired: {e}. Pass --force to forget the pairing here anyway (then remove this "
                          "PC from the sims on the site).")
-            print(f"Shotcast Cloud didn't confirm removing this PC ({e}): remove it from the sims on the site.")
+            print(f"RoundLocker Cloud didn't confirm removing this PC ({e}): remove it from the sims on the site.")
         except Exception as e:   # noqa: BLE001 - whatever went wrong, a forced unpair still forgets it here
             if not force:
                 raise
-            print(f"Shotcast Cloud wasn't asked to remove this PC ({e!r}): remove it from the sims on the site.")
+            print(f"RoundLocker Cloud wasn't asked to remove this PC ({e!r}): remove it from the sims on the site.")
         if left:
             print(f"Left on this PC only, never sent ({prof.home}):\n{_describe(left)}")
         forget(st, prof.bound)
@@ -1832,7 +1832,7 @@ def _forget_cloud_copies(prof: Profile) -> None:
         if cloud_settings.forget(prof.logs):
             gone.append(cloud_settings.FILE)
     except (OSError, TimeoutError) as e:
-        print(f"{cloud_settings.path_for(prof.logs)} couldn't be deleted ({e}): delete it by hand once Shotcast "
+        print(f"{cloud_settings.path_for(prof.logs)} couldn't be deleted ({e}): delete it by hand once RoundLocker "
               "is stopped.")
     history = prof.logs / cloud_history.FILE
     for path in [history.with_name(history.name + end) for end in ("", "-wal", "-shm", "-journal")]:
@@ -1842,7 +1842,7 @@ def _forget_cloud_copies(prof: Profile) -> None:
         except FileNotFoundError:
             pass
         except OSError as e:   # (a booth still running: a forced unpair, on Windows)
-            print(f"{path} couldn't be deleted ({e}): delete it by hand once Shotcast is stopped.")
+            print(f"{path} couldn't be deleted ({e}): delete it by hand once RoundLocker is stopped.")
     folder = prof.logs / cloud_leagues.FOLDER
     there = folder.exists()
     try:
@@ -1852,14 +1852,14 @@ def _forget_cloud_copies(prof: Profile) -> None:
     except (OSError, TimeoutError) as e:
         print(f"The leagues kept in {folder} couldn't be deleted ({e}): delete that folder by hand.")
     if gone:
-        print(f"Deleted Shotcast Cloud's copies from {prof.logs}: {', '.join(gone)} (the history answers, "
+        print(f"Deleted RoundLocker Cloud's copies from {prof.logs}: {', '.join(gone)} (the history answers, "
               "leagues and booth settings it gave this PC). Kept: the season file and its backups.")
 
 
 def _forget_earlier(st: TokenStore, home: Path) -> None:
     """As the PC is unpaired (not --force): each earlier pairing's profile (root()'s other homes) whose
-    every round is on Shotcast Cloud, as `_left_behind` judges it, is deleted whole; one with rounds
-    that aren't, whose season file can't be read, or that Shotcast is running in, is kept. Under the
+    every round is on RoundLocker Cloud, as `_left_behind` judges it, is deleted whole; one with rounds
+    that aren't, whose season file can't be read, or that RoundLocker is running in, is kept. Under the
     store's lock, so a pairing made meanwhile (its profile made before its marker) is never taken for
     an earlier one; a pairing file there that can't be read deletes nothing. Says what was deleted and
     what was kept."""
@@ -1886,7 +1886,7 @@ def _forget_earlier(st: TokenStore, home: Path) -> None:
 
 
 def _forget_one(other: Path) -> None:
-    """One earlier pairing's profile, deleted whole if every round in it is on Shotcast Cloud (and nothing
+    """One earlier pairing's profile, deleted whole if every round in it is on RoundLocker Cloud (and nothing
     runs in it); else kept. Says which."""
     import shutil
 
@@ -1898,17 +1898,17 @@ def _forget_one(other: Path) -> None:
                 held.enter_context(_lifecycle(other, who, 0))
             left = cloud_rounds.outstanding(str(other / "logs" / "season.db"))
     except TimeoutError:
-        print(f"Kept {other}, an earlier pairing's profile: Shotcast is running in it.")
+        print(f"Kept {other}, an earlier pairing's profile: RoundLocker is running in it.")
         return
     except Exception as e:   # noqa: BLE001 - a damaged or busy season file
         print(f"Kept {other}, an earlier pairing's profile: its season file can't be read ({e}).")
         return
     if left:
-        print(f"Kept {other}, an earlier pairing's profile: {len(left)} round(s) in it aren't on Shotcast Cloud.")
+        print(f"Kept {other}, an earlier pairing's profile: {len(left)} round(s) in it aren't on RoundLocker Cloud.")
         return
     shutil.rmtree(other, ignore_errors=True)
     if other.exists():
-        print(f"{other}, an earlier pairing's profile with every round on Shotcast Cloud, couldn't all be deleted "
+        print(f"{other}, an earlier pairing's profile with every round on RoundLocker Cloud, couldn't all be deleted "
               "(a file in it held open?): delete that folder by hand.")
         return
     try:
@@ -1916,7 +1916,7 @@ def _forget_one(other: Path) -> None:
     except OSError:
         pass
     print(f"Deleted {other}, an earlier pairing's whole profile (its settings and .env keys, season file with its "
-          "practice stretches, backups and logs): every round in it is on Shotcast Cloud.")
+          "practice stretches, backups and logs): every round in it is on RoundLocker Cloud.")
 
 if __name__ == "__main__":
     main()

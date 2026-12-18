@@ -4,7 +4,7 @@
 fallbacks, the Jev minimap read) and `missing` which of them aren't set, so a booth missing one says
 which and what for, all at once. `test` tries each model once and has each commentator say a line
 through the speakers, with what went wrong in plain words and what to do about it. Used by the
-tray's Test the booth, its setup wizard and `shotcast test-booth`.
+tray's Test the booth, its setup wizard and `roundlocker test-booth`.
 """
 from __future__ import annotations
 
@@ -417,7 +417,7 @@ async def test_model(llm: LLMConfig, roles: list[str], speakers: list[str], buil
 
 
 TEST_LINES = {
-    "pbp": "Testing, testing. This is {name}, in the Shotcast booth.",
+    "pbp": "Testing, testing. This is {name}, in the RoundLocker booth.",
     "color": "And {name} here. If you can hear us both, the booth is good to go.",
 }
 
@@ -615,7 +615,7 @@ async def test(cfg: Config, report: Callable[[Result], None], paired: bool = Fal
                in_round: Callable[[], bool | None] | None = None) -> list[Result]:
     """The whole booth: each model (and Jev, if it reads the minimap), then each voice through the
     speakers (or, with no voice working, a chime to check them). `report` hears each Result as it's
-    known. Paired with Shotcast Cloud, the models and voices are the cloud's: just the speakers.
+    known. Paired with RoundLocker Cloud, the models and voices are the cloud's: just the speakers.
     `cancelled`: the test was replaced or closed; nothing more is played (or paid for) once it is.
     `in_round`: whether a round is on (default: the booth's round.json); nothing is played over one."""
     if in_round is None:
@@ -634,7 +634,7 @@ async def test(cfg: Config, report: Callable[[Result], None], paired: bool = Fal
         results.append(r)
         report(r)
     if paired:
-        tell(Result("Models and voices", None, "Shotcast Cloud supplies them while this PC is paired: no keys to check."))
+        tell(Result("Models and voices", None, "RoundLocker Cloud supplies them while this PC is paired: no keys to check."))
     else:
         if not cfg.commentary.enabled:
             tell(Result("The AI booth is off", None, "Turn it on from the tray once these pass; until then it "

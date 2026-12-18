@@ -29,7 +29,7 @@ def test_an_update_shows_the_releases_since_the_last_version(tmp_path):
     assert [r.version for r in changelog.between("0.1.0", "0.3.0", path)] == ["0.3.0", "0.2.0"]
     assert changelog.between("0.3.0", "0.3.0", path) == []
     shown = changelog.text(changelog.between("0.2.0", "0.3.0", path))
-    assert "Shotcast 0.3.0" in shown and "• Alerts: on your phone" in shown and "**" not in shown
+    assert "RoundLocker 0.3.0" in shown and "• Alerts: on your phone" in shown and "**" not in shown
 
 
 def test_the_shipped_changelog_is_newest_first_with_something_in_each_release():

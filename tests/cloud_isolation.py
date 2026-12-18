@@ -7,7 +7,7 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def _own_cloud_root(tmp_path_factory, monkeypatch):
-    monkeypatch.setattr("commentator.cloud.TEST_ROOT", tmp_path_factory.mktemp("shotcast-cloud"))
+    monkeypatch.setattr("commentator.cloud.TEST_ROOT", tmp_path_factory.mktemp("roundlocker-cloud"))
     monkeypatch.setattr("commentator.cloud.startup", None)
     # (nor does a test load, report or seed a profile from the keys in this checkout's own .env)
     monkeypatch.setattr("commentator.dotenv.CODE_ENV", tmp_path_factory.mktemp("shotcast-code") / ".env")

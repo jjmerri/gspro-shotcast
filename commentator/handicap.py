@@ -1,7 +1,7 @@
 """Handicap strokes the way the league's Squabbit computes them, and the season check that proves it.
 
 The rules themselves (strokes, their allocation, the max hole score, a team's net per hole) are
-roundlocker_scoring.handicap's, shared with Shotcast Cloud (scoring/; re-exported here). This is the
+roundlocker_scoring.handicap's, shared with RoundLocker Cloud (scoring/; re-exported here). This is the
 Squabbit side: its week card (week_card), its format settings (allowances), its players' rounds scored
 the way its leaderboard does (team_holes, team_net) and the season check (validate_season:
 `python -m commentator squabbit --validate`, which these rules pass for every 2025 team result).

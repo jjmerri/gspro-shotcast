@@ -57,7 +57,7 @@ def text(rels: list[Release]) -> str:
     """Releases as plain text, newest first."""
     parts = []
     for r in rels:
-        lines = [f"Shotcast {r.version}"]
+        lines = [f"RoundLocker {r.version}"]
         for section, items in r.items.items():
             lines += [f"  {section}"] + [f"    • {plain(i)}" for i in items]
         parts.append("\n".join(lines))

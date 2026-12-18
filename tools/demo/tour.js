@@ -16,8 +16,8 @@
   });
 
   const STEPS = [
-    { title: "Welcome to the Shotcast demo",
-      text: "Shotcast is an AI commentary booth for GSPro golf sims: two commentators call every shot live, and "
+    { title: "Welcome to the RoundLocker demo",
+      text: "RoundLocker is an AI commentary booth for GSPro golf sims: two commentators call every shot live, and "
           + "everything played lands on a stats site like this one. These are real rounds (names changed) "
           + "in a made-up league. Take a one-minute tour, or look around on your own." },
     { hash: "#home?player=", el: "#tabs", title: "The site",
