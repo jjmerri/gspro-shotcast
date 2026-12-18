@@ -72,6 +72,10 @@ The app was called Shotcast. A PC updated from it changes like this (the self-ho
   rather than the one it replaces.
 - **The stats page** moves what a browser kept under `shotcast.*` (what's new it's seen, the handicap
   view, alerts and their subscription) to `roundlocker.*` the first time it's opened: alerts stay on.
+- **The demo's deploy role** trusts the repository by its OIDC subject, which has the repository's name
+  in it: `tools/demo/demo-site.yaml`'s `GitHubRepo` is `roundlocker` now, but the deployed stack keeps
+  its old value till it's updated. **Update the demo stack's `GitHubRepo` parameter** once the
+  repository is renamed, or demo.yml can't deploy.
 
 ## Releases
 

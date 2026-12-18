@@ -178,7 +178,9 @@ def rename(home: str | Path) -> bool:
             continue
         try:
             data = json.loads(old.read_text(encoding="utf-8-sig"))
-        except (OSError, ValueError):
+        except OSError:
+            continue   # (it can't be read now: renamed with its name inside at the next start)
+        except ValueError:
             data = None
         if isinstance(data, dict) and data.get("name") == OLD_NAME:
             data["name"] = NAME

@@ -50,10 +50,13 @@ def test_an_empty_new_folder_gives_way_and_a_used_one_is_kept(tmp_path):
     (tmp_path / "RoundLocker" / "b").write_text("new")
     assert appdir.migrate(tmp_path) is None   # (both in use: neither is touched)
     assert appdir.folder(tmp_path) == tmp_path / "RoundLocker" and (tmp_path / "Shotcast" / "a").exists()
-    (tmp_path / "Shotcast" / "cloud").mkdir()   # (a pairing in the old one, and only a stray file in the new)
+    (tmp_path / "Shotcast" / "config.yaml").write_text("x: 1\n")   # (settings in the old one, a stray file in the new)
     assert appdir.migrate(tmp_path) is None and appdir.folder(tmp_path) == tmp_path / "Shotcast"
-    (tmp_path / "RoundLocker" / "config.yaml").write_text("x: 1\n")
+    (tmp_path / "RoundLocker" / "config.yaml").write_text("x: 2\n")
     assert appdir.folder(tmp_path) == tmp_path / "RoundLocker"
+    (tmp_path / "Shotcast" / "cloud").mkdir()
+    (tmp_path / "Shotcast" / "cloud" / "device.json").write_text("{}")   # (a pairing comes first)
+    assert appdir.folder(tmp_path) == tmp_path / "Shotcast"
 
 
 def test_the_environment_is_read_under_the_new_names_first_then_the_old(monkeypatch):
@@ -424,3 +427,20 @@ def test_obs_settings_that_cant_be_read_are_neither_written_over_nor_taken_as_do
         obs_setup._ini(ini, {"AdvOut": {"FFURL": "C:/RoundLocker/x.m3u8"}})
     monkeypatch.setattr("builtins.open", real)
     assert _ini(ini)["Video"]["FPSCommon"] == "60"
+
+
+def test_a_scene_collection_that_cant_be_read_waits_for_the_next_start(tmp_path, monkeypatch):
+    _old_obs(tmp_path, tmp_path / "live" / "x.m3u8")
+    scenes = obs_setup.obs_folder(tmp_path) / "config" / "obs-studio" / "basic" / "scenes"
+    read = Path.read_text
+
+    def locked(self, *a, **k):
+        if self.name == "Shotcast.json":
+            raise PermissionError("locked")
+        return read(self, *a, **k)
+    monkeypatch.setattr(Path, "read_text", locked)
+    obs_setup.rename(tmp_path)
+    assert (scenes / "Shotcast.json").exists() and not (scenes / "RoundLocker.json").exists()
+    monkeypatch.setattr(Path, "read_text", read)
+    obs_setup.rename(tmp_path)
+    assert json.loads((scenes / "RoundLocker.json").read_text(encoding="utf-8-sig"))["name"] == "RoundLocker"

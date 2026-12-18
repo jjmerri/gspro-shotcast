@@ -24,16 +24,16 @@ MOVED_MARK = ".moved-from-shotcast"   # in the new folder from the move till the
 notes: list[str] = []   # what `migrate` did, for the tray's log once it has one
 
 
-def _used(folder: Path) -> bool:
-    """Whether a folder has the app's settings or its cloud pairing in it (not just a stray file)."""
-    return (folder / "config.yaml").exists() or (folder / "cloud").is_dir()
+def _used(folder: Path) -> tuple[bool, bool]:
+    """What a folder has in it of the app's: its cloud pairing, its settings (not just a stray file)."""
+    return (folder / "cloud" / "device.json").exists(), (folder / "config.yaml").exists()
 
 
 def folder(base: str | Path) -> Path:
     base = Path(base)
     new, old = base / NAME, base / OLD_NAME
-    if old.is_dir() and (not new.exists() or (_used(old) and not _used(new))):
-        return old   # (with both there, the one with the settings or pairing in it: see migrate)
+    if old.is_dir() and (not new.exists() or _used(old) > _used(new)):
+        return old   # (with both there, a pairing first, then settings: see migrate)
     return new
 
 
