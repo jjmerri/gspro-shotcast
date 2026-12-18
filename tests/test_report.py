@@ -212,6 +212,7 @@ def test_report_zips_logs_screens_and_maps_without_the_env(tmp_path, monkeypatch
     assert "Pat Golfer" not in booth and "C:\\Users\\<user>\\RoundLocker" in booth
     assert {"config.yaml", "gspro/Player.log", "screens/fixture-frame.jpg", "minimaps/Pebble-03-no-pin.jpg",
             "logs/health.json", "logs/perf-2099-01-01.jsonl"} <= names
+    assert summary.startswith("RoundLocker problem report, ")   # (what the report drop keeps: is_report)
     assert "== Performance ==" in summary and "Booth CPU avg 2%" in summary
     assert any(n.startswith("screens/report-frames/no-player-") and n.endswith(".jpg") for n in names)
     assert "OPENAI_API_KEY" in summary and "sk-secret" not in summary
@@ -298,6 +299,27 @@ def test_the_senders_description_heads_the_summary_and_empty_keys_arent_listed_a
     keys = next(line for line in text.splitlines() if line.startswith("Keys set in .env"))
     assert "OPENAI_API_KEY" in keys and "GEMINI_API_KEY" not in keys
     assert "(none given)" in summary(report.build(cfg, tmp_path / "config.yaml"))
+
+
+def test_the_report_drop_keeps_this_apps_reports_and_those_from_before_the_rename(tmp_path):
+    import re
+    import textwrap
+    from pathlib import Path
+
+    template = (Path(__file__).parent.parent / "tools" / "aws" / "report-drop.yaml").read_text(encoding="utf-8")
+    source = re.search(r"\n( +)def is_report\(path\):\n.*?\n(?=\n)", template, re.S).group(0)
+    assert "f.read(64)" in source   # (only the start of the summary is read)
+    space = {"zipfile": zipfile}
+    exec(textwrap.dedent(source), space)
+
+    def zipped(summary):
+        path = tmp_path / "r.zip"
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("summary.txt", summary)
+        return path
+    assert space["is_report"](zipped("RoundLocker problem report, 2099-01-01 10:00:00 UTC\n"))
+    assert space["is_report"](zipped("Shotcast problem report, 2099-01-01 10:00:00 UTC\n"))   # (an older app's)
+    assert not space["is_report"](zipped("Something else\n"))
 
 
 def test_keep_frame_keeps_only_the_newest_few(tmp_path, monkeypatch):

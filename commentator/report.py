@@ -28,7 +28,7 @@ from pathlib import Path
 import yaml
 
 from . import perf_log, prompt_log
-from .config import Config
+from .config import REPORT_DROP_STACK, Config
 
 log = logging.getLogger(__name__)
 
@@ -706,8 +706,8 @@ def _build(cfg: Config, config_path: Path, description: str = "", paired: bool =
     # A random tail: the CLI and the tray can make one in the same second, in separate processes.
     path = out_dir / f"roundlocker-report-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}.zip"
     summary: list[str] = [
-        # (Its first words, Shotcast's from before the rename, are what the report-drop stack checks for.)
-        f"Shotcast problem report, {time.strftime('%Y-%m-%d %H:%M:%S %Z')}",
+        # (Its first words are what the report-drop stack checks for: tools/aws/report-drop.yaml's is_report.)
+        f"RoundLocker problem report, {time.strftime('%Y-%m-%d %H:%M:%S %Z')}",
         f"RoundLocker {current_version()} on {platform.platform()}, Python {platform.python_version()}",
         "",
         "== What went wrong (the sender's words) ==",
@@ -1004,7 +1004,7 @@ def upload(path: Path, url: str, timeout: float = 120.0) -> str:
     return code
 
 
-def fetch(code: str, out_dir: Path, stack: str = "shotcast-report-drop", region: str | None = None,
+def fetch(code: str, out_dir: Path, stack: str = REPORT_DROP_STACK, region: str | None = None,
           profile: str | None = None) -> Path:
     """Download a sent report by its code, with the report drop's AWS account (the maintainer's)."""
     import boto3

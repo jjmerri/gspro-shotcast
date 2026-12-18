@@ -10,7 +10,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import appdir
-from .config import Config, load_config
+from .config import REPORT_DROP_STACK, Config, load_config
 
 
 def _setup_logging(verbose: bool, log_dir: str | None = None, name: str = "booth") -> None:
@@ -1269,7 +1269,7 @@ def main() -> None:
     p = sub.add_parser("fetch-report", help="Download a sent problem report by its code (report-drop stack owner)")
     p.add_argument("code", help="The code the sender was given, like ABCD-EFGH")
     p.add_argument("--out", default=".", help="Folder to save it in (default: here)")
-    p.add_argument("--stack", default="shotcast-report-drop", help="The report-drop stack's name")
+    p.add_argument("--stack", default=REPORT_DROP_STACK, help="The report-drop stack's name")
     p.add_argument("--region", help="The stack's region (default: the AWS profile's)")
     p.add_argument("--profile", help="AWS profile to use (default: the default credentials)")
 

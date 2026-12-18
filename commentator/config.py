@@ -1101,6 +1101,8 @@ ROUND_STATUS_CHECK_S = 0.5   # how often the booth looks; a change is written st
 
 # The maintainer's problem-report drop (tools/aws/report-drop.yaml's UploadUrl).
 REPORT_DROP_URL = "https://l3wyufawstioeuhs7wz6tztgqq0ehaek.lambda-url.us-east-1.on.aws/"
+# Its stack (`fetch-report`'s default): the name it was deployed under before the rename, which it keeps.
+REPORT_DROP_STACK = "shotcast-report-drop"
 
 
 class ReportConfig(BaseModel):
