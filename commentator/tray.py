@@ -175,13 +175,19 @@ def migrate(home: str | Path | None = None) -> None:
     while it's the only tray: the app's folder moved (appdir.migrate; the cloud's folder with it, or
     on its own where that's elsewhere), the paths into the old folder that were written down (OBS's
     stream output, config.yaml) pointed at the new one, OBS's profile and scene collection renamed,
-    and the Start-with-Windows value renamed. Each step that can't be done now is tried again next
+    the Start-with-Windows value renamed, and the settings key moved. Each step that can't be done now is tried again next
     time; what happened goes to the tray's log (appdir.notes)."""
     from . import cloud, live_stream, obs_setup
 
     def inside(path: Path, folder: Path) -> bool:
         return path == folder or folder in path.parents
 
+    if os.name == "nt":
+        try:
+            if migrate_settings():
+                appdir.notes.append(f"Moved the settings from HKCU\\{OLD_SETTINGS_KEY} to HKCU\\{SETTINGS_KEY}")
+        except OSError as e:   # (read from the old key meanwhile: _setting)
+            appdir.notes.append(f"Couldn't move the settings to HKCU\\{SETTINGS_KEY} yet ({e})")
     given = Path(home).resolve() if home else None
     for base in dict.fromkeys((home_base(), cloud.root_base())):
         old = (Path(base) / OLD_APP).resolve()
@@ -263,33 +269,61 @@ def _repoint(old: Path, new: Path, home: Path | None = None, obs: bool = True) -
     return ok
 
 
-SETTINGS_KEY = r"Software\Shotcast"   # (kept from before the rename: the installer's and the menu's settings)
+SETTINGS_KEY = r"Software\RoundLocker"   # the installer's and the menu's settings
+OLD_SETTINGS_KEY = r"Software\Shotcast"   # theirs before the rename: moved by migrate_settings, read till then
+
+
+def migrate_settings() -> bool:
+    """The settings key from before the rename moved to this name's: each value the new key doesn't
+    have yet (the installer may have written some already) copied over, then the old key deleted.
+    Whether there was an old key."""
+    import winreg
+
+    try:
+        old = winreg.OpenKey(winreg.HKEY_CURRENT_USER, OLD_SETTINGS_KEY, 0, winreg.KEY_READ)
+    except FileNotFoundError:
+        return False
+    with old, winreg.CreateKey(winreg.HKEY_CURRENT_USER, SETTINGS_KEY) as new:
+        i = 0
+        while True:
+            try:
+                name, value, kind = winreg.EnumValue(old, i)
+            except OSError:
+                break
+            i += 1
+            try:
+                winreg.QueryValueEx(new, name)
+            except FileNotFoundError:
+                winreg.SetValueEx(new, name, 0, kind, value)
+    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, OLD_SETTINGS_KEY)
+    return True
+
+
+def _setting(winreg, name: str):
+    """A value from the settings key, else from the old one (not moved yet: migrate_settings)."""
+    for sub in (SETTINGS_KEY, OLD_SETTINGS_KEY):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub) as key:
+                return winreg.QueryValueEx(key, name)[0]
+        except FileNotFoundError:
+            continue
+    raise FileNotFoundError(name)
 
 
 def checks_for_updates() -> bool:
     """Whether to ask GitHub for updates by itself (the installer's tick box, then the menu's)."""
-    try:
-        import winreg
-
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, SETTINGS_KEY) as key:
-            return bool(winreg.QueryValueEx(key, "CheckForUpdates")[0])
-    except (OSError, ImportError):
-        return True
+    return _flag("CheckForUpdates", True)
 
 
 def set_checks_for_updates(on: bool) -> None:
-    import winreg
-
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, SETTINGS_KEY) as key:
-        winreg.SetValueEx(key, "CheckForUpdates", 0, winreg.REG_DWORD, int(on))
+    _set_flag("CheckForUpdates", on)
 
 
 def _flag(name: str, default: bool) -> bool:
     try:
         import winreg
 
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, SETTINGS_KEY) as key:
-            return bool(winreg.QueryValueEx(key, name)[0])
+        return bool(_setting(winreg, name))
     except (OSError, ImportError):
         return default
 
@@ -351,12 +385,11 @@ def pending_installer_gspro_dir() -> str | None:
     try:
         import winreg
 
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, SETTINGS_KEY) as key:
-            folder = winreg.QueryValueEx(key, "GSProDir")[0]
-            try:
-                applied = winreg.QueryValueEx(key, "GSProDirApplied")[0]
-            except OSError:
-                applied = ""
+        folder = _setting(winreg, "GSProDir")
+        try:
+            applied = _setting(winreg, "GSProDirApplied")
+        except OSError:
+            applied = ""
     except (OSError, ImportError):
         return None
     return None if not folder or gspro_dir.same(folder, applied) else folder
@@ -417,7 +450,7 @@ def health_issues(log_dir: str | Path, name: str = "health.json") -> list[tuple[
 
 
 # A booth's command line: `python -m commentator run`, or pip's launcher (`python ...\roundlocker.exe run`,
-# or shotcast.exe, its name before the rename), either with options (-c file, -v) before `run` (the
+# or shotcast.exe, which an older install or checkout from before the rename still has), either with options (-c file, -v) before `run` (the
 # word itself, not a file named run.yaml).
 BOOTH_COMMAND = r"(commentator.* |(roundlocker|shotcast)(\.exe)?.?(\s+-\S+(\s+[^-\s]\S*)?)*\s+)run(?=\s|$)"
 

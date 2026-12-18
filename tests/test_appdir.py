@@ -268,3 +268,66 @@ def test_start_with_windows_follows_its_home_into_the_moved_folder(monkeypatch):
     assert tray.migrate_run_value((old, new))
     assert reg.values == {"RoundLocker": (f'"C:\\py\\pythonw.exe" -m commentator tray --home "{new}\\mine"', 1)}
     assert not tray.migrate_run_value((old, new))   # (done)
+
+
+class _Keys:
+    """HKCU as a dict of keys (each a dict of name -> (value, kind)), for the settings key's move."""
+    HKEY_CURRENT_USER, KEY_READ, REG_SZ, REG_DWORD = 1, 2, 1, 4
+
+    def __init__(self, keys):
+        self.keys = keys
+
+    def _key(self, sub, values):
+        class Key(dict):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        key = Key()
+        key.sub, key.values = sub, values
+        return key
+
+    def OpenKey(self, root, sub, *a):
+        if sub not in self.keys:
+            raise FileNotFoundError(sub)
+        return self._key(sub, self.keys[sub])
+
+    def CreateKey(self, root, sub):
+        return self._key(sub, self.keys.setdefault(sub, {}))
+
+    def EnumValue(self, key, i):
+        items = list(key.values.items())
+        if i >= len(items):
+            raise OSError(259, "No more data is available")
+        name, (value, kind) = items[i]
+        return name, value, kind
+
+    def QueryValueEx(self, key, name):
+        if name not in key.values:
+            raise FileNotFoundError(name)
+        return key.values[name]
+
+    def SetValueEx(self, key, name, _, kind, value):
+        key.values[name] = (value, kind)
+
+    def DeleteKey(self, root, sub):
+        del self.keys[sub]
+
+
+def test_the_settings_move_to_the_new_key_without_overwriting_what_the_installer_wrote(monkeypatch):
+    reg = _Keys({r"Software\Shotcast": {"CheckForUpdates": (0, 4), "GSProDir": (r"C:\Old", 1),
+                                        "GSProDirApplied": (r"C:\Old", 1), "InstallUpdates": (0, 4)},
+                 r"Software\RoundLocker": {"GSProDir": (r"D:\New", 1)}})
+    monkeypatch.setitem(sys.modules, "winreg", reg)
+    # Before it's moved, each setting is read from either key, the new one first.
+    assert not tray.checks_for_updates() and not tray.installs_updates() and tray.notifies_when_ready()
+    assert tray.pending_installer_gspro_dir() == r"D:\New"
+    assert tray.migrate_settings()
+    assert reg.keys == {r"Software\RoundLocker": {"GSProDir": (r"D:\New", 1), "CheckForUpdates": (0, 4),
+                                                  "GSProDirApplied": (r"C:\Old", 1), "InstallUpdates": (0, 4)}}
+    assert not tray.checks_for_updates() and not tray.installs_updates()
+    assert tray.pending_installer_gspro_dir() == r"D:\New"
+    assert not tray.migrate_settings()   # (done)
+    tray.set_checks_for_updates(True)
+    assert tray.checks_for_updates() and r"Software\Shotcast" not in reg.keys

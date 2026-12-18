@@ -3,8 +3,9 @@
 ; %LOCALAPPDATA%\RoundLocker (%LOCALAPPDATA%\Shotcast before the rename, till the tray moves it),
 ; which uninstalling leaves alone.
 ;   iscc /DAppVersion=1.2.3 /DBuildDir=<build folder> tools\windows\roundlocker.iss
-; The app was called Shotcast: the AppId, the install folder of a PC that had it (an update keeps
-; its folder) and the Software\Shotcast settings key stay as they were, so it updates in place.
+; The app was called Shotcast: the AppId and the install folder of a PC that had it (an update keeps
+; its folder) stay as they were, so it updates in place. Its Software\Shotcast settings key is moved
+; to Software\RoundLocker by the tray as it starts (tray.migrate_settings).
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -81,12 +82,13 @@ Name: "{autodesktop}\RoundLocker"; Filename: "{app}\python\pythonw.exe"; Paramet
 ; (Shotcast's value, from before the rename, is moved to this name by the tray as it starts).
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "RoundLocker"; ValueData: """{app}\python\pythonw.exe"" {#TrayArgs}"; Tasks: startup; Check: not IsUpgrade
 
-; Read by the tray; its menu changes it later, so an update leaves it alone. (The key keeps Shotcast's name.)
-Root: HKCU; Subkey: "Software\Shotcast"; ValueType: dword; ValueName: "CheckForUpdates"; ValueData: "1"; Tasks: updates; Check: not IsUpgrade
-Root: HKCU; Subkey: "Software\Shotcast"; ValueType: dword; ValueName: "CheckForUpdates"; ValueData: "0"; Tasks: not updates; Check: not IsUpgrade
-Root: HKCU; Subkey: "Software\Shotcast"; Flags: uninsdeletekey
+; Read by the tray; its menu changes it later, so an update leaves it alone. (An update from before the
+; rename has it in Software\Shotcast, which the tray moves here without overwriting what's written here.)
+Root: HKCU; Subkey: "Software\RoundLocker"; ValueType: dword; ValueName: "CheckForUpdates"; ValueData: "1"; Tasks: updates; Check: not IsUpgrade
+Root: HKCU; Subkey: "Software\RoundLocker"; ValueType: dword; ValueName: "CheckForUpdates"; ValueData: "0"; Tasks: not updates; Check: not IsUpgrade
+Root: HKCU; Subkey: "Software\RoundLocker"; Flags: uninsdeletekey
 ; The GSPro folder from the GSPro page: the tray points config.yaml at it when it changes.
-Root: HKCU; Subkey: "Software\Shotcast"; ValueType: string; ValueName: "GSProDir"; ValueData: "{code:GSProDir}"; Check: HaveGSProDir
+Root: HKCU; Subkey: "Software\RoundLocker"; ValueType: string; ValueName: "GSProDir"; ValueData: "{code:GSProDir}"; Check: HaveGSProDir
 
 [Run]
 Filename: "{app}\python\pythonw.exe"; Parameters: "{#TrayArgs}"; WorkingDir: "{app}"; Description: "Start RoundLocker"; Flags: nowait postinstall skipifsilent
@@ -189,7 +191,9 @@ begin
   Browse.Top := GSProPage.Edits[0].Top - (Browse.Height - GSProPage.Edits[0].Height) div 2;
   Browse.OnClick := @BrowseGSPro;
   GSProPage.Edits[0].Width := Browse.Left - ScaleX(8) - GSProPage.Edits[0].Left;
-  if RegQueryStringValue(HKCU, 'Software\Shotcast', 'GSProDir', Previous) and (Previous <> '') then
+  // (Software\Shotcast: the key's name before the rename, till the tray has moved it.)
+  if (RegQueryStringValue(HKCU, 'Software\RoundLocker', 'GSProDir', Previous) and (Previous <> ''))
+    or (RegQueryStringValue(HKCU, 'Software\Shotcast', 'GSProDir', Previous) and (Previous <> '')) then
   begin
     GSProPage.Values[0] := Previous;
     GSProSearched := True;
@@ -263,6 +267,7 @@ begin
     StopApp;
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'RoundLocker');
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Shotcast');
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Shotcast');   // (the settings key's name before the rename)
   end;
   if (CurUninstallStep = usPostUninstall) and not UninstallSilent then
     MsgBox('Your settings, season database and backups are still in ' + DataDir
