@@ -109,7 +109,12 @@ PRESHOT_SPOTS = {
 }
 STAKES = {"scoring": "a real birdie chance (or better) if it comes off",
           "regulation": "a routine one, playing for par",
+          "save": "par needs this one close and the putt holed (the green in regulation is already gone): never "
+                  "two putts, never a green in regulation, never that finding the green is enough",
           "scramble": "the hole has gone wrong, and this is about saving bogey or limiting the damage"}
+# An approach one stroke short of par: a chip or greenside splash keeps "regulation" (a chip for par reads
+# right), a recovery or lay-up can't save par, so only these spots have a "save".
+SAVE_SPOTS = ("fairway", "rough", "fairway_bunker")
 SHOT = {
     "tee/bomb": ("a huge drive finding the fairway (never claim it's their best, longest or a record)", (PBP, COLOR)),
     "tee/fairway": ("a solid drive into the fairway", (PBP, COLOR)),
@@ -134,6 +139,12 @@ SHOT = {
     "putt/lag_close": ("a long lag putt that finishes close, an easy one left", (PBP, COLOR)),
     "putt/missed_short": ("a short putt missed, one that should have gone in", (PBP, COLOR)),
     "putt/three_putt": ("a three-putt completed: the second putt missed too", (PBP, COLOR)),
+    "putt/given_short": ("a short putt that slides by but stops inside the gimme circle, the tap-in conceded and "
+                         "the hole over (never claim it dropped, never a putt still to come, never the score)",
+                         (PBP, COLOR)),
+    "putt/given_lag": ("a putt from distance that stops inside the gimme circle, conceded: a good lag or a near "
+                       "miss, and the hole is over (never claim it dropped, never a putt still to come, never the "
+                       "score)", (PBP, COLOR)),
     "big/ace": ("a hole-in-one", (PBP, COLOR, PBP, COLOR)),
     "big/holeout": ("a full shot holed from the fairway for eagle", (PBP, COLOR, PBP, COLOR)),
     # The live shot call's notable moments (the interest scorer's tags), so a fully canned booth has them too.
@@ -218,7 +229,8 @@ def _preshot() -> list[Cell]:
     out = [Cell(f"preshot/tee/{par}/{when}", "preshot", f"{lead} It's {shot} on {hole}.", (PBP, COLOR),
                 max_words=15) for par, shot in PRESHOT_TEE.items() for when, hole in WHEN.items()]
     out += [Cell(f"preshot/{spot}/{stake}", "preshot", f"{lead} It's {shot}: {what}.", (PBP, COLOR),
-                 max_words=15) for spot, shot in PRESHOT_SPOTS.items() for stake, what in STAKES.items()]
+                 max_words=15) for spot, shot in PRESHOT_SPOTS.items() for stake, what in STAKES.items()
+            if stake != "save" or spot in SAVE_SPOTS]
     out += [Cell(f"preshot/putt/{band}/{fr}", "preshot",
                  f"The player is over {length} for {fr.replace('_', ' ')}: what it's for and the moment, never "
                  "whether it drops.", (PBP, COLOR), max_words=15, slots=("name", "feet"))
@@ -286,6 +298,9 @@ TARGETS = {
     "preshot/recovery/regulation": 70, "lie/approach/green": 70, "lie/tee/fairway": 60, "lie/approach/rough": 60,
     "preshot/putt/short/par": 60, "preshot/putt/mid/par": 60, "segment/par/par3": 60, "preshot/tee/par5/middle": 60,
     "segment/birdie/par4": 60, "segment/par/par5": 60, "shot/tee/bomb": 60, "preshot/putt/long/birdie": 60,
+    # Added after the first render, from the same four weeks: conceded putts (246 under ten feet, 484 from ten
+    # to thirty) at holed_short's air rate, and approaches one short of par split off the regulation cells.
+    "shot/putt/given_short": 200, "shot/putt/given_lag": 250, "preshot/fairway/save": 60, "preshot/rough/save": 60,
 }
 
 

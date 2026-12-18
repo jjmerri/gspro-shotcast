@@ -776,8 +776,13 @@ class PreshotMixin:
                         else "layup" if lie in ("fairway", "semi rough", "rough") and yards is not None and yards > 260
                         else "fairway" if lie == "fairway" else "rough" if lie in ("rough", "semi rough")
                         else None)
+                # One short of par, par needs it close and a one-putt: a chip for par is still "regulation",
+                # an approach a "save", and a recovery or lay-up can only save bogey.
                 stake = ("scoring" if stroke < par - 2 or (stroke == par - 2 and (yards or 999) <= 150)
-                         else "regulation" if stroke <= par - 1 else "scramble")
+                         else "regulation" if stroke == par - 2
+                         else ("regulation" if spot in ("chip", "greenside_bunker")
+                               else "save" if spot in ("fairway", "rough", "fairway_bunker") else "scramble")
+                         if stroke == par - 1 else "scramble")
                 cell = f"preshot/{spot}/{stake}" if spot else None
         return self._canned_pick("preshot", cell, fill) if cell else None
 

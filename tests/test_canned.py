@@ -209,9 +209,10 @@ def test_pick_falls_through_cells_and_voices_by_the_pack_or_the_booth(tmp_path):
     (dict(putt=True, start_yards=None, result="holed"), []),   # (a make of unread length)
     (dict(putt=True, start_yards=8, result="holed"), []),   # (24 feet: neither long nor short)
     (dict(putt=True, start_yards=2, result="holed"), ["shot/putt/holed_short"]),
-    (dict(putt=True, start_yards=12, result="conceded"), []),   # (the hole's over: no "easy one left")
+    (dict(putt=True, start_yards=12, result="conceded"), ["shot/putt/given_lag"]),   # (the hole's over: no "easy one left")
     (dict(putt=True, start_yards=2, result="conceded", putt_number=2), ["shot/putt/three_putt"]),
-    (dict(putt=True, start_yards=2, result="conceded", putt_number=1), []),   # (a two-putt)
+    (dict(putt=True, start_yards=2, result="conceded", putt_number=1), ["shot/putt/given_short"]),   # (a two-putt)
+    (dict(putt=True, start_yards=None, result="conceded"), []),   # (of unread length: short or a lag, no telling)
     (dict(putt=True, start_yards=2, result="missed", putt_number=2), ["shot/putt/missed_short"]),   # (not over yet)
     (dict(putt=True, start_yards=12, result="missed", finish_yards=1), ["shot/putt/lag_close"]),
     (dict(putt=True, start_yards=12, result="missed", finish_yards=1, after_lie="sand"), []),   # (off the green)
@@ -378,6 +379,15 @@ async def test_canned_flight_and_results_skip_the_setup_calls_and_fill_the_plan(
                                 "Tony", False) is None
     assert engine._canned_setup(Hud(player_text="Tony", shot_number=3, lie="sand"), "Tony", False) is None
     assert engine._canned_setup(Hud(player_text="Tony", shot_number=2, lie="fairway"), "Tony", False) is None
+    # One short of par: an approach needs a save, a chip for par stays routine, a recovery saves bogey.
+    asked = []
+    engine._canned_pick = lambda kind, cell, fill, *a, **k: asked.append(cell)
+    for shot, to_pin, lie in ((3, "100 yards", "fairway"), (3, "100 yards", "rough"), (3, "30 yards", "fairway"),
+                              (3, "100 yards", "deep rough"), (2, "200 yards", "fairway"), (4, "100 yards", "fairway")):
+        engine._canned_setup(Hud(player_text="Tony", shot_number=shot, to_pin=to_pin, lie=lie), "Tony", False)
+    assert asked == ["preshot/fairway/save", "preshot/rough/save", "preshot/chip/regulation",
+                     "preshot/recovery/scramble", "preshot/fairway/regulation", "preshot/fairway/scramble"]
+    del engine._canned_pick
     assert engine._canned_hole_par(None, None) is None   # (a held shot's unread hole isn't the live one)
     from types import SimpleNamespace
     carded = SimpleNamespace(course_card=SimpleNamespace(par={1: 4, 2: 5}))

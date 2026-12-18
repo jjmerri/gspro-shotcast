@@ -361,9 +361,14 @@ def shot_cells(*, putt: bool, stroke: int | None, par: int | None, start_yards: 
             band = putt_band(feet)
             return ["shot/putt/holed_long"] if band == "long" else ["shot/putt/holed_short"] \
                 if band in ("tap", "short") else []
-        if result == "conceded" and putt_number == 2:
-            return ["shot/putt/three_putt"]   # (the second missed, its tap-in given: three putts)
-        if result != "missed":   # (a conceded one ends the hole: lag_close's "easy one left" is a stroke more)
+        if result == "conceded":
+            if putt_number == 2:
+                return ["shot/putt/three_putt"]   # (the second missed, its tap-in given: three putts)
+            # (the hole's over: lag_close's "easy one left" is a stroke more, so its own calls, by length)
+            band = putt_band(feet)
+            return ["shot/putt/given_short"] if band in ("tap", "short") \
+                else ["shot/putt/given_lag"] if band in ("mid", "long") else []
+        if result != "missed":
             return []
         out = ["shot/putt/lip_out"] if cup == "lip_out" else []
         if feet > 25 and finish_yards is not None and finish_yards * 3 <= 4 and lie(after_lie) in _PUTTABLE + ("",):
