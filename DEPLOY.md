@@ -48,7 +48,9 @@ The app was called Shotcast. A PC updated from it changes like this (the self-ho
   `HKCU\Software\RoundLocker` at the tray's first start: each value the new key doesn't have yet is
   copied, then the old key is deleted (till then they're read from the old one). Uninstalling deletes both.
 - **OBS.** The portable OBS's profile and scene collection named `Shotcast` are renamed `RoundLocker`,
-  with your changes to them kept (not while OBS is running: then at the next start).
+  with your changes to them kept (not while OBS is running: then at the next start), and its paths into
+  the old folder follow. **Your own OBS** (`live.obs_path`) isn't touched: point its output at the new
+  folder's `live` by hand, or the live stream stops.
 - **The stats page's title** is RoundLocker unless `publish.site_name` is set; its icons and logo are new.
 - **Environment variables** are `ROUNDLOCKER_*` (`ROUNDLOCKER_CLOUD_PREVIEW`, `ROUNDLOCKER_READY_FILE`, ...);
   the `SHOTCAST_*` names still work.

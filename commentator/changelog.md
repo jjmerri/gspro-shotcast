@@ -12,6 +12,7 @@ stats page and in the app; "Booth" items only in the app. Plain words, one line 
 ### Booth
 - Shotcast is now RoundLocker: a new name and tray icon, and the Start menu shortcut is RoundLocker. Your settings, season, videos and OBS setup move over by themselves (your files now live in %LOCALAPPDATA%\RoundLocker), and updates keep coming as before.
 - The `shotcast` command is gone: in the tray's Command prompt (or a script or scheduled task of your own), use `roundlocker` instead.
+- Streaming with your own OBS (not the one the app set up)? Point its recording at %LOCALAPPDATA%\RoundLocker\live instead of %LOCALAPPDATA%\Shotcast\live, or the live stream stops.
 
 ## 0.1.202
 
