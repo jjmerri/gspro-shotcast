@@ -101,8 +101,10 @@ def _ini(path: Path, values: dict[str, dict[str, object]]) -> None:
         for k, v in keys.items():
             ini.set(section, k, str(int(v)) if isinstance(v, bool) else str(v))
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8-sig", newline="\r\n") as f:
+    tmp = path.with_name(path.name + ".saving")   # (whole, then in its place: never left half-written)
+    with open(tmp, "w", encoding="utf-8-sig", newline="\r\n") as f:
         ini.write(f, space_around_delimiters=False)
+    os.replace(tmp, path)
 
 
 def video_encoder() -> tuple[str, str]:

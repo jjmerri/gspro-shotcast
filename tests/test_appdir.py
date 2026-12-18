@@ -379,3 +379,28 @@ def test_settings_that_cant_all_be_read_stay_in_the_old_key(monkeypatch):
     assert r"Software\Shotcast" in reg.keys and not tray.installs_updates()   # (read from there till then)
     reg.fail_at = None
     assert tray.migrate_settings() and not tray.installs_updates() and r"Software\Shotcast" not in reg.keys
+
+
+def test_a_folder_that_cant_be_marked_isnt_moved_yet(tmp_path, monkeypatch):
+    old = tmp_path / "Shotcast"
+    old.mkdir()
+    write = Path.write_text
+
+    def full(self, *a, **k):
+        if self.name == appdir.MOVED_MARK:
+            raise OSError("disk full")   # (so its move couldn't be followed through)
+        return write(self, *a, **k)
+    monkeypatch.setattr(Path, "write_text", full)
+    assert appdir.migrate(tmp_path) is None and old.is_dir() and not (tmp_path / "RoundLocker").exists()
+    monkeypatch.setattr(Path, "write_text", write)
+    assert appdir.migrate(tmp_path) == (old, tmp_path / "RoundLocker")
+    assert (tmp_path / "RoundLocker" / appdir.MOVED_MARK).exists()
+
+
+def test_turning_start_with_windows_off_also_drops_the_old_value_its_move_left(monkeypatch):
+    reg = _Registry({"Shotcast": ("cmd", 1), "RoundLocker": ("cmd", 1), "Other": ("x", 1)})
+    monkeypatch.setitem(sys.modules, "winreg", types.SimpleNamespace(**{
+        k: getattr(reg, k) for k in ("HKEY_CURRENT_USER", "KEY_QUERY_VALUE", "KEY_SET_VALUE", "REG_SZ", "OpenKey",
+                                     "QueryValueEx", "SetValueEx", "DeleteValue")}))
+    tray.set_starts_with_windows(False)
+    assert reg.values == {"Other": ("x", 1)}

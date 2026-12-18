@@ -45,16 +45,17 @@ def migrate(base: str | Path) -> tuple[Path, Path] | None:
         except OSError:
             notes.append(f"Both {old} and {new} have files in them: using {new}, and leaving {old} as it is")
             return None
-    try:
+    try:   # (marked before it moves, so it moves marked: tray.migrate repoints paths into it till done)
+        (old / MOVED_MARK).write_text(str(old), encoding="utf-8")
         os.rename(old, new)
     except OSError as e:
         notes.append(f"Couldn't move {old} to {new} ({e}); still using {old}, and trying again next start")
+        try:
+            (old / MOVED_MARK).unlink(missing_ok=True)
+        except OSError:
+            pass
         return None
     notes.append(f"Moved {old} to {new}")
-    try:
-        (new / MOVED_MARK).write_text(str(old), encoding="utf-8")
-    except OSError as e:
-        notes.append(f"Couldn't mark {new} as just moved ({e})")
     return old, new
 
 

@@ -118,10 +118,11 @@ def set_starts_with_windows(on: bool, home: Path | None = None) -> None:
         if on:
             winreg.SetValueEx(key, APP, 0, winreg.REG_SZ, run_command(home))
         else:
-            try:
-                winreg.DeleteValue(key, APP)
-            except FileNotFoundError:
-                pass
+            for name in (APP, OLD_APP):   # (the old one too, if its move hasn't finished: migrate_run_value)
+                try:
+                    winreg.DeleteValue(key, name)
+                except FileNotFoundError:
+                    pass
 
 
 def migrate_run_value(moved: tuple[Path, Path] | None = None) -> bool:
@@ -200,7 +201,7 @@ def migrate(home: str | Path | None = None) -> None:
         appdir.migrate(base)
     obs_home = given or default_home()
     try:
-        running = os.name == "nt" and obs_setup.installed(obs_home) and live_stream.obs_running()
+        running = os.name == "nt" and obs_setup.portable_exe(obs_home).exists() and live_stream.obs_running()
     except OSError:
         running = True
     # Once moved (now, or at an earlier start whose repointing didn't finish: appdir.MOVED_MARK till it
