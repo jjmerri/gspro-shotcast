@@ -91,10 +91,7 @@ def download(home: str | Path, url: str = OBS_ZIP_URL, sha256: str = OBS_ZIP_SHA
 
 def _ini(path: Path, values: dict[str, dict[str, object]]) -> None:
     """Set these keys in one of OBS's .ini files, keeping the rest. OBS writes Key=Value, with a BOM."""
-    ini = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
-    ini.optionxform = str   # OBS's keys are case-sensitive
-    if path.exists():
-        ini.read(path, encoding="utf-8-sig")
+    ini = _read_ini(path)
     for section, keys in values.items():
         if not ini.has_section(section):
             ini.add_section(section)
@@ -149,9 +146,15 @@ def write_settings(home: str | Path, password: str, playlist: Path, port: int = 
 
 
 def _read_ini(path: Path) -> configparser.ConfigParser:
+    """One of OBS's .ini files (empty if there's none). One that's there but can't be read raises, rather
+    than reading as empty (ConfigParser.read's way), so nothing's written over it or taken as done."""
     ini = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
-    ini.optionxform = str
-    ini.read(path, encoding="utf-8-sig")
+    ini.optionxform = str   # OBS's keys are case-sensitive
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            ini.read_file(f)
+    except FileNotFoundError:
+        pass
     return ini
 
 

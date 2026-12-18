@@ -140,11 +140,13 @@ async def test_first_ticket_and_pass_send_available_hardware(proxy, ai, monkeypa
     assert req.headers["x-amz-content-sha256"] == hashlib.sha256(req.content).hexdigest()
 
 
-async def test_free_taste_update_refusal_reaches_the_tray(proxy, ai):
+@pytest.mark.parametrize("sent", ["Update RoundLocker to use the free taste",
+                                  "Update Shotcast to use the free taste"])   # (the cloud's before the rename)
+async def test_free_taste_update_refusal_reaches_the_tray(proxy, ai, sent):
     from commentator.tray import health_issues
 
     message = "Update RoundLocker to use the free taste"
-    proxy.admissions.append(httpx.Response(403, json={"error": "not_in_plan", "action": "fix", "message": message}))
+    proxy.admissions.append(httpx.Response(403, json={"error": "not_in_plan", "action": "fix", "message": sent}))
     ai.select("round", 1, 1)
     with pytest.raises(Quiet, match="not_in_plan"):
         await ai.post("line", {})

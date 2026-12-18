@@ -50,6 +50,10 @@ def test_an_empty_new_folder_gives_way_and_a_used_one_is_kept(tmp_path):
     (tmp_path / "RoundLocker" / "b").write_text("new")
     assert appdir.migrate(tmp_path) is None   # (both in use: neither is touched)
     assert appdir.folder(tmp_path) == tmp_path / "RoundLocker" and (tmp_path / "Shotcast" / "a").exists()
+    (tmp_path / "Shotcast" / "cloud").mkdir()   # (a pairing in the old one, and only a stray file in the new)
+    assert appdir.migrate(tmp_path) is None and appdir.folder(tmp_path) == tmp_path / "Shotcast"
+    (tmp_path / "RoundLocker" / "config.yaml").write_text("x: 1\n")
+    assert appdir.folder(tmp_path) == tmp_path / "RoundLocker"
 
 
 def test_the_environment_is_read_under_the_new_names_first_then_the_old(monkeypatch):
@@ -404,3 +408,19 @@ def test_turning_start_with_windows_off_also_drops_the_old_value_its_move_left(m
                                      "QueryValueEx", "SetValueEx", "DeleteValue")}))
     tray.set_starts_with_windows(False)
     assert reg.values == {"Other": ("x", 1)}
+
+
+def test_obs_settings_that_cant_be_read_are_neither_written_over_nor_taken_as_done(tmp_path, monkeypatch):
+    ini = tmp_path / "basic.ini"
+    obs_setup._ini(ini, {"AdvOut": {"FFURL": "C:/Shotcast/x.m3u8"}, "Video": {"FPSCommon": "60"}})
+    real = open
+
+    def locked(path, *a, **k):
+        if Path(path) == ini and k.get("mode", a[0] if a else "r") == "r":
+            raise PermissionError("locked")
+        return real(path, *a, **k)
+    monkeypatch.setattr("builtins.open", locked)
+    with pytest.raises(PermissionError):
+        obs_setup._ini(ini, {"AdvOut": {"FFURL": "C:/RoundLocker/x.m3u8"}})
+    monkeypatch.setattr("builtins.open", real)
+    assert _ini(ini)["Video"]["FPSCommon"] == "60"

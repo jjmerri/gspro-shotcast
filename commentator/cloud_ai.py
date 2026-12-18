@@ -26,6 +26,7 @@ AUTH_PAUSED = "Booth authorization paused for 60 seconds (auth_paused)"
 KEEPALIVE_S = 60
 # The cloud sends this exact message with not_in_plan when a free taste needs hardware IDs.
 _TASTE_UPDATE = "Update RoundLocker to use the free taste"
+_OLD_TASTE_UPDATE = "Update Shotcast to use the free taste"   # (the cloud's wording from before the rename)
 
 
 # Runtime-only config: "shotcast" is not a self-hosted YAML or Settings choice.
@@ -134,7 +135,7 @@ class Refusal(Quiet):
         if self.status == 401:
             self.action = "renew"
         reason = _REASONS.get(self.code, "Booth request refused")
-        if self.code == "not_in_plan" and body.get("message") == _TASTE_UPDATE:
+        if self.code == "not_in_plan" and body.get("message") in (_TASTE_UPDATE, _OLD_TASTE_UPDATE):
             reason = _TASTE_UPDATE  # Don't echo arbitrary response text into the tray or logs.
         super().__init__(f"{reason} ({self.code})")
 
