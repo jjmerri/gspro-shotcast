@@ -1,4 +1,4 @@
-from shotcast_scoring.board import Board, Entry, LeagueData, place, place_points
+from roundlocker_scoring.board import Board, Entry, LeagueData, place, place_points
 
 POINTS = [70.0, 60.0, 50.0]
 

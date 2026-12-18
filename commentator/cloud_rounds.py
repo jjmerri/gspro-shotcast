@@ -62,8 +62,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from shotcast_scoring import replay
-from shotcast_scoring.handicap import TEAM_BALL
+from roundlocker_scoring import replay
+from roundlocker_scoring.handicap import TEAM_BALL
 
 from . import cloud_league
 from .stored_stats import _hole
@@ -573,7 +573,7 @@ def _point(x: Any, z: Any) -> list[float] | None:
 
 def _hole_layouts(layouts: list[dict[str, Any]], shots: list[dict[str, Any]],
                   until: float | None = None) -> list[dict[str, Any]]:
-    """Each hole the round played, as its replay is drawn (shotcast_scoring.replay._layout_for, as
+    """Each hole the round played, as its replay is drawn (roundlocker_scoring.replay._layout_for, as
     the booth's own page picks them): the tee (this round's, else the course's latest), this round's
     pin (none for a round quit before GSPro logged it: the cloud estimates it as the booth does), the
     course designer's aim point, par and tee box. World metres, x and z (the map from above)."""

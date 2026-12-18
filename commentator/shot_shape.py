@@ -1,6 +1,6 @@
-"""A full swing's shape and how far it curved: the shared copy is shotcast_scoring.shot_shape (the
+"""A full swing's shape and how far it curved: the shared copy is roundlocker_scoring.shot_shape (the
 cloud draws replays with it too); this module keeps the app's old import path."""
-from shotcast_scoring.shot_shape import (  # noqa: F401
+from roundlocker_scoring.shot_shape import (  # noqa: F401
     CURVE_DEGREES,
     CURVE_FACTOR,
     HARD_CURVE_DEGREES,

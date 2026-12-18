@@ -12,9 +12,9 @@ import re
 import uuid
 from dataclasses import dataclass, field
 
-from shotcast_scoring import round as scoring
-from shotcast_scoring.handicap import TEAM_BALL
-from shotcast_scoring.round import normalize_format
+from roundlocker_scoring import round as scoring
+from roundlocker_scoring.handicap import TEAM_BALL
+from roundlocker_scoring.round import normalize_format
 
 from . import handicap
 from .facts import club_name, ctp_feet, to_yards, wrong_green_yards
@@ -35,7 +35,7 @@ FORMATS = {
                  "alternate every shot until the ball is holed.",
 }
 FORMAT_NAMES = {"scramble": "scramble", "best_ball": "best ball", "aggregate": "team sum", "alternate": "alternate shot"}
-# A format's allowances (fractions of each player's course handicap) default to shotcast_scoring.round's,
+# A format's allowances (fractions of each player's course handicap) default to roundlocker_scoring.round's,
 # which match the Shed Sim League's Squabbit settings; the league file can override them under
 # "handicap_allowances".
 
@@ -647,7 +647,7 @@ class Round:
         return scoring.allowances(self.format, self.league.data.get("handicap_allowances"))
 
     def _assign_strokes(self, sides: list[Side]) -> None:
-        """Handicap strokes the way Squabbit gives them (shotcast_scoring.round.strokes, the rule the
+        """Handicap strokes the way Squabbit gives them (roundlocker_scoring.round.strokes, the rule the
         server scores with too): by the week's Squabbit card where there is one, else the index scaled
         to the holes played, then the format's allowance. A side with a handicap missing keeps what it has.
         Practice rounds get no strokes - they're gross-only, and the opener says as much, so leaving

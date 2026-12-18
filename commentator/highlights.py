@@ -22,7 +22,7 @@ import sqlite3
 import time
 from typing import Any
 
-from shotcast_scoring import highlights as shared
+from roundlocker_scoring import highlights as shared
 
 from . import interest as I
 from . import night_totals

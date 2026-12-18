@@ -184,7 +184,7 @@ class Talk:
             if isinstance(got, list) and len(got) == 3 and _int(got[0]) is not None and got[1] \
                     and _num(got[2]) is not None:
                 marks.append((got[0], str(got[1]), float(got[2])))
-        from shotcast_scoring import ctp
+        from roundlocker_scoring import ctp
 
         marks += self.store.records_ctp_marks(self._local(week_id, but), None, team_of)
         return ctp.closest(marks, holes)

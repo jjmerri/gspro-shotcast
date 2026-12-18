@@ -104,7 +104,7 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   rise or fall (from 3 inches, spoken in inches and feet) replaces the grid's uphill/downhill.
 - **`grounding.py`** the checker. Rejects any line whose numbers are not in the facts, that
   claims where an airborne ball lands, or that names a course feature without a screenshot. Its
-  checks of a line against its facts are `shotcast_scoring.grounding`'s (shared with Shotcast Cloud).
+  checks of a line against its facts are `roundlocker_scoring.grounding`'s (shared with Shotcast Cloud).
 - **`interest.py`** scores how notable a shot is and whether to comment at all.
 
 ### Shot and game state
@@ -278,16 +278,16 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   tournament (its allowances, max index and max hole score), a team's net scored from its players'
   Squabbit rounds, and the season validation that recomputes leaderboard nets. The rules themselves
   (course handicap, strokes, stroke allocation, caps, a team's net per hole by format) are
-  `shotcast_scoring.handicap`'s (below), re-exported here. `round.py` uses them, with the week card
+  `roundlocker_scoring.handicap`'s (below), re-exported here. `round.py` uses them, with the week card
   when one is saved.
 - **`board.py`** the week's posted results and the season standings from Squabbit's leaderboards,
   read with the handicaps at round start: `Board.from_squabbit` and the Squabbit team matching. The
   places, points and standings (places from the nets, tied places splitting their points) are
-  `shotcast_scoring.board`'s `Board`, which this one extends; its names are re-exported here. (The
+  `roundlocker_scoring.board`'s `Board`, which this one extends; its names are re-exported here. (The
   package's Board also does flights; this league has none, so it's one field.) The engine's week
   facts: the week so far, standings, the closer's projected place, the net stakes late in a round,
   and the week's closest to the pin (`Store.week_ctp`).
-- **`scoring/`** (`shotcast_scoring`, its own package): the pure league scoring rules, shared with
+- **`scoring/`** (`roundlocker_scoring`, its own package): the pure league scoring rules, shared with
   Shotcast Cloud, which installs it from a tag (`...#subdirectory=scoring`). Plain data in and out:
   no I/O, no app imports, no third-party dependencies. `round` there puts one round together (a side's
   strokes, the holes they fall on, a team's net per hole): `commentator/round.py` scores its live round

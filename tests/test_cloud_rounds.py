@@ -890,7 +890,7 @@ def test_a_round_goes_with_each_tee_boxs_course_length_from_gspros_course_file(t
 
 def test_a_round_goes_with_each_holes_layout_as_its_replay_is_drawn(tmp_path, api):
     """The tee, this round's pin, the designer's aim point and par of each hole played: what the cloud
-    draws the hole's replay on (shotcast_scoring.replay). A round quit before GSPro logged the layout
+    draws the hole's replay on (roundlocker_scoring.replay). A round quit before GSPro logged the layout
     still has the course's tee from an earlier round, and no pin (the cloud estimates it)."""
     cfg, s, cl = _booth(tmp_path, api)
     first = _round(s, 1)

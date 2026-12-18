@@ -1,4 +1,4 @@
-"""The shared highlight rules (shotcast_scoring.highlights, which Shotcast Cloud picks reels with) pick
+"""The shared highlight rules (roundlocker_scoring.highlights, which Shotcast Cloud picks reels with) pick
 as the app's own (commentator/highlights.py) do: every highlights test runs with the app's pick,
 finish, talk and clip timing (_post) each checked against the shared ones on the same input."""
 import sqlite3
@@ -7,8 +7,8 @@ import pytest
 import test_highlights as T
 
 from commentator import highlights as H
-from shotcast_scoring import excitement as E
-from shotcast_scoring import highlights as S
+from roundlocker_scoring import excitement as E
+from roundlocker_scoring import highlights as S
 from commentator import interest as I
 
 TESTS = [f for name, f in vars(T).items() if name.startswith("test_") and callable(f)]

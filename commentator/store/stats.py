@@ -83,7 +83,7 @@ class StatsMixin:
         picked (its best, so the one that counts), and a shot whose hitter isn't known (one GSPro
         profile for an alternate shot or scramble team) goes to the team, `team_of(player)`, or is
         left out without it. `before_id` leaves out shots recorded after it (the round being played)."""
-        from shotcast_scoring import ctp
+        from roundlocker_scoring import ctp
 
         from ..league import course_match_score
 
@@ -115,7 +115,7 @@ class StatsMixin:
                           team_of: Callable[[str], str | None] | None = None) -> list[tuple[int, str, float]]:
         """These rounds' (by record) tee shots that count for closest to the pin, as week_ctp counts
         them: (hole number, who, yards) in the order hit. `before_id`: none recorded after it."""
-        from shotcast_scoring import ctp
+        from roundlocker_scoring import ctp
 
         if not records:
             return []

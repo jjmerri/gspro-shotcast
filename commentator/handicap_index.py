@@ -29,7 +29,7 @@ import math
 import sqlite3
 from typing import Any
 
-from shotcast_scoring.handicap_index import (  # noqa: F401 (the shared copy; this module keeps the app's names)
+from roundlocker_scoring.handicap_index import (  # noqa: F401 (the shared copy; this module keeps the app's names)
     FIRST_HOLES,
     JUNIOR_TEES,
     LATEST,

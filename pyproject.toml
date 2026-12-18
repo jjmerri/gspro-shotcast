@@ -50,9 +50,9 @@ dev = ["pytest>=8", "pytest-asyncio>=0.23", "pytest-xdist>=3"]
 shotcast = "commentator.__main__:main"
 
 [tool.setuptools.packages.find]
-# shotcast_scoring (scoring/: the league scoring rules, shared with Shotcast Cloud) ships inside the app.
+# roundlocker_scoring (scoring/: the league scoring rules, shared with Shotcast Cloud) ships inside the app.
 where = [".", "scoring/src"]
-include = ["commentator*", "shotcast_scoring*"]
+include = ["commentator*", "roundlocker_scoring*"]
 
 [tool.setuptools.package-data]
 commentator = ["*.html", "*.md", "*.ps1", "stats_vendor/*/*", "stats_app/*", "stats_app/icons/*"]

@@ -1,6 +1,6 @@
 import pytest
 
-from shotcast_scoring import round as R
+from roundlocker_scoring import round as R
 
 CARD = {
     "tee": {"rating": 71.0, "slope": 126},

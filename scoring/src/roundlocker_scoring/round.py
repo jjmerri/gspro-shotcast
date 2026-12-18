@@ -1,7 +1,7 @@
 """One round's league scoring, put together from the rules in handicap.py: a side's strokes from its
 players' handicap indexes, the holes those strokes fall on, and a team's net to par hole by hole.
 
-The app's booth scores its live round with these and Shotcast Cloud scores the rounds it has stored,
+The app's booth scores its live round with these and RoundLocker Cloud scores the rounds it has stored,
 so a week's result is worked out by one copy of the code.
 
 Holes are whatever the caller keys them by (the app: the hole's place in the round, 1..n; the

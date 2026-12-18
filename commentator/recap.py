@@ -15,7 +15,7 @@ gets one build's video with another's lines:
 
 The engine builds it (Engine._build_recap): this module finds the moments, times the lines and
 publishes. How the week's told, which clips play and the request for the lines (the week's facts,
-race, choose, prompt, schema, script and the constants they share) are shotcast_scoring.recap's,
+race, choose, prompt, schema, script and the constants they share) are roundlocker_scoring.recap's,
 shared with Shotcast Cloud, and imported here as they always were.
 """
 
@@ -33,7 +33,7 @@ from typing import Any
 
 import numpy as np
 
-from shotcast_scoring.recap import (BOARD_ROWS, CARD_LEAD, CARD_WORDS, CATCH_UP_WORDS, CLIP_MAX, CLIP_MIN,
+from roundlocker_scoring.recap import (BOARD_ROWS, CARD_LEAD, CARD_WORDS, CATCH_UP_WORDS, CLIP_MAX, CLIP_MIN,
                                     CLIP_SECONDS, CLIP_WORDS, INTRO_SECONDS, LEAD, LINE_GAP, LINE_START,
                                     OUTRO_SECONDS, PER_TEAM, RECAP_SECONDS, RETIRE_SECONDS, TAIL, TRIM_CLIP_SECONDS,
                                     _num, beat_moments, beat_players, board, choose, prompt, race, schema, script, standing,
@@ -64,8 +64,8 @@ def net_card(sides: list[dict], card: dict | None, sim: dict[int, int] | None) -
     strokes}); `sim`: the sim's hole by hole nets to par for it (Store.week_holes'). Only holes whose best
     net is the sim's: where it can't be told (no card, a handicap or stroke index missing), none, and highlights
     goes by gross."""
-    from shotcast_scoring.handicap import capped
-    from shotcast_scoring.round import hole_strokes
+    from roundlocker_scoring.handicap import capped
+    from roundlocker_scoring.round import hole_strokes
 
     if not card or not sim or len(sides) < 2:
         return {}
@@ -145,7 +145,7 @@ def with_turns(found: dict[str, dict], turns: dict[str, list[dict]], got: dict, 
 
 def with_finishes(found: dict[str, dict], finishes: dict[str, dict | None], team_reel: dict[str, str]) -> dict[str, dict]:
     """`found` (footage()'s) with each team's own finish (`finishes`: team -> its round's last shot,
-    highlights._entry of shotcast_scoring's finish() over its players' shots and its card, or None):
+    highlights._entry of roundlocker_scoring's finish() over its players' shots and its card, or None):
     the reel's where that's the shot (a reel's is the round's, over both teams' shots where two shared
     it, and by gross), none where it has none, else that shot marked to be cut on its own (`at` None:
     cut_finishes' to do). A digest of it changes with the shot, not where it's cut."""
