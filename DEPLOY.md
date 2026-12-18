@@ -42,14 +42,18 @@ The app was called Shotcast. A PC updated from it changes like this (the self-ho
   (a file in it open), the app keeps using the old folder and tries again at the next start. A
   `--home` inside the old folder isn't moved. Run from a source checkout, nothing moves till the tray runs.
 - **Start with Windows.** The `Shotcast` Run value becomes `RoundLocker` (same command); the Start menu
-  and desktop shortcuts are RoundLocker's. The app stays in `Programs\Shotcast`, and its settings key
-  stays `HKCU\Software\Shotcast`.
+  and desktop shortcuts are RoundLocker's. The app stays in `Programs\Shotcast` (the installer keeps
+  Shotcast's AppId, so it updates in place).
+- **The tray's settings** (update checks, the GSPro folder, ...) move from `HKCU\Software\Shotcast` to
+  `HKCU\Software\RoundLocker` at the tray's first start: each value the new key doesn't have yet is
+  copied, then the old key is deleted (till then they're read from the old one). Uninstalling deletes both.
 - **OBS.** The portable OBS's profile and scene collection named `Shotcast` are renamed `RoundLocker`,
   with your changes to them kept (not while OBS is running: then at the next start).
 - **The stats page's title** is RoundLocker unless `publish.site_name` is set; its icons and logo are new.
 - **Environment variables** are `ROUNDLOCKER_*` (`ROUNDLOCKER_CLOUD_PREVIEW`, `ROUNDLOCKER_READY_FILE`, ...);
   the `SHOTCAST_*` names still work.
-- **The command** is `roundlocker`; `shotcast` still works.
+- **The command** is `roundlocker`. The `shotcast` command is gone (an update deletes it): a script or
+  scheduled task that runs `shotcast` must run `roundlocker` instead.
 - **Updates and releases** come from `jjmerri/roundlocker`, as `RoundLocker-Setup-<version>.exe`. Each
   release also carries the same installer as `Shotcast-Setup-<version>.exe`, which is what versions from
   before the rename update from.
@@ -57,8 +61,17 @@ The app was called Shotcast. A PC updated from it changes like this (the self-ho
   OpenRouter and ntfy titles say RoundLocker; a paired PC sends each `X-Shotcast-*` header as
   `X-RoundLocker-*` too, and a pairing made at a `*.shotcastgolf.com` address is used at its
   `*.roundlocker.com` twin.
-- Problem reports are saved as `roundlocker-report-*.zip` (their summary still starts "Shotcast problem
-  report", which the report-drop stack checks).
+- **Problem reports** are saved as `roundlocker-report-*.zip`, and their summary starts "RoundLocker problem
+  report". The report-drop stack keeps those and older apps' "Shotcast problem report" ones, once it's
+  been updated with this `tools/aws/report-drop.yaml`: **redeploy the existing stack before releasing
+  an app with the new name in its reports**, or the old stack deletes every report it sends.
+- **RoundLocker Cloud.** The pass stored on a paired PC is protected under RoundLocker's name now: one
+  stored before the rename is still read, and stored anew the next time the PC uses the cloud, so it
+  stays paired. The fingerprint a PC pairs with is worked out under the new name, so a PC paired before
+  the rename shows another fingerprint when it's paired again, and the site takes it for a new PC
+  rather than the one it replaces.
+- **The stats page** moves what a browser kept under `shotcast.*` (what's new it's seen, the handicap
+  view, alerts and their subscription) to `roundlocker.*` the first time it's opened: alerts stay on.
 
 ## Releases
 
@@ -93,7 +106,10 @@ aws cloudformation deploy --stack-name shotcast-report-drop --template-file tool
 aws cloudformation describe-stacks --stack-name shotcast-report-drop --query "Stacks[0].Outputs"
 ```
 
-The stack name must be lowercase (it names the bucket). Put the `UploadUrl` output in
+The stack name must be lowercase (it names the bucket). The maintainer's keeps its name from before the
+rename (`shotcast-report-drop`, `fetch-report`'s default `--stack`): another name is another stack,
+with another bucket and `UploadUrl`. Deploy the template again over the existing stack whenever it
+changes, before releasing an app that needs it (the rename's "RoundLocker problem report" does). Put the `UploadUrl` output in
 `REPORT_DROP_URL` (or a user's `report.upload_url`). To read a report someone sent, with this AWS
 account's credentials and `pip install -e ".[publish]"`:
 

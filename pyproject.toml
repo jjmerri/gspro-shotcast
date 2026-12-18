@@ -48,7 +48,6 @@ dev = ["pytest>=8", "pytest-asyncio>=0.23", "pytest-xdist>=3"]
 
 [project.scripts]
 roundlocker = "commentator.__main__:main"
-shotcast = "commentator.__main__:main"   # (its name before the rename)
 
 [tool.setuptools.packages.find]
 # roundlocker_scoring (scoring/: the league scoring rules, shared with RoundLocker Cloud) ships inside the app.

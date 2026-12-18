@@ -54,15 +54,14 @@ jobs:
           $app = "$env:LOCALAPPDATA\Programs\RoundLocker"
           & "$app\python\python.exe" -m commentator tray --home "$env:RUNNER_TEMP\roundlocker-home" --self-test
           if ($LASTEXITCODE -ne 0) { throw "self-test failed" }
-          # The tray's Command prompt puts python\Scripts on PATH: `roundlocker` (and `shotcast`, its old
-          # name) must run from the installed copy.
-          foreach ($name in "roundlocker", "shotcast") {
-            if (Test-Path "$app\python\Scripts\$name.exe") { throw "$name.exe runs the build machine's Python" }
-            & cmd /c "`"$app\python\Scripts\$name.cmd`" --help" | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "no $name command for the Command prompt" }
-          }
+          # The tray's Command prompt puts python\Scripts on PATH: `roundlocker` must run from the installed copy
+          # (and `shotcast`, its name before the rename, is gone).
+          if (Test-Path "$app\python\Scripts\roundlocker.exe") { throw "roundlocker.exe runs the build machine's Python" }
+          & cmd /c "`"$app\python\Scripts\roundlocker.cmd`" --help" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "no roundlocker command for the Command prompt" }
+          if (Get-ChildItem "$app\python\Scripts\shotcast.*" -ErrorAction SilentlyContinue) { throw "the old shotcast command is still there" }
           if (-not (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name RoundLocker -ErrorAction SilentlyContinue)) { throw "no Start with Windows entry" }
-          if ((Get-ItemProperty "HKCU:\Software\Shotcast" -Name CheckForUpdates -ErrorAction SilentlyContinue).CheckForUpdates -ne 1) { throw "update checks not on" }
+          if ((Get-ItemProperty "HKCU:\Software\RoundLocker" -Name CheckForUpdates -ErrorAction SilentlyContinue).CheckForUpdates -ne 1) { throw "update checks not on" }
           Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait
           # The uninstaller runs a copy of itself and returns at once: wait for it.
           for ($i = 0; $i -lt 60 -and (Test-Path "$app\python"); $i++) { Start-Sleep 2 }

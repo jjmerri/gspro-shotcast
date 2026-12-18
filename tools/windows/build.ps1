@@ -46,13 +46,10 @@ try {
     [IO.File]::WriteAllText($pyproject, $original)
 }
 
-# pip's roundlocker.exe (and shotcast.exe, its name before the rename) run the python.exe they were
-# built with (this machine's build folder), which isn't there once installed: a .cmd beside each
-# finds the app's Python wherever it's installed.
-foreach ($name in "roundlocker", "shotcast") {
-    Remove-Item (Join-Path $Build "python\Scripts\$name.exe")
-    [IO.File]::WriteAllText((Join-Path $Build "python\Scripts\$name.cmd"), "@`"%~dp0..\python.exe`" -m commentator %*`r`n")
-}
+# pip's roundlocker.exe runs the python.exe it was built with (this machine's build folder), which
+# isn't there once installed: a .cmd beside it finds the app's Python wherever it's installed.
+Remove-Item (Join-Path $Build "python\Scripts\roundlocker.exe")
+[IO.File]::WriteAllText((Join-Path $Build "python\Scripts\roundlocker.cmd"), "@`"%~dp0..\python.exe`" -m commentator %*`r`n")
 
 Write-Host "Fetching the OCR models..."
 & $Python -c "from rapidocr import RapidOCR; RapidOCR()"; Check "OCR models"

@@ -53,7 +53,8 @@ Name: "updates"; Description: "Check for updates automatically (asks GitHub ever
 Name: "desktopicon"; Description: "Make a desktop shortcut"; Flags: unchecked
 
 [InstallDelete]
-; An update replaces the whole app, so packages a new version dropped don't linger.
+; An update replaces the whole app, so packages a new version dropped don't linger (the old `shotcast`
+; command's python\Scripts\shotcast.cmd and .exe, from before the rename, among them).
 Type: filesandordirs; Name: "{app}\python"
 ; Shotcast's shortcuts and icon, from before the rename.
 Type: files; Name: "{autoprograms}\Shotcast.lnk"
