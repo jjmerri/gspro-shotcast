@@ -762,10 +762,12 @@ class PreshotMixin:
                 when = ("opening" if r and r.seq == 1
                         else "final" if r and r.holes_confirmed and r.seq == r.holes else "middle")
                 cell = f"preshot/tee/par{par}/{when}"
+            elif stroke and stroke > 1 and canned.lie(hud.lie) == "tee":
+                cell = "preshot/tee/retee"   # (a re-tee after a penalty)
             elif not stroke or not par or yards is None:   # (chip, approach or lay-up: no telling)
                 cell = None
             else:
-                # A lie read is needed (none, or a re-tee after a penalty, gets no line).
+                # A lie read is needed (none gets no line).
                 lie = canned.lie(hud.lie)
                 spot = (None if lie == "sand" and yards is None   # (which bunker, there's no telling)
                         else "greenside_bunker" if lie == "sand" and yards <= 50

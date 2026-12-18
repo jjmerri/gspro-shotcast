@@ -6,7 +6,11 @@ current prompts make of it. Read-only on the DB; nothing is recorded to the seas
 Shots are fed in order as pre-shot then shot events, each waiting for the booth to finish talking
 before the next, so it's a calm round with no overlap. There are no screenshots, so the HUD is rebuilt
 from the stored columns. Putt and hole-out results come from the stored outcomes (GSPro's log on the
-night) instead of a live log follower. Model output isn't deterministic: compare several runs.
+night) instead of a live log follower, and each hole's score is posted as GSPro's log would before the
+next hole, so the between-holes wraps play. Model output isn't deterministic: compare several runs.
+
+An alternate-shot team replays as one ball: name both partners (--player and --partner) and their
+alternate-shot strokes play in turn, the round set up as GSPro's alternate shot mode.
 """
 
 import argparse
@@ -25,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from commentator.config import load_config  # noqa: E402
 from commentator.dotenv import load_env  # noqa: E402
 from commentator.engine import Engine  # noqa: E402
-from commentator.hud import Hud  # noqa: E402
+from commentator.hud import Hud, OtherPlayer  # noqa: E402
 from commentator.league import League  # noqa: E402
 from commentator.llm import build_llm  # noqa: E402
 from commentator.models import (HoleChangeEvent, PreShotEvent, RoundEndEvent, RoundStartEvent,  # noqa: E402
@@ -37,15 +41,23 @@ from commentator.tts.console_tts import ConsoleTTS  # noqa: E402
 HOLE = re.compile(r"Hole (\d+), par (\d+), (\d+) yards")
 
 
-def load_round(db: str, session: int, player: str) -> list[dict]:
+def load_round(db: str, session: int, player: str, partner: str | None = None) -> list[dict]:
+    """The player's strokes, or with a `partner` their alternate-shot team's, in play order."""
     con = sqlite3.connect(f"file:{db}?mode=rw", uri=True)   # not ro: a WAL file may need its -shm made
     con.execute("PRAGMA query_only = ON")
     con.row_factory = sqlite3.Row
-    rows = [dict(r) for r in con.execute(
-        "SELECT * FROM shots WHERE session_id = ? AND player = ? AND mulligan = 0 ORDER BY id", (session, player))]
+    if partner:
+        rows = [dict(r) for r in con.execute(
+            "SELECT * FROM shots WHERE session_id = ? AND player IN (?, ?) AND fmt = 'alternate' AND mulligan = 0 "
+            "ORDER BY id", (session, player, partner))]
+    else:
+        rows = [dict(r) for r in con.execute(
+            "SELECT * FROM shots WHERE session_id = ? AND player = ? AND mulligan = 0 ORDER BY id",
+            (session, player))]
     con.close()
     if not rows:
-        raise SystemExit(f"no shots for {player!r} in session {session}")
+        raise SystemExit(f"no {'alternate shot strokes' if partner else 'shots'} for "
+                         f"{player!r}{f' and {partner!r}' if partner else ''} in session {session}")
     return rows
 
 
@@ -53,27 +65,46 @@ def _fmt(score: int) -> str:
     return "E" if score == 0 else f"{score:+d}"
 
 
-def build_events(rows: list[dict], player: str) -> list[tuple[str, object, dict | None]]:
+def build_events(rows: list[dict], partner: str | None = None) -> list[tuple[str, object, dict | None]]:
     """(kind, event, log) in play order. `log` is what GSPro's log said of that stroke: its outcome
-    and where the ball came to rest."""
+    and where the ball came to rest. A "score" (with no event) is the hole's strokes, as GSPro's log
+    posts it once the hole's over. Each stroke is its row's player's; with a `partner`, the strokes are
+    an alternate-shot team's, one ball between them."""
     out: list[tuple[str, object, dict | None]] = []
-    score, hole, strokes, par = 0, None, 0, 0
-    # Conceded tap-ins are stored as unstruck rows; they still count on the card.
-    taken = {h: sum(1 for x in rows if x["hole"] == h) for h in {x["hole"] for x in rows}}
-    struck = [r for r in rows if r["club"] is not None]
-    for i, r in enumerate(struck):
-        if r["hole"] != hole:
+    score, hole, strokes, par, taken = 0, None, 0, 0, 0
+    # Each play of a hole (a course can be played twice in a session) scores its last stroke's number:
+    # conceded tap-ins are stored as unstruck rows, and a penalty stroke is a gap in the numbering.
+    plays: list[int] = []
+    for i, r in enumerate(rows):
+        if i == 0 or r["hole"] != rows[i - 1]["hole"]:
+            plays.append(0)
+        plays[-1] = max(plays[-1] + 1, r["shot_number"] or 0)
+    play = -1
+    for i, r in enumerate(rows):
+        if (new := i == 0 or r["hole"] != rows[i - 1]["hole"]):
+            play += 1
+        if r["club"] is None:
+            continue
+        player = r["player"]
+        if new or r["hole"] != hole:
             if hole is not None:
-                score += taken[hole] - par
-            hole, strokes = r["hole"], 0
+                score += taken - par
+                out.append(("score", None, {"strokes": taken}))
+            hole, strokes, taken = r["hole"], 0, plays[play]
             m = HOLE.match(hole)
             number, par = int(m.group(1)), int(m.group(2))
-            out.append(("hole", HoleChangeEvent(previous=None, current=hole, course=r["course"]), None))
-            if number == 1 or len(out) == 1:   # a back nine starts its round on 10
+            starts = number == 1 or not out   # (a back nine starts its round on 10)
+            if starts and out:   # (the round before it is over)
+                out.append(("end", RoundEndEvent(reason="round complete"), None))
+            out.append(("hole", HoleChangeEvent(previous=None, current=hole, course=r["course"]), {"number": number}))
+            if starts:
+                score = 0
+                others = [OtherPlayer(name=n, score_to_par="E")
+                          for n in dict.fromkeys(x["player"] for x in rows) if n != player] if partner else []
                 out.append(("start", RoundStartEvent(hud=Hud(
                     player_text=f"{player} E Shot 1", shot_number=1, score_to_par="E", to_pin=r["to_pin"],
-                    course=r["course"], par=par, hole_number=number)), None))
-        strokes += 1
+                    course=r["course"], par=par, hole_number=number, others=others)), None))
+        strokes = r["shot_number"] or strokes + 1
         m = HOLE.match(hole)
         base = dict(course=r["course"], par=par, hole_number=int(m.group(1)), hole_length=f"{m.group(3)} yards")
         pre = Hud(player_text=player, shot_number=strokes, to_pin=r["to_pin"], score_to_par=_fmt(score),
@@ -81,7 +112,7 @@ def build_events(rows: list[dict], player: str) -> list[tuple[str, object, dict 
                   slope_side=r["slope_side"], slope_side_degrees=r["slope_side_degrees"], club=r["club"], **base)
         out.append(("preshot", PreShotEvent(hud=pre, player_hint=player), None))
 
-        rest = rows[rows.index(r) + 1:]
+        rest = rows[i + 1:]
         conceded_after = bool(rest) and rest[0]["club"] is None and rest[0]["outcome"] == "gimme"
         outcome = r["outcome"] or ("conceded" if conceded_after else ("missed" if r["is_putt"] else None))
         tiles = {}
@@ -99,6 +130,8 @@ def build_events(rows: list[dict], player: str) -> list[tuple[str, object, dict 
         shot = Shot.from_gspro(msg, {"Club": r["club"]})
         out.append(("shot", ShotEvent(shot=shot, player_hint=player, hud_hint=after, impact_hud_hint=pre),
                     {"outcome": outcome, "finish_yards": r["finish_yards"]}))
+    if hole is not None:
+        out.append(("score", None, {"strokes": taken}))
     return out
 
 
@@ -161,14 +194,31 @@ async def replay(args) -> Path:
         speech=SpeechQueue(cfg, ConsoleTTS()),
         store=Store(":memory:"), rng=random.Random(args.seed), await_preshot=True)
     e.bookings = None
-    events = build_events(load_round(args.db, args.session, args.player), args.player)
+    events = build_events(load_round(args.db, args.session, args.player, args.partner), args.partner)
+    names = [n for n in (args.player, args.partner) if n]
+    scores: dict[int, int] = {}
     speech = asyncio.create_task(e.speech.run())
     t0 = time.time()
     for kind, ev, stroke in events:
-        if kind == "hole":
+        if kind == "score":
+            if (r := e.round) is not None and not r.ended:
+                scores[r.seq] = stroke["strokes"]
+                for g in names:
+                    if g in r.roster:
+                        r.set_log_scores(g, dict(scores))
+            continue
+        if kind == "end":
+            await e.handle_round_end(ev)
+        elif kind == "hole":
+            e.hole_number, e.hole_number_read = stroke["number"], True   # (the HUD's read of it)
             await e.handle_hole_change(ev)
         elif kind == "start":
+            scores = {}   # (a new round's card)
+            if args.partner:   # (as GSPro's setup screen shows it: two players in alternate shot mode)
+                e._setup_format, e._setup_mode_read = "alternate", True
             await e.handle_round_start(ev)
+            if args.partner and (e.round is None or e.round.format != "alternate"):
+                raise SystemExit("the round didn't start as alternate shot")
         elif kind == "preshot":
             await e.handle_preshot(ev)
         else:
@@ -189,6 +239,7 @@ def main() -> None:
     p.add_argument("--db", required=True, help="a copy of the season DB (opened read-only)")
     p.add_argument("--session", type=int, required=True)
     p.add_argument("--player", required=True)
+    p.add_argument("--partner", help="the player's alternate-shot partner: replay their team's ball")
     p.add_argument("--config", default="config.yaml")
     p.add_argument("--env", default=".env")
     p.add_argument("--out", required=True, help="directory for the transcript and booth log")

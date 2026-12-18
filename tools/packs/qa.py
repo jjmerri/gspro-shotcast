@@ -35,11 +35,19 @@ def words(text: str) -> int:
 _BUNKER = re.compile(r"\b(bunkers?|traps?|rakes?|raked|raking)\b", re.I)
 
 
+# Cells whose score the line can't know (a blow-up's could be anything from a triple, a re-tee's or a
+# gimme's or a holed approach's is whatever the hole has been).
+_UNSCORED = re.compile(r"(^|/)blowup(/|$)|^preshot/tee/retee$|^shot/(short|approach)/given$|^shot/approach/holed$")
+_SCORE = re.compile(r"\b(albatross|eagles?|birdies?|pars?|bogeys?|double|triple|quadruple|quad|snowman)\b", re.I)
+
+
 def cell_problem(cell_id: str, text: str, voiced: str) -> str | None:
     """A fact the line can't know in this scenario: a sand lie may be a waste area, not a bunker."""
     sand = cell_id.endswith("/sand") or cell_id.startswith("shot/short/sand_")
     if sand and (_BUNKER.search(text) or _BUNKER.search(voiced)):
         return "calls the sand a bunker"
+    if _UNSCORED.search(cell_id) and (_SCORE.search(text) or _SCORE.search(voiced)):
+        return "names a score"
     return None
 
 

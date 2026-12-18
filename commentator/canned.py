@@ -293,10 +293,12 @@ def putt_band(feet: float | None) -> str | None:
 
 
 def putt_for(to_par: int | None) -> str | None:
-    """What holing the putt makes, as the pack names it; None past its range (an albatross or a triple),
-    which the pack has no lines for."""
-    if to_par is None or not -2 <= to_par <= 2:
+    """What holing the putt makes, as the pack names it: "blowup" for a triple bogey or worse (lines that
+    never name the score); None for an albatross, or unknown."""
+    if to_par is None or to_par < -2:
         return None
+    if to_par > 2:
+        return "blowup"
     return ("eagle", "birdie", "par", "bogey", "double_bogey")[to_par + 2]
 
 
@@ -389,17 +391,22 @@ def shot_cells(*, putt: bool, stroke: int | None, par: int | None, start_yards: 
     before, after = lie(before_lie), lie(after_lie)
     # (GSPro's lie says it, with no tag: water, not a penalty area the reactions' word folds into it)
     t = set(tags) | ({"in_water"} if (after_lie or "").lower().strip() == "water" else set())
+    if result == "conceded" and "wrong_green" not in t and st != "tee":
+        # (inside the gimme circle, the hole's over: a chip's only from off the green, or unread, maybe on it)
+        return ["shot/approach/given"] if st == "approach" \
+            else [] if before in ("green", "") else ["shot/short/given"]
     if result in ("conceded", "picked_up") or "wrong_green" in t:
-        # (the hole's over, a gimme or picked up, or it's on another hole's green: the shot cells all
-        # leave another stroke to play here)
+        # (a drive given, picked up, or it's on another hole's green: the shot cells all leave another
+        # stroke to play here)
         return []
     if result == "holed":
         if stroke == 1:
             return ["shot/big/ace"]
         if st == "short":   # (a chip-in from off the green: one off the putting surface isn't)
             return [] if lie(before_lie) in ("green", "") else ["shot/short/holed"]   # (or one unread)
-        # (the pack's hole-out is an eagle from the fairway)
-        return ["shot/big/holeout"] if stroke and par and stroke == par - 2 and before == "fairway" else []
+        # (the pack's hole-out is an eagle from the fairway; any other, its score unnamed)
+        return ["shot/big/holeout"] if stroke and par and stroke == par - 2 and before == "fairway" \
+            else ["shot/approach/holed"]
     if t & PENALTY_TAGS:   # (in_*: the HUD's lie)
         return ["shot/tee/penalty"] if st == "tee" \
             else ["shot/approach/water"] if "in_water" in t and st == "approach" else []   # (not a chip's)

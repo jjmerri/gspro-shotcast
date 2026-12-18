@@ -235,7 +235,11 @@ def test_pick_falls_through_cells_and_voices_by_the_pack_or_the_booth(tmp_path):
      ["shot/short/sand_out", "shot/short/stiff"]),
     (dict(stroke=3, par=4, start_yards=25, after_lie="sand", close_feet=3), ["shot/short/poor"]),   # (no tap-in)
     (dict(stroke=3, par=5, start_yards=180, before_lie="trees", after_lie="fairway"), ["shot/recovery/escape"]),
-    (dict(stroke=3, par=4, start_yards=20, after_lie="green", result="conceded"), []),   # (the hole's over)
+    (dict(stroke=3, par=4, start_yards=20, before_lie="rough", after_lie="green", result="conceded"),
+     ["shot/short/given"]),   # (the hole's over)
+    (dict(stroke=3, par=4, start_yards=20, after_lie="green", result="conceded"), []),   # (maybe a putt)
+    (dict(stroke=2, par=4, start_yards=150, after_lie="green", result="conceded"), ["shot/approach/given"]),
+    (dict(stroke=2, par=4, start_yards=150, after_lie="green", result="conceded", tags=["wrong_green"]), []),
     (dict(stroke=1, par=4, start_yards=400, after_lie="cart path"), []),
     (dict(stroke=2, par=5, start_yards=280, after_lie="sand", finish_yards=12),
      ["shot/approach/bunker"]),   # (no safe lay-up)
@@ -258,7 +262,8 @@ def test_pick_falls_through_cells_and_voices_by_the_pack_or_the_booth(tmp_path):
     (dict(stroke=3, par=4, start_yards=30, after_lie=None), []),   # (no resting lie read)
     (dict(stroke=3, par=5, start_yards=180, before_lie="trees", after_lie="stone"),
      ["shot/recovery/failed", "shot/approach/trouble"]),
-    (dict(stroke=2, par=5, start_yards=220, before_lie="rough", result="holed"), []),   # (an albatross)
+    (dict(stroke=2, par=5, start_yards=220, before_lie="rough", result="holed"), ["shot/approach/holed"]),
+    (dict(stroke=4, par=4, start_yards=120, before_lie="fairway", result="holed"), ["shot/approach/holed"]),
     (dict(stroke=2, par=4, start_yards=150, before_lie="fairway", result="holed"), ["shot/big/holeout"]),
     (dict(stroke=2, par=4, start_yards=150, before_lie="deep rough", after_lie=None), []),
     (dict(stroke=1, par=4, start_yards=400, after_lie="waste area"), []),   # (not a bunker)
@@ -281,7 +286,7 @@ def test_round_moments_as_cells():
     assert canned.opener_cells(True, 2, 9) == "opener/league/morning"
     assert canned.names(["Tony", "Josh", "Corey"]) == "Tony, Josh and Corey"
     assert canned.names(["a", "b", "c", "d"]) is None
-    assert [canned.putt_for(n) for n in (-3, -2, 0, 2, 3, None)] == [None, "eagle", "par", "double_bogey", None, None]
+    assert [canned.putt_for(n) for n in (-3, -2, 0, 2, 3, None)] == [None, "eagle", "par", "double_bogey", "blowup", None]
 
 
 class RecordingLLM(LLMClient):
@@ -371,10 +376,8 @@ async def test_canned_flight_and_results_skip_the_setup_calls_and_fill_the_plan(
         and (plan.canned_stroke, plan.canned_par, plan.canned_shot) == (2, 4, "approach")
     assert plan.reactions == {"semi rough": "Just off."} and set(plan.reaction_audio) == {"semi rough"}
     assert [line.text for line, _ in engine._canned_setup(hud, "Tony", False)] == ["A look."]
-    # No line without a lie to go on, nor from the tee after a penalty (stroke three).
+    # No line without a lie to go on.
     assert engine._canned_setup(Hud(player_text="Tony", shot_number=2, to_pin="150 yards"), "Tony", False) is None
-    assert engine._canned_setup(Hud(player_text="Tony", shot_number=3, to_pin="400 yards", lie="tee"),
-                                "Tony", False) is None
     assert engine._canned_setup(Hud(player_text="Tony", shot_number=2, to_pin="30 yards", lie="waste area"),
                                 "Tony", False) is None
     assert engine._canned_setup(Hud(player_text="Tony", shot_number=3, lie="sand"), "Tony", False) is None
@@ -385,8 +388,12 @@ async def test_canned_flight_and_results_skip_the_setup_calls_and_fill_the_plan(
     for shot, to_pin, lie in ((3, "100 yards", "fairway"), (3, "100 yards", "rough"), (3, "30 yards", "fairway"),
                               (3, "100 yards", "deep rough"), (2, "200 yards", "fairway"), (4, "100 yards", "fairway")):
         engine._canned_setup(Hud(player_text="Tony", shot_number=shot, to_pin=to_pin, lie=lie), "Tony", False)
+    # From the tee after a penalty (stroke three), and a putt for a triple bogey or worse, its score unnamed.
+    engine._canned_setup(Hud(player_text="Tony", shot_number=3, to_pin="400 yards", lie="tee"), "Tony", False)
+    engine._canned_setup(Hud(player_text="Tony", shot_number=7, to_pin="3 yards"), "Tony", True)
     assert asked == ["preshot/fairway/save", "preshot/rough/save", "preshot/chip/regulation",
-                     "preshot/recovery/scramble", "preshot/fairway/regulation", "preshot/fairway/scramble"]
+                     "preshot/recovery/scramble", "preshot/fairway/regulation", "preshot/fairway/scramble",
+                     "preshot/tee/retee", "preshot/putt/short/blowup"]
     del engine._canned_pick
     assert engine._canned_hole_par(None, None) is None   # (a held shot's unread hole isn't the live one)
     from types import SimpleNamespace

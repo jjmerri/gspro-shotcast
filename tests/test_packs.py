@@ -166,6 +166,14 @@ def test_clean_keeps_placeholders_in_text_only_and_rejects_bad_lines():
     out = next(c for c in cells() if c.id == "shot/short/sand_out")
     assert clean(out, {"lines": [{"speaker": "pbp", "text": "Out of the trap.", "voiced": "x"},
                                  {"speaker": "color", "text": "Lovely.", "voiced": "x"}]}) == "calls the sand a bunker"
+    # A blow-up hole's putt, a re-tee or a gimme chip: the line can't know the score.
+    blowup = next(c for c in cells() if c.id == "putt/short/blowup/past")
+    assert clean(blowup, {"lines": [{"speaker": "pbp", "text": "Slides by for triple.", "voiced": "x"}]}) \
+        == "names a score"
+    assert not isinstance(clean(blowup, {"lines": [{"speaker": "pbp", "text": "Slides by.", "voiced": "x"}]}), str)
+    given = next(c for c in cells() if c.id == "shot/short/given")
+    assert clean(given, {"lines": [{"speaker": "pbp", "text": "Stone dead for par.", "voiced": "x"},
+                                   {"speaker": "color", "text": "Lovely.", "voiced": "x"}]}) == "names a score"
 
 
 def test_judge_apply_drops_items_and_tags_where_the_ball_must_have_finished(tmp_path):

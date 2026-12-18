@@ -83,7 +83,9 @@ BANDS = {
     "mid": "a mid-length putt, ten to twenty-five feet",
     "long": "a long putt, over twenty-five feet",
 }
-FOR = ("eagle", "birdie", "par", "bogey", "double_bogey")
+FOR = ("eagle", "birdie", "par", "bogey", "double_bogey", "blowup")
+# A putt for triple bogey or worse: the hole's gone badly wrong, and the pack never names a score that high.
+BLOWUP = "a hole gone badly wrong (triple bogey or worse; never name the score, of this putt or the next)"
 PUTT_RESULTS = {
     "holed": "it drops",
     "short": "it stops short of the hole, a miss",
@@ -160,6 +162,11 @@ SHOT = {
     "approach/big_miss_right": ("an approach that starts well right of its line (never say where it finished or name the shape)", (PBP, COLOR)),
     "short/sand_out": ("a splash out of the sand that finds the green (a bunker, waste area or desert alike: say sand, never bunker, trap or rake)", (PBP, COLOR)),
     "short/sand_stuck": ("a shot from the sand that stays in the sand (a bunker, waste area or desert alike: say sand, never bunker, trap or rake)", (PBP, COLOR)),
+    "short/given": ("a chip or pitch that finishes inside the gimme circle, conceded, so the hole is over (never "
+                    "a putt to come, never claim it dropped, never the score)", (PBP, COLOR)),
+    "approach/given": ("an approach that finishes inside the gimme circle, conceded, so the hole is over (never a "
+                       "putt to come, never claim it dropped, never the score)", (PBP, COLOR)),
+    "approach/holed": ("a full shot holed from distance (never name the score it makes)", (PBP, COLOR, PBP, COLOR)),
     "recovery/escape": ("a recovery from trouble that gets back into play, a good escape", (PBP, COLOR)),
     "recovery/failed": ("a recovery from trouble that stays in trouble", (PBP, COLOR)),
     "putt/lip_out": ("a putt that catches the cup and spins out, a miss", (PBP, COLOR)),
@@ -213,13 +220,17 @@ def _putts() -> list[Cell]:
     for band, length in BANDS.items():
         for fr in FOR:
             score = fr.replace("_", " ")
+            told = (f"It's {length}, on {BLOWUP}, and {{what}}." if fr == "blowup" else
+                    f"It's {length}, for {score}, and {{what}}. A make may name the {score}; a miss may say what it "
+                    "was for but never the score of the next putt.")
             out += [Cell(f"putt/{band}/{fr}/{key}", "putt",
-                         f"The instant a putt finishes. It's {length}, for {score}, and {what}. A make may name the "
-                         f"{score}; a miss may say what it was for but never the score of the next putt.", (PBP,),
-                         slots=("name", "feet"))
+                         "The instant a putt finishes. " + told.format(what=what), (PBP,), slots=("name", "feet"))
                     for key, what in PUTT_RESULTS.items() if key != "gimme" or band in ("mid", "long")]
+            if fr == "blowup" and band in ("tap", "short"):
+                continue   # (the analyst's reply is for a big make: a short one on a blow-up hole never is)
             out.append(Cell(f"holed_reply/{band}/{fr}", "holed_reply",
-                            f"Right after the play-by-play calls {length} holed for {score}, the analyst jumps in "
+                            f"Right after the play-by-play calls {length} holed "
+                            f"{f'on {BLOWUP}' if fr == 'blowup' else f'for {score}'}, the analyst jumps in "
                             "with his own reaction, never a repeat of the call.", (COLOR,), slots=("name", "feet")))
     return out
 
@@ -232,9 +243,13 @@ def _preshot() -> list[Cell]:
                  max_words=15) for spot, shot in PRESHOT_SPOTS.items() for stake, what in STAKES.items()
             if stake != "save" or spot in SAVE_SPOTS]
     out += [Cell(f"preshot/putt/{band}/{fr}", "preshot",
+                 f"The player is over {length} on {BLOWUP}: the moment, never whether it drops." if fr == "blowup" else
                  f"The player is over {length} for {fr.replace('_', ' ')}: what it's for and the moment, never "
                  "whether it drops.", (PBP, COLOR), max_words=15, slots=("name", "feet"))
             for band, length in BANDS.items() for fr in FOR]
+    out.append(Cell("preshot/tee/retee", "preshot",
+                    f"{lead} It's a tee shot played again after a penalty: the first one found trouble (never say "
+                    "what trouble, nor the stroke count or the score).", (PBP, COLOR), max_words=15))
     return out
 
 
@@ -301,6 +316,8 @@ TARGETS = {
     # Added after the first render, from the same four weeks: conceded putts (246 under ten feet, 484 from ten
     # to thirty) at holed_short's air rate, and approaches one short of par split off the regulation cells.
     "shot/putt/given_short": 200, "shot/putt/given_lag": 250, "preshot/fairway/save": 60, "preshot/rough/save": 60,
+    # Added after replaying more rounds (Nov 16 - Dec 17): 94 chips and 9 approaches finished in the gimme circle.
+    "shot/short/given": 120,
 }
 
 
