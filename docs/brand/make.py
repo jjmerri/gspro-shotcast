@@ -16,6 +16,7 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 PNG = HERE / "png"
+APP = HERE.parents[1] / "commentator"   # the app's copies (app_files)
 
 THEMES = {
     "dark": {"fg": "#ffffff", "acc": "#d4f53c", "bg": "#121715"},
@@ -104,9 +105,10 @@ def mark(theme, small=False, pad=14):
                f'<g transform="translate({ox:.2f} {pad})">{mark_shapes(theme, small)}</g>')
 
 
-def icon(small=False):
-    """The app icon: the dark monogram on a dark square. Platforms round the corners themselves."""
-    side, pad = 128, 22
+def icon(small=False, pad=22):
+    """The app icon: the dark monogram on a dark square. Platforms round the corners themselves.
+    A bigger `pad` keeps it inside a maskable icon's safe zone with room to spare."""
+    side = 128
     s = (side - 2 * pad) / 100
     ox = (side - 48.3 * s) / 2
     return svg(f"0 0 {side} {side}",
@@ -128,6 +130,26 @@ def icon_png(size):
     return render(icon(small=size <= SMALL_MAX), size)
 
 
+def ico(path, sizes):
+    """An .ico with each size drawn for itself (small ones without the flag)."""
+    largest, *rest = [icon_png(s) for s in sorted(sizes, reverse=True)]
+    largest.save(path, format="ICO", sizes=[(s, s) for s in sizes], append_images=rest)
+
+
+def app_files():
+    """The app's own copies: the tray's icon (the small version: the tray shows it at 16 to 32 px; the
+    tray draws its status light on it), the Windows icon, and the stats page's home-screen icons."""
+    brand = APP / "brand"
+    brand.mkdir(exist_ok=True)
+    render(icon(small=True), 64).save(brand / "tray-64.png", optimize=True)
+    ico(brand / "roundlocker.ico", (16, 20, 24, 32, 40, 48, 64, 128, 256))
+    icons = APP / "stats_app" / "icons"
+    icon_png(192).save(icons / "icon-192.png", optimize=True)
+    icon_png(512).save(icons / "icon-512.png", optimize=True)
+    icon_png(180).save(icons / "apple-touch-icon.png", optimize=True)
+    render(icon(pad=34), 512).save(icons / "icon-maskable-512.png", optimize=True)
+
+
 def main():
     files = {}
     for t in THEMES:
@@ -145,9 +167,8 @@ def main():
     for t in THEMES:
         render(files[f"mark-{t}.svg"], 1024).save(PNG / f"mark-{t}-1024.png", optimize=True)
         render(files[f"wordmark-{t}.svg"], 2400).save(PNG / f"wordmark-{t}-2400.png", optimize=True)
-    sizes = (16, 32, 48)
-    largest, *rest = [icon_png(s) for s in reversed(sizes)]
-    largest.save(HERE / "favicon.ico", format="ICO", sizes=[(s, s) for s in sizes], append_images=rest)
+    ico(HERE / "favicon.ico", (16, 32, 48))
+    app_files()
     print("wrote", len(files), "SVGs,", len(list(PNG.iterdir())), "PNGs and favicon.ico")
 
 

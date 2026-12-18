@@ -1694,60 +1694,23 @@ def _exit_after(seconds: float) -> None:
     _exit_now(f"Quit: the tray was still up {seconds:g} s later; exiting")
 
 
-def _logo(size: int, *, bleed: bool = False, scale: float = .714):
-    """The app's logo: a lime golf ball sending out two broadcast waves to the upper right, on a dark
-    rounded square (full square with `bleed`, for icons the OS rounds or masks itself). The ball and
-    waves fill `scale` of the square. Drawn at four times the size and scaled down; small sizes leave
-    out the dimples and draw the ball and waves bigger and bolder so they stay readable."""
-    import math
+BRAND = Path(__file__).resolve().parent / "brand"   # made by docs/brand/make.py
 
-    from PIL import Image, ImageDraw
 
-    small = size <= 24
-    if small:
-        scale = max(scale, .86)
-    S = max(size, 32) * 4
-    lime, tile = (212, 245, 60, 255), (20, 26, 23, 255)
-    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    if bleed:
-        d.rectangle((0, 0, S, S), fill=tile)
-    else:
-        d.rounded_rectangle((0, 0, S - 1, S - 1), radius=int(S * .238), fill=tile)
-    k = S * scale / 64          # glyph units (a 64 square) to pixels
-    o = (S - 64 * k) / 2
+def logo(size: int = 64):
+    """The app's logo as the tray shows it: the small RoundLocker monogram (no flag: the tray's icon is
+    16 to 32 px on screen) on its dark square."""
+    from PIL import Image
 
-    def p(x, y):
-        return o + x * k, o + y * k
-
-    cx, cy = p(22, 42)
-    stroke = (7.5 if small else 5.5) * k
-    for r in (21 * k, 31 * k):
-        d.arc((cx - r - stroke / 2, cy - r - stroke / 2, cx + r + stroke / 2, cy + r + stroke / 2),
-              start=-95, end=5, fill=lime, width=int(stroke))
-        for a in (-95, 5):   # round caps
-            ex, ey = cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a))
-            d.ellipse((ex - stroke / 2, ey - stroke / 2, ex + stroke / 2, ey + stroke / 2), fill=lime)
-    r = (14.5 if small else 13) * k
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=lime)
-    if not small:
-        dimples = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-        dd = ImageDraw.Draw(dimples)
-        s = 1.35 * k
-        for row in range(-3, 4):
-            for col in range(-3, 4):
-                x, y = cx + (col * 7 + (3.5 if row % 2 else 0)) * k, cy + row * 3.03 * k
-                if math.hypot(x - cx, y - cy) + s <= 12.4 * k:
-                    dd.ellipse((x - s, y - s, x + s, y + s), fill=(10, 13, 12, 43))
-        img.alpha_composite(dimples)
-    return img.resize((size, size), Image.LANCZOS)
+    img = Image.open(BRAND / "tray-64.png").convert("RGBA")
+    return img if img.size == (size, size) else img.resize((size, size), Image.LANCZOS)
 
 
 def icon_image(light: str = "green", size: int = 64):
     """The tray icon: the logo with a status light (green, orange, red, or grey while starting) in the corner."""
     from PIL import ImageDraw
 
-    img = _logo(size)
+    img = logo(size)
     s = size
     color = {"green": (40, 200, 90), "orange": (245, 160, 20), "red": (220, 40, 40),
              "grey": (150, 150, 150)}.get(light, (40, 200, 90))
@@ -1758,10 +1721,7 @@ def icon_image(light: str = "green", size: int = 64):
 
 def write_icon(path: str | Path) -> None:
     """The app's .ico (shortcuts, the installer, Settings), each size drawn for itself."""
-    sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-    big = _logo(256)
-    big.save(path, format="ICO", sizes=[(n, n) for n in sizes],
-             append_images=[_logo(n) for n in sizes if n != 256])
+    shutil.copyfile(BRAND / "roundlocker.ico", path)
 
 
 def single_instance() -> bool:

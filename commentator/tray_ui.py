@@ -370,10 +370,10 @@ class Ui:
 
 
 def _logo_png(size: int) -> str:
-    from .tray import _logo
+    from .tray import logo
 
     buf = io.BytesIO()
-    _logo(size).save(buf, format="PNG")
+    logo(size).save(buf, format="PNG")
     return base64.b64encode(buf.getvalue()).decode()
 
 

@@ -32,3 +32,15 @@ use the small version, which `png/icon-32.png`, `png/icon-16.png` and the 16/32 
 | `favicon.ico` | 16 and 32 px small, 48 px with the flag |
 | `png/mark-{dark,light}-1024.png` | the monogram on a transparent background |
 | `png/wordmark-{dark,light}-2400.png` | the wordmark on a transparent background |
+
+It also writes the app's own copies:
+
+| File | What it is |
+| --- | --- |
+| `commentator/brand/tray-64.png` | the tray's icon (small version; the tray adds its status light) and the app's windows' icon |
+| `commentator/brand/roundlocker.ico` | the Windows icon (installer, shortcuts): 16 to 32 px small, 40 px and up with the flag |
+| `commentator/stats_app/icons/icon-{192,512}.png`, `apple-touch-icon.png` | the stats page's home-screen icons |
+| `commentator/stats_app/icons/icon-maskable-512.png` | the same with more room around the monogram, for Android's masks |
+
+The stats page's header logo, favicon and share-card logo (`commentator/stats_web.html`) are
+`icon-small.svg` written into the page by hand (its corners rounded); change them with it.
