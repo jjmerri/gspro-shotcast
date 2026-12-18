@@ -444,3 +444,18 @@ def test_a_scene_collection_that_cant_be_read_waits_for_the_next_start(tmp_path,
     monkeypatch.setattr(Path, "read_text", read)
     obs_setup.rename(tmp_path)
     assert json.loads((scenes / "RoundLocker.json").read_text(encoding="utf-8-sig"))["name"] == "RoundLocker"
+
+
+def test_obs_scenes_files_in_the_moved_folder_follow_it_and_a_profile_that_wont_parse_is_left(tmp_path):
+    old, new = tmp_path / "Shotcast", tmp_path / "RoundLocker"
+    cfg = _old_obs(tmp_path, old / "live" / "stream.m3u8")
+    logo = {"name": "Logo", "settings": {"file": (old / "logo.png").as_posix()}}
+    (cfg / "basic" / "scenes" / "Mine.json").write_text(json.dumps({"name": "Mine", "sources": [logo]}))
+    (cfg / "basic" / "profiles" / "Broken").mkdir()
+    (cfg / "basic" / "profiles" / "Broken" / "basic.ini").write_text("no section here\n")
+    assert obs_setup.repoint(tmp_path, old, new)
+    scene = json.loads((cfg / "basic" / "scenes" / "Mine.json").read_text())
+    assert scene["sources"][0]["settings"]["file"] == (new / "logo.png").as_posix()
+    assert _ini(cfg / "basic" / "profiles" / "Shotcast" / "basic.ini")["AdvOut"]["FFURL"] == str(new / "live" / "stream.m3u8")
+    assert (cfg / "basic" / "profiles" / "Broken" / "basic.ini").read_text() == "no section here\n"
+    assert not obs_setup.repoint(tmp_path, old, new)

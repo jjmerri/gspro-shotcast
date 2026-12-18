@@ -9,6 +9,7 @@ the app, so updating or reinstalling never touches them.
 """
 from __future__ import annotations
 
+import configparser
 import json
 import logging
 import os
@@ -220,7 +221,7 @@ def migrate(home: str | Path | None = None) -> None:
         try:
             if obs_setup.rename(obs_home):
                 appdir.notes.append(f"Renamed OBS's profile and scene collection to {obs_setup.NAME}")
-        except OSError as e:
+        except (OSError, ValueError, configparser.Error) as e:   # (an .ini OBS's own reader takes, this one not)
             appdir.notes.append(f"Couldn't rename OBS's profile and scene collection yet ({e})")
     if os.name == "nt":
         try:

@@ -207,14 +207,31 @@ def rename(home: str | Path) -> bool:
 
 def repoint(home: str | Path, old: Path, new: Path) -> bool:
     """After the app's folder moved from `old` to `new`: each profile's stream output (its playlist,
-    written here as a whole path) pointed into the new folder. Whether anything changed."""
+    written here as a whole path) and the files the scene collections show from it (an image a user
+    keeps there) pointed into the new folder. A profile .ini this can't parse is left as it is (OBS
+    has its own ways with it). Whether anything changed."""
     from .appdir import repoint as moved
 
     changed = False
-    for ini in (obs_folder(home) / "config" / "obs-studio" / "basic" / "profiles").glob("*/basic.ini"):
-        url = _read_ini(ini).get("AdvOut", "FFURL", fallback="")
+    basic = obs_folder(home) / "config" / "obs-studio" / "basic"
+    for ini in (basic / "profiles").glob("*/basic.ini"):
+        try:
+            url = _read_ini(ini).get("AdvOut", "FFURL", fallback="")
+        except (configparser.Error, ValueError) as e:
+            log.warning("Left OBS's %s as it is: it doesn't read as an .ini (%s)", ini, e)
+            continue
         if url and (fixed := moved(url, old, new)) != url:
             _ini(ini, {"AdvOut": {"FFURL": fixed}})
+            changed = True
+    for scenes in (basic / "scenes").glob("*.json*"):
+        try:
+            text = scenes.read_text(encoding="utf-8-sig")
+        except ValueError:
+            continue   # (not text: not OBS's)
+        if (fixed := moved(text, old, new)) != text:
+            tmp = scenes.with_name(scenes.name + ".saving")
+            tmp.write_text(fixed, encoding="utf-8")
+            os.replace(tmp, scenes)
             changed = True
     return changed
 
