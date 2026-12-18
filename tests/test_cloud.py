@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -63,7 +64,7 @@ class FakeAPI:
     def __call__(self, req: httpx.Request) -> httpx.Response:
         path = req.url.path
         self.calls.append((req.url.host, req.method, path))
-        assert req.headers["user-agent"].startswith("RoundLocker/")
+        assert re.fullmatch(r"RoundLocker/(\S+) Shotcast/\1", req.headers["user-agent"])   # (the old name's for an old API)
         if req.method != "GET":   # CloudFront's signed hop needs every body's hash
             assert req.headers["x-amz-content-sha256"] == hashlib.sha256(req.content).hexdigest()
         if self.hook is not None and (hooked := self.hook(req)) is not None:
@@ -1182,7 +1183,7 @@ def test_pairing_keeps_polling_through_an_answer_it_doesnt_know_and_sends_a_name
     api.__class__ = type("Named", (FakeAPI,), {"__call__": lambda self, req: (
         names.append(json.loads(req.content)["name"]) if req.url.path == "/api/devices/pair" else None, real(req))[1]})
     rec = cloud.pair(cloud.store(), API, name="  Bay\tone  " + "x" * 100, http=httpx.Client(
-        base_url=API, transport=httpx.MockTransport(api), headers={"User-Agent": "RoundLocker/9.9"}),
+        base_url=API, transport=httpx.MockTransport(api), headers={"User-Agent": "RoundLocker/9.9 Shotcast/9.9"}),
         clock=lambda: api.now, sleep=lambda s: None, say=lambda s: None)
     assert rec["device_id"] == "d1" and names == [("Bay one " + "x" * 100)[:64]]
 

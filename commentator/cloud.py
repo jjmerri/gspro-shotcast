@@ -1129,10 +1129,11 @@ def _http(api: str, http: Any = None) -> Any:
     # The environment's proxy and certificate settings apply, as to any program on the PC: a venue
     # whose network goes through a proxy reaches RoundLocker Cloud through it. (What that lets the PC's
     # own operator see is their own pass; the API limits what a pass can do.) A client that can't be
-    # made at all (a stale SSL_CERT_FILE, say) is the network failing, not a crash.
+    # made at all (a stale SSL_CERT_FILE, say) is the network failing, not a crash. The User-Agent
+    # carries the old name's version too, for an API that only knows that one (its minimum version check).
     try:
         return httpx.Client(base_url=api, timeout=30.0, follow_redirects=False,
-                            headers={"User-Agent": f"RoundLocker/{current_version()}"})
+                            headers={"User-Agent": f"RoundLocker/{current_version()} Shotcast/{current_version()}"})
     except Exception as e:   # noqa: BLE001 - no client at all (its certificates can't be loaded, say)
         raise Unreachable(f"couldn't reach RoundLocker Cloud: {e}") from None
 
