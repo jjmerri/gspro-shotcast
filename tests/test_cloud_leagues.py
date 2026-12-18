@@ -70,7 +70,7 @@ class Leagues:
         path = req.url.path
         if not (path == "/api/sync" or path.startswith(("/api/setup/", "/api/devices/leagues/"))):
             return None
-        if req.headers.get("X-Shotcast-Device") not in self.api.access:
+        if req.headers.get("X-RoundLocker-Device") not in self.api.access:
             return httpx.Response(401, json={"error": "access_token_invalid", "action": "retry", "message": "no"})
         self.calls.append((path, req.headers.get("If-None-Match")))
         if path in self.answers:

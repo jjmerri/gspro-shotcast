@@ -421,7 +421,8 @@ TOUR = Path(__file__).with_name("tour.js")
 # ---- the build ------------------------------------------------------------------------------------
 
 def load_env() -> None:
-    env = Path(os.environ.get("SHOTCAST_ENV", Path.home() / "workspace/gspro-commentator/.env"))
+    env = Path(os.environ.get("ROUNDLOCKER_ENV") or os.environ.get("SHOTCAST_ENV")
+               or Path.home() / "workspace/gspro-commentator/.env")
     if env.exists():
         for line in env.read_text().splitlines():
             if "=" in line and not line.lstrip().startswith("#"):

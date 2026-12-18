@@ -9,6 +9,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from . import appdir
 from .config import Config, load_config
 
 
@@ -16,7 +17,7 @@ def _setup_logging(verbose: bool, log_dir: str | None = None, name: str = "booth
     handlers: list[logging.Handler] = []
     # No console under pythonw (the tray); the tray's booth logs to its file only, keeping its stderr
     # file for crashes.
-    if sys.stderr is not None and not (log_dir and os.environ.get("SHOTCAST_FILE_LOG_ONLY")):
+    if sys.stderr is not None and not (log_dir and appdir.env("FILE_LOG_ONLY")):
         handlers.append(logging.StreamHandler())
     if log_dir:
         # A file copy, so a session can be reviewed afterwards (or watched remotely).
@@ -244,7 +245,7 @@ def _booth_says(text: str, file: str | None = None) -> None:
 
     logging.getLogger("commentator").warning(text)
     print(text, flush=True)
-    if ready := os.environ.get("SHOTCAST_READY_FILE"):
+    if ready := appdir.env("READY_FILE"):
         try:
             Path(ready).with_name(file or BOOTH_NOTE).write_text(text, encoding="utf-8")
         except OSError:
@@ -1113,6 +1114,8 @@ def _tray(args, prof) -> None:
     os.chdir(home)
     config = home / "config.yaml"
     _setup_logging(args.verbose, "logs", name="tray")
+    for note in appdir.notes:
+        logging.info("%s", note)
     if prof is not None:
         from .cloud import clean_env
 
@@ -1146,7 +1149,7 @@ def _refuse(args, message: str) -> None:
         from .tray import fatal
 
         fatal(message)
-    elif args.command == "run" and os.environ.get("SHOTCAST_READY_FILE"):
+    elif args.command == "run" and appdir.env("READY_FILE"):
         from .config import BOOTH_STOP_CODE, BOOTH_STOPPED
 
         _booth_says(message, BOOTH_STOPPED)
@@ -1325,6 +1328,14 @@ def main() -> None:
 
     if args.command == "tray" and args.write_icon:
         return cmd_tray(parser, args)
+    if args.command == "tray" and not args.self_test:
+        from . import tray
+
+        if tray.single_instance():   # (only the one tray moves the folder from before the rename: tray.migrate)
+            try:
+                tray.migrate(args.home)
+            except Exception as e:   # noqa: BLE001 - tried again next start; the app runs as it is meanwhile
+                appdir.notes.append(f"The move from Shotcast's folders stopped: {e!r}")
     if args.command == "tray" and args.self_test:   # (the release build's check, of the self-hosted app)
         if args.home is None and cloud.enabled() and cloud.marker().exists():
             sys.exit("This PC is paired with Shotcast Cloud: tray --self-test runs only against a disposable "

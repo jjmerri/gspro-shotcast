@@ -152,7 +152,7 @@ def test_the_booth_is_starting_until_it_says_its_ready(tmp_path):
                        clock=lambda: now[0])
     booth.ready_file.write_text("1")   # the last run's
     booth.start()
-    assert booth.state == "starting" and started[0][1]["SHOTCAST_READY_FILE"] == str(booth.ready_file)
+    assert booth.state == "starting" and started[0][1]["ROUNDLOCKER_READY_FILE"] == str(booth.ready_file)
     assert not booth.poll() and booth.state == "starting"
     booth.ready_file.write_text("1")
     assert booth.poll() and booth.state == "running"   # started from the menu: say so

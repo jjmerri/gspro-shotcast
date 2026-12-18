@@ -50,7 +50,7 @@ class Proxy:
         if req.url.path not in ("/api/sync", "/api/devices/ai/pass", "/api/devices/ai/holes"):
             return None
         assert req.headers[cloud.DEVICE_HEADER].startswith("a")
-        assert "X-Shotcast-AI-Pass" not in req.headers
+        assert "X-RoundLocker-AI-Pass" not in req.headers
         if req.url.path == "/api/sync":
             assert threading.current_thread() is not threading.main_thread()
             if self.sync_responses:
@@ -162,7 +162,7 @@ async def test_chat_renews_a_pass_before_expiry_and_finish_only_requires_a_ticke
     now = 539
     await chat.complete_json("s", "u", {})
     assert proxy.passes == 1 and not proxy.tickets
-    assert all("X-Shotcast-Hole" not in req.headers for req in proxy.requests)
+    assert all("X-RoundLocker-Hole" not in req.headers for req in proxy.requests)
     now = 540
     proxy.finish_only = True
     with pytest.raises(Quiet, match="No hole"):
@@ -171,6 +171,9 @@ async def test_chat_renews_a_pass_before_expiry_and_finish_only_requires_a_ticke
     ai.select("round", 3, 2)
     await ai.admit()
     await chat.complete_json("s", "u", {})
+    assert proxy.requests[-1].headers["X-RoundLocker-Hole"] == proxy.issued[1]
+    assert proxy.requests[-1].headers["X-RoundLocker-AI-Pass"] == "p2"
+    # (and under their names before the rename, while the cloud takes either)
     assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[1]
     assert proxy.requests[-1].headers["X-Shotcast-AI-Pass"] == "p2"
 
@@ -187,12 +190,12 @@ async def test_ticket_and_line_wire_contract(proxy, ai):
                                        "images": ["anBlZw=="], "cache": False}
     assert (result.text, result.latency_seconds, result.cost_usd) == (LINE["text"], 0.4, 0.00123)
     assert (result.input_tokens, result.output_tokens, result.cache_read_tokens, result.cache_write_tokens) == (51, 9, 7, 3)
-    assert req.headers["X-Shotcast-Hole"] == proxy.issued[1] and proxy.passes == 1
+    assert req.headers["X-RoundLocker-Hole"] == proxy.issued[1] and proxy.passes == 1
     ai.select("round", 2, 2)
     await ai.admit()
     ai.select("round", 2, 1)  # no refund or second ticket
     await client.complete_json("s", "u", {})
-    assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[2]
+    assert proxy.requests[-1].headers["X-RoundLocker-Hole"] == proxy.issued[2]
     now = 3601
     await client.complete_json("s", "u", {})
     ai.select("round", 3, 1)
@@ -212,8 +215,8 @@ async def test_proxy_recovers_once(proxy, ai, status, code, action, passes):
     ai.select("round", 1, 1)
     client = build_llm(profile_config().llm.live, ai=ai)
     assert (await client.complete_json("s", "u", {}, [b"ignored"])).text == LINE["text"]
-    assert [r.headers["X-Shotcast-AI-Pass"] for r in proxy.requests] == ["p1", f"p{passes}"]
-    assert all("images" not in json.loads(r.content) and r.headers["X-Shotcast-Hole"] == proxy.issued[1]
+    assert [r.headers["X-RoundLocker-AI-Pass"] for r in proxy.requests] == ["p1", f"p{passes}"]
+    assert all("images" not in json.loads(r.content) and r.headers["X-RoundLocker-Hole"] == proxy.issued[1]
                for r in proxy.requests)
     proxy.responses.extend(refuse(status, code, action) for _ in range(2))
     with pytest.raises(Quiet, match=code):
@@ -234,10 +237,10 @@ async def test_refused_roster_increase_keeps_the_admitted_ticket(proxy, ai, stat
     assert "Extra player not admitted" in cloud_booth.ai_issues[0][1]
     await ai.admit()
     await ai.post("line", {})
-    assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[1] and len(proxy.tickets) == 2
+    assert proxy.requests[-1].headers["X-RoundLocker-Hole"] == proxy.issued[1] and len(proxy.tickets) == 2
     ai.select("round", 2, 2)
     await ai.post("line", {})
-    assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[3] and not cloud_booth.ai_issues
+    assert proxy.requests[-1].headers["X-RoundLocker-Hole"] == proxy.issued[3] and not cloud_booth.ai_issues
 
 
 async def test_fix_drops_one_call_wait_silences_the_hole(proxy, ai, caplog):
@@ -314,7 +317,7 @@ async def test_carried_ticket_cannot_be_replaced(proxy, ai, role, expired):
     ai.select("r", 18, 1)
     proxy.finish_only = role == "chat" and expired
     await ai.post("line", {"role": role})
-    assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[1]
+    assert proxy.requests[-1].headers["X-RoundLocker-Hole"] == proxy.issued[1]
     ai.in_play = lambda hole: False  # banner past the last hole, or closing on its final scorecard
     if expired:
         now = 3601
@@ -482,7 +485,7 @@ async def test_receipt_for_purchase_already_sent_can_carry_across_banner(proxy, 
     finish.set()
     await buying
     assert not ai.quiet and await ai.post("line", {}) == LINE
-    assert len(proxy.tickets) == 1 and proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[1]
+    assert len(proxy.tickets) == 1 and proxy.requests[-1].headers["X-RoundLocker-Hole"] == proxy.issued[1]
 
 
 async def test_corrected_count_used_after_retryable_admission_failure(proxy, ai, monkeypatch):
@@ -628,7 +631,7 @@ async def test_short_retry_caps_sleep_and_does_not_block_same_hole_roster_increa
         await ai.admit()
         resume.set()
         assert await line == LINE
-    assert [r.headers["X-Shotcast-Hole"] for r in proxy.requests] == list(proxy.issued.values())
+    assert [r.headers["X-RoundLocker-Hole"] for r in proxy.requests] == list(proxy.issued.values())
 
 
 @pytest.mark.parametrize("repeat", [False, True])
@@ -644,7 +647,7 @@ async def test_no_ticket_rebuys_once_then_remembers_the_refusal(proxy, ai, repea
             await ai.post("speak", {})
     else:
         assert await ai.post("line", {}) == LINE
-    assert [r.headers["X-Shotcast-Hole"] for r in proxy.requests] == list(proxy.issued.values())
+    assert [r.headers["X-RoundLocker-Hole"] for r in proxy.requests] == list(proxy.issued.values())
     assert len(proxy.tickets) == 2
 
 
@@ -744,7 +747,7 @@ async def test_admitted_preset_outlasts_pass_and_full_reader_returns_on_air(prox
         assert booth.minimap is None and not booth.preshot_llm.cfg.vision
         assert ai.suppressed("news") and proxy.passes == 2
         await ai.post("line", {"role": "chat"})
-        assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[1]  # Lite, despite the Full pass
+        assert proxy.requests[-1].headers["X-RoundLocker-Hole"] == proxy.issued[1]  # Lite, despite the Full pass
         booth.set_commentary(False)
         ai.select("r", 2, 1)
         await ai.admit()
@@ -775,7 +778,7 @@ async def test_transient_admit_failure_does_not_cut_playback(proxy, monkeypatch)
         await ai.admit()
         assert not booth.speech.muted and "http_503" in str(cloud_booth.ai_issues)
         await ai.post("line", {})
-        assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[1]
+        assert proxy.requests[-1].headers["X-RoundLocker-Hole"] == proxy.issued[1]
         await ai.admit()
         assert not cloud_booth.ai_issues and ai.ticket == proxy.issued[3]
     finally:
@@ -1034,7 +1037,7 @@ async def test_paired_booth_uses_only_the_proxy_and_admits_actual_play(proxy, mo
         assert aired[-1] == "Here's the next tee." and len(engine.state.shots) == 2
         assert reads == [((r.uuid, 1), b"map")]
         assert len(proxy.tickets) == 1
-        assert all(req.headers["X-Shotcast-Hole"] == proxy.issued[1] for req in proxy.requests)
+        assert all(req.headers["X-RoundLocker-Hole"] == proxy.issued[1] for req in proxy.requests)
 
         now = engine.ai.ticket_until + 1
         engine.ai.clock = lambda: now
@@ -1066,14 +1069,14 @@ async def test_paired_booth_uses_only_the_proxy_and_admits_actual_play(proxy, mo
         await change(2)
         await drained()
         assert aired[-1] == "Now to the last tee." and len(proxy.tickets) == 2
-        assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[2]
+        assert proxy.requests[-1].headers["X-RoundLocker-Hole"] == proxy.issued[2]
         await engine.handle_shot(credited(engine, 3))
         await drained()
         assert len(proxy.tickets) == 3
         await change(3)
         await drained()
         assert aired[-1] == "Thanks for joining us."
-        assert proxy.requests[-1].headers["X-Shotcast-Hole"] == proxy.issued[3]
+        assert proxy.requests[-1].headers["X-RoundLocker-Hole"] == proxy.issued[3]
         await asyncio.gather(*engine._bg_tasks)
         assert engine.ai.hole is None and len(proxy.tickets) == 3
         assert aired.count("Welcome to the course.") == 1
@@ -1163,7 +1166,7 @@ async def test_late_opening_admission_and_resuming_the_same_round(proxy, resume_
         await finish_background(booth)
         assert [t["seq"] for t in proxy.tickets] == [1, resume_seq]
         openers = [req for req in proxy.requests if json.loads(req.content).get("role") == "opener"]
-        assert len(openers) == 1 and openers[0].headers["X-Shotcast-Hole"] == proxy.issued[1]
+        assert len(openers) == 1 and openers[0].headers["X-RoundLocker-Hole"] == proxy.issued[1]
     finally:
         await booth.ai.close()
         booth.store.db.close()

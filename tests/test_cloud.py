@@ -16,6 +16,7 @@ from commentator import cloud
 API = "https://cloud.test"
 _CLIENT = httpx.Client
 _PAIR = cloud.pair
+_ROOT_BASE = cloud.root_base   # (tests.cloud_isolation puts each test's elsewhere)
 
 
 class FakeAPI:
@@ -68,7 +69,7 @@ class FakeAPI:
         if self.hook is not None and (hooked := self.hook(req)) is not None:
             return hooked
         if self.minimum:
-            return httpx.Response(426, headers={"X-Shotcast-Min-Version": self.minimum},
+            return httpx.Response(426, headers={"X-RoundLocker-Min-Version": self.minimum},
                                   json={"error": "client_too_old", "action": "update",
                                         "message": f"update Shotcast to {self.minimum}"})
         if path.startswith("/api/rounds/") and req.method == "PUT":
@@ -126,7 +127,7 @@ class FakeAPI:
                 return httpx.Response(401, json={"error": "refresh_token_invalid", "action": "repair",
                                                  "message": "refresh token not valid; pair this PC again"})
             return httpx.Response(200, json=self.tokens(self.refresh[old]))
-        if req.headers.get("X-Shotcast-Device") not in self.access or self.revoked:
+        if req.headers.get("X-RoundLocker-Device") not in self.access or self.revoked:
             return httpx.Response(401, json={"error": "access_token_invalid", "action": "retry",
                                              "message": "device access token not valid"})
         if path == "/api/devices/me":
@@ -147,7 +148,7 @@ class FakeAPI:
 
     def put(self, req):
         assert req.headers["content-encoding"] == "gzip"
-        if req.headers.get("X-Shotcast-Device") not in self.access or self.revoked:
+        if req.headers.get("X-RoundLocker-Device") not in self.access or self.revoked:
             return httpx.Response(401)
         rid = req.url.path.split("/")[3]
         assert req.url.path == f"/api/rounds/{rid}"   # (a round is sent once: no revision in its address)
@@ -221,13 +222,22 @@ def paired_cfg(tmp_path, api, url=API):
 def test_the_pairing_is_the_machines_at_a_fixed_place_no_config_moves(tmp_path, monkeypatch):
     assert cloud.root() == cloud.TEST_ROOT   # (tests.cloud_isolation: each test its own)
     monkeypatch.setattr(cloud, "TEST_ROOT", None)
-    monkeypatch.setenv("SHOTCAST_CLOUD_DIR", str(tmp_path / "elsewhere"))   # (nothing in the environment moves it)
+    monkeypatch.setattr(cloud, "root_base", _ROOT_BASE)
+    monkeypatch.setenv("ROUNDLOCKER_CLOUD_DIR", str(tmp_path / "elsewhere"))   # (nothing in the environment moves it)
+    monkeypatch.setenv("SHOTCAST_CLOUD_DIR", str(tmp_path / "elsewhere"))
     monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))      # (a roaming profile: never there)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
-    for platform, want in (("win32", tmp_path / "Local" / "Shotcast" / "cloud"),
-                           ("darwin", Path.home() / "Library" / "Application Support" / "Shotcast" / "cloud")):
+    monkeypatch.setenv("HOME", str(tmp_path / "user"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "user"))
+    for platform, base in (("win32", tmp_path / "Local"),
+                           ("darwin", tmp_path / "user" / "Library" / "Application Support")):
         monkeypatch.setattr(cloud.sys, "platform", platform)
+        want = base / "RoundLocker" / "cloud"
         assert cloud.root() == want and cloud.marker() == want / "device.json"
+        # Until the tray's moved it, the folder from before the rename (appdir)
+        (base / "Shotcast" / "cloud").mkdir(parents=True)
+        assert cloud.root() == base / "Shotcast" / "cloud"
+        assert cloud.appdir.migrate(cloud.root_base()) and cloud.root() == want and want.is_dir()
 
 
 def test_unpaired_is_only_a_missing_marker_and_changes_nothing(tmp_path):
@@ -626,6 +636,56 @@ def test_an_api_that_needs_a_newer_shotcast_says_which(api):
     store.delete()
     with pytest.raises(cloud.TooOld, match="update Shotcast"):
         pair(store, api)
+
+
+def test_the_old_header_names_go_too_and_an_api_still_on_them_is_understood(api):
+    store = cloud.store()
+    pair(store, api)
+    c = cloud.Cloud(store, clock=lambda: api.now, sleep=lambda s: None)
+    sent = []
+    api.hook = lambda req: sent.append(req.headers) and None
+    c.request("GET", "/api/devices/me")
+    assert sent[-1]["X-RoundLocker-Device"] == sent[-1]["X-Shotcast-Device"] in api.access
+    api.hook = lambda req: httpx.Response(426, headers={"X-Shotcast-Min-Version": "3.1.0"})
+    with pytest.raises(cloud.TooOld, match="3.1.0"):
+        c.request("GET", "/api/devices/me")
+
+
+def test_only_the_sites_old_addresses_move_to_roundlocker_com():
+    assert cloud.moved("https://app.shotcastgolf.com") == "https://app.roundlocker.com"
+    assert cloud.moved("HTTPS://Staging.ShotcastGolf.com:443/") == "https://staging.roundlocker.com"
+    for host in ("demo", "demo-staging", "self-hosted-demo"):
+        assert cloud.moved(f"https://{host}.shotcastgolf.com") == f"https://{host}.roundlocker.com"
+    for same in ("https://cloud.test", "http://app.shotcastgolf.com", "https://app.shotcastgolf.com:8443",
+                 "https://x.app.shotcastgolf.com", "https://shotcastgolf.com", "https://app.shotcastgolf.com.evil"):
+        assert cloud.moved(same) == same
+
+
+def test_a_pairing_made_at_an_old_address_is_kept_and_reaches_the_new_one(monkeypatch):
+    fake, old_host = FakeAPI(), {"open": True}
+
+    def route(req):
+        assert req.url.host == "cloud.test" or old_host["open"], f"sent to {req.url}"
+        return fake(req)
+
+    def client(*a, **kw):
+        kw.pop("transport", None)
+        return _CLIENT(*a, transport=httpx.MockTransport(route), **kw)
+
+    monkeypatch.setattr(httpx, "Client", client)
+    monkeypatch.setattr(cloud, "MOVED", {})
+    prof = paired(fake, "https://old.test")   # (made before the move)
+    assert prof.bound[0] == "https://old.test" and prof.origin == "https://old.test"
+    old_host["open"] = False
+    monkeypatch.setattr(cloud, "MOVED", {"https://old.test": API})
+    prof = cloud.locate()
+    assert prof.connected and prof.bound[0] == "https://old.test" and prof.origin == API
+    assert cloud.web_stats_url(prof) == f"{API}/leagues/lg1/"
+    c = cloud.Cloud(cloud.store(), clock=lambda: fake.now, sleep=lambda s: None, expect=prof.bound)
+    assert c.request("GET", "/api/devices/me").status_code == 200
+    assert fake.calls[-1] == ("cloud.test", "GET", "/api/devices/me")
+    cloud.store().delete()
+    assert pair(cloud.store(), fake, "https://old.test")["api"] == API   # (a new pairing: the new address)
 
 
 # ---- the command line -------------------------------------------------------------------------

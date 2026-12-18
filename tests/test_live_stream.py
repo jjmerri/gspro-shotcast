@@ -358,6 +358,8 @@ def test_obs_settings_make_its_recording_the_stream_and_keep_its_own(tmp_path):
                        encoding="utf-8")
     playlist = tmp_path / "live" / "stream.m3u8"
     obs_setup.write_settings(tmp_path, "pw", playlist, 4456, encoder=("h264_nvenc", "preset=p4"))
+    assert not profile.exists()   # (an earlier setup's profile, under the name from before the rename)
+    profile = profile.parent.with_name("RoundLocker") / "basic.ini"
     text = profile.read_text(encoding="utf-8-sig")
     assert f"FFURL={playlist}\n" in text and "RecType=FFmpeg" in text and "FFFormat=hls" in text
     assert "BaseCX=1920" in text and 'OBSBasic.StartRecording={"bindings":[]}' in text
@@ -439,7 +441,7 @@ def test_tray_sets_up_the_live_stream(tmp_path, monkeypatch):
     assert t.cfg.live.enabled and (home / "live").is_dir()
     assert said[0] == "restart" and "set up" in said[1]
     assert f"FFURL={home / 'live' / 'stream.m3u8'}" in (
-        home / "obs/config/obs-studio/basic/profiles/Shotcast/basic.ini").read_text(encoding="utf-8-sig")
+        home / "obs/config/obs-studio/basic/profiles/RoundLocker/basic.ini").read_text(encoding="utf-8-sig")
 
 
 def _kept(s3, sid):

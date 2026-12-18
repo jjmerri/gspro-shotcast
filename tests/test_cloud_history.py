@@ -492,7 +492,7 @@ def test_a_paired_booth_asks_the_api_and_a_429_holds_its_calls_quietly(tmp_path,
     def hook(req):
         if req.url.path != cloud_history.PATH:
             return None
-        if req.headers.get("X-Shotcast-Device") not in api.access:
+        if req.headers.get("X-RoundLocker-Device") not in api.access:
             return httpx.Response(401, json={"error": "access_token_invalid", "action": "retry", "message": "no"})
         asked.append(json.loads(req.content))
         if len(asked) > 1:

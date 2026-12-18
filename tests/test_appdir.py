@@ -1,0 +1,189 @@
+"""The move from Shotcast to RoundLocker on a PC that ran Shotcast: its folders, the paths written
+into them, OBS's profile and scene collection, the Start-with-Windows value and the environment."""
+import configparser
+import json
+import sys
+import types
+from pathlib import Path, PureWindowsPath
+
+import pytest
+
+from commentator import appdir, cloud, obs_setup, tray
+
+
+def _ini(path: Path) -> configparser.ConfigParser:
+    ini = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
+    ini.optionxform = str
+    ini.read(path, encoding="utf-8-sig")
+    return ini
+
+
+def test_the_folder_is_the_old_one_until_its_moved_and_the_new_one_after(tmp_path):
+    assert appdir.folder(tmp_path) == tmp_path / "RoundLocker"   # (a new PC)
+    (tmp_path / "Shotcast" / "logs").mkdir(parents=True)
+    (tmp_path / "Shotcast" / "season.db").write_text("rounds")
+    assert appdir.folder(tmp_path) == tmp_path / "Shotcast"
+    assert appdir.migrate(tmp_path) == (tmp_path / "Shotcast", tmp_path / "RoundLocker")
+    assert appdir.folder(tmp_path) == tmp_path / "RoundLocker" and not (tmp_path / "Shotcast").exists()
+    assert (tmp_path / "RoundLocker" / "season.db").read_text() == "rounds"
+    assert appdir.migrate(tmp_path) is None   # (done)
+
+
+def test_a_folder_that_cant_be_moved_stays_in_use_whole(tmp_path, monkeypatch):
+    (tmp_path / "Shotcast").mkdir()
+    (tmp_path / "Shotcast" / "season.db").write_text("rounds")
+    monkeypatch.setattr(appdir.os, "rename", lambda *a: (_ for _ in ()).throw(PermissionError("in use")))
+    monkeypatch.setattr(appdir, "notes", [])
+    assert appdir.migrate(tmp_path) is None
+    assert appdir.folder(tmp_path) == tmp_path / "Shotcast" and not (tmp_path / "RoundLocker").exists()
+    assert (tmp_path / "Shotcast" / "season.db").read_text() == "rounds"
+    assert "in use" in appdir.notes[0] and "trying again" in appdir.notes[0]
+
+
+def test_an_empty_new_folder_gives_way_and_a_used_one_is_kept(tmp_path):
+    (tmp_path / "Shotcast").mkdir()
+    (tmp_path / "RoundLocker").mkdir()
+    assert appdir.migrate(tmp_path) and (tmp_path / "RoundLocker").is_dir() and not (tmp_path / "Shotcast").exists()
+    (tmp_path / "Shotcast").mkdir()
+    (tmp_path / "Shotcast" / "a").write_text("old")
+    (tmp_path / "RoundLocker" / "b").write_text("new")
+    assert appdir.migrate(tmp_path) is None   # (both in use: neither is touched)
+    assert appdir.folder(tmp_path) == tmp_path / "RoundLocker" and (tmp_path / "Shotcast" / "a").exists()
+
+
+def test_the_environment_is_read_under_the_new_names_first_then_the_old(monkeypatch):
+    monkeypatch.delenv("ROUNDLOCKER_READY_FILE", raising=False)
+    monkeypatch.delenv("SHOTCAST_READY_FILE", raising=False)
+    assert appdir.env("READY_FILE") is None and appdir.env("READY_FILE", "x") == "x"
+    monkeypatch.setenv("SHOTCAST_READY_FILE", "old")
+    assert appdir.env("READY_FILE") == "old"
+    monkeypatch.setenv("ROUNDLOCKER_READY_FILE", "new")
+    assert appdir.env("READY_FILE") == "new"
+    monkeypatch.setenv("SHOTCAST_CLOUD_PREVIEW", "1")
+    monkeypatch.setattr(cloud, "ENABLED", False)
+    assert cloud.enabled()
+
+
+def test_paths_into_the_old_folder_are_pointed_at_the_new_one_however_theyre_written():
+    old, new = PureWindowsPath(r"C:\Users\Al\AppData\Local\Shotcast"), PureWindowsPath(r"C:\Users\Al\AppData\Local\RoundLocker")
+    text = ("a: C:\\Users\\Al\\AppData\\Local\\Shotcast\\obs\\obs64.exe\n"
+            'b: "c:\\\\users\\\\al\\\\appdata\\\\local\\\\shotcast\\\\videos"\n'
+            "c: C:/Users/Al/AppData/Local/Shotcast/live\n"
+            "d: C:\\Users\\Al\\AppData\\Local\\Shotcast\n"
+            "e: C:\\Users\\Al\\AppData\\Local\\Shotcast2\\x\n")
+    assert appdir.repoint(text, old, new) == (
+        "a: C:\\Users\\Al\\AppData\\Local\\RoundLocker\\obs\\obs64.exe\n"
+        'b: "C:\\\\Users\\\\Al\\\\AppData\\\\Local\\\\RoundLocker\\\\videos"\n'
+        "c: C:/Users/Al/AppData/Local/RoundLocker/live\n"
+        "d: C:\\Users\\Al\\AppData\\Local\\RoundLocker\n"
+        "e: C:\\Users\\Al\\AppData\\Local\\Shotcast2\\x\n")
+
+
+def _old_obs(home: Path, playlist: Path) -> Path:
+    """OBS as an earlier setup left it, with the user's own changes."""
+    cfg = obs_setup.obs_folder(home) / "config" / "obs-studio"
+    obs_setup._ini(cfg / "user.ini", {"Basic": {"Profile": "Shotcast", "ProfileDir": "Shotcast",
+                                                "SceneCollection": "Shotcast", "SceneCollectionFile": "Shotcast"},
+                                      "General": {"Theme": "Mine"}})
+    obs_setup._ini(cfg / "basic" / "profiles" / "Shotcast" / "basic.ini",
+                   {"General": {"Name": "Shotcast"}, "AdvOut": {"FFURL": str(playlist), "FFVBitrate": 4000}})
+    obs_setup._ini(cfg / "basic" / "profiles" / "Mine" / "basic.ini", {"General": {"Name": "Mine"}})
+    scenes = cfg / "basic" / "scenes"
+    scenes.mkdir(parents=True)
+    for name in ("Shotcast.json", "Shotcast.json.bak"):
+        (scenes / name).write_text(json.dumps({"name": "Shotcast", "sources": [{"name": "My camera"}]}))
+    return cfg
+
+
+def test_obs_keeps_the_users_profile_and_scenes_under_the_new_name(tmp_path):
+    cfg = _old_obs(tmp_path, tmp_path / "live" / "stream.m3u8")
+    assert obs_setup.rename(tmp_path) and not obs_setup.rename(tmp_path)
+    profile = _ini(cfg / "basic" / "profiles" / "RoundLocker" / "basic.ini")
+    assert profile["General"]["Name"] == "RoundLocker" and profile["AdvOut"]["FFVBitrate"] == "4000"
+    assert not (cfg / "basic" / "profiles" / "Shotcast").exists() and (cfg / "basic" / "profiles" / "Mine").exists()
+    for name in ("RoundLocker.json", "RoundLocker.json.bak"):
+        assert json.loads((cfg / "basic" / "scenes" / name).read_text()) == {
+            "name": "RoundLocker", "sources": [{"name": "My camera"}]}
+    assert not list((cfg / "basic" / "scenes").glob("Shotcast*"))
+    user = _ini(cfg / "user.ini")
+    assert dict(user["Basic"]) == {"Profile": "RoundLocker", "ProfileDir": "RoundLocker",
+                                   "SceneCollection": "RoundLocker", "SceneCollectionFile": "RoundLocker"}
+    assert user["General"]["Theme"] == "Mine"
+
+
+def test_obs_left_on_another_profile_stays_on_it(tmp_path):
+    cfg = _old_obs(tmp_path, tmp_path / "x.m3u8")
+    obs_setup._ini(cfg / "user.ini", {"Basic": {"Profile": "Mine", "ProfileDir": "Mine"}})
+    obs_setup.rename(tmp_path)
+    basic = _ini(cfg / "user.ini")["Basic"]
+    assert (basic["Profile"], basic["ProfileDir"], basic["SceneCollection"]) == ("Mine", "Mine", "RoundLocker")
+
+
+def test_the_trays_first_start_moves_everything_over(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(cloud, "root_base", lambda: tmp_path)
+    monkeypatch.setattr(appdir, "notes", [])
+    old, new = tmp_path / "Shotcast", tmp_path / "RoundLocker"
+    (old / "cloud").mkdir(parents=True)
+    (old / "cloud" / "device.json").write_text("{}")
+    (old / "config.yaml").write_text(f"live:\n  obs_path: {old}/obs/bin/64bit/obs64.exe\n  other: {old}2/x\n")
+    cfg = _old_obs(old, old / "live" / "stream.m3u8")
+    assert tray.default_home() == old
+    tray.migrate()
+    assert tray.default_home() == new and not old.exists() and (new / "cloud" / "device.json").exists()
+    assert (new / "config.yaml").read_text() == (
+        f"live:\n  obs_path: {new}/obs/bin/64bit/obs64.exe\n  other: {old}2/x\n")
+    cfg = new / cfg.relative_to(old)
+    assert _ini(cfg / "basic" / "profiles" / "RoundLocker" / "basic.ini")["AdvOut"]["FFURL"] == str(
+        new / "live" / "stream.m3u8")
+    assert any("Moved" in n for n in appdir.notes) and any("OBS" in n for n in appdir.notes)
+
+
+def test_a_home_inside_the_old_folder_keeps_it_where_it_is(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(cloud, "root_base", lambda: tmp_path)
+    (tmp_path / "Shotcast" / "mine").mkdir(parents=True)
+    tray.migrate(tmp_path / "Shotcast" / "mine")
+    assert (tmp_path / "Shotcast" / "mine").is_dir() and not (tmp_path / "RoundLocker").exists()
+
+
+class _Registry:
+    HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ = 1, 2, 4, 1
+
+    def __init__(self, values):
+        self.values = values
+
+    def OpenKey(self, *a):
+        class Key:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        return Key()
+
+    def QueryValueEx(self, key, name):
+        if name not in self.values:
+            raise FileNotFoundError(name)
+        return self.values[name]
+
+    def SetValueEx(self, key, name, _, kind, value):
+        self.values[name] = (value, kind)
+
+    def DeleteValue(self, key, name):
+        del self.values[name]
+
+
+@pytest.mark.parametrize("before, after", [
+    ({"Shotcast": ('"C:\\py\\pythonw.exe" -m commentator tray', 1)},
+     {"RoundLocker": ('"C:\\py\\pythonw.exe" -m commentator tray', 1)}),
+    ({"Shotcast": ("old", 1), "RoundLocker": ("new", 1)}, {"RoundLocker": ("new", 1)}),
+    ({"Other": ("x", 1)}, {"Other": ("x", 1)}),
+])
+def test_start_with_windows_moves_to_the_new_name_with_its_command(monkeypatch, before, after):
+    reg = _Registry(dict(before))
+    monkeypatch.setitem(sys.modules, "winreg", types.SimpleNamespace(**{
+        k: getattr(reg, k) for k in ("HKEY_CURRENT_USER", "KEY_QUERY_VALUE", "KEY_SET_VALUE", "REG_SZ", "OpenKey",
+                                     "QueryValueEx", "SetValueEx", "DeleteValue")}))
+    assert tray.migrate_run_value() == ("Shotcast" in before)
+    assert reg.values == after

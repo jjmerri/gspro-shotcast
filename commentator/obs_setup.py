@@ -28,7 +28,8 @@ OBS_ZIP_URL = (f"https://github.com/obsproject/obs-studio/releases/download/{OBS
 OBS_ZIP_SHA256 = "3369a3ecd67b5669a8a08d77357f87cc786d1fba42fbbd1054d841a69f6271a7"
 OBS_ZIP_MB = 224
 FOLDER = "obs"
-NAME = "Shotcast"
+NAME = "RoundLocker"   # the profile and scene collection set up here
+OLD_NAME = "Shotcast"  # theirs before the rename (rename)
 SOURCE = "GSPro"
 GSPRO_WINDOW = "GSPro:UnityWndClass:GSpro.exe"   # title:class:exe; OBS matches the exe first
 GAME_SOUND = "Game sound"
@@ -114,6 +115,7 @@ def write_settings(home: str | Path, password: str, playlist: Path, port: int = 
                    encoder: tuple[str, str] | None = None) -> None:
     """OBS's settings for the stream, in its portable config folder. OBS mustn't be running: it writes
     its own over these when it exits."""
+    rename(home)   # (an earlier setup's, under the old name: kept, not made again)
     folder = obs_folder(home)
     (folder / "portable_mode.txt").touch()
     (folder / "disable_updater.txt").touch()   # this copy is updated with Shotcast's setup
@@ -142,6 +144,69 @@ def write_settings(home: str | Path, password: str, playlist: Path, port: int = 
     ws.write_text(json.dumps({"first_load": False, "server_enabled": True, "server_port": port,
                               "alerts_enabled": False, "auth_required": True, "server_password": password},
                              indent=2), encoding="utf-8")
+
+
+def _read_ini(path: Path) -> configparser.ConfigParser:
+    ini = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
+    ini.optionxform = str
+    ini.read(path, encoding="utf-8-sig")
+    return ini
+
+
+def rename(home: str | Path) -> bool:
+    """The profile and scene collection an earlier setup made under the old name, renamed to NAME with
+    whatever was changed in them kept; user.ini follows where it pointed at them. OBS mustn't be
+    running. Whether anything changed."""
+    cfg = obs_folder(home) / "config" / "obs-studio"
+    profiles, scenes = cfg / "basic" / "profiles", cfg / "basic" / "scenes"
+    changed = False
+    if (profiles / OLD_NAME).is_dir() and not (profiles / NAME).exists():
+        os.rename(profiles / OLD_NAME, profiles / NAME)
+        changed = True
+    ini = profiles / NAME / "basic.ini"
+    if ini.exists() and _read_ini(ini).get("General", "Name", fallback=None) == OLD_NAME:
+        _ini(ini, {"General": {"Name": NAME}})
+        changed = True
+    for old in sorted(scenes.glob(OLD_NAME + ".json*")) if scenes.is_dir() else ():
+        new = scenes / (NAME + old.name[len(OLD_NAME):])
+        if new.exists():
+            continue
+        try:
+            data = json.loads(old.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict) and data.get("name") == OLD_NAME:
+            data["name"] = NAME
+            tmp = old.with_name(old.name + ".saving")
+            tmp.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, old)
+        os.rename(old, new)
+        changed = True
+    user = cfg / "user.ini"
+    if user.exists():
+        read = _read_ini(user)
+        basic = dict(read.items("Basic")) if read.has_section("Basic") else {}
+        there = {"Profile": profiles / NAME, "ProfileDir": profiles / NAME,
+                 "SceneCollection": scenes / f"{NAME}.json", "SceneCollectionFile": scenes / f"{NAME}.json"}
+        fix = {k: NAME for k, path in there.items() if basic.get(k) == OLD_NAME and path.exists()}
+        if fix:
+            _ini(user, {"Basic": fix})
+            changed = True
+    return changed
+
+
+def repoint(home: str | Path, old: Path, new: Path) -> bool:
+    """After the app's folder moved from `old` to `new`: each profile's stream output (its playlist,
+    written here as a whole path) pointed into the new folder. Whether anything changed."""
+    from .appdir import repoint as moved
+
+    changed = False
+    for ini in (obs_folder(home) / "config" / "obs-studio" / "basic" / "profiles").glob("*/basic.ini"):
+        url = _read_ini(ini).get("AdvOut", "FFURL", fallback="")
+        if url and (fixed := moved(url, old, new)) != url:
+            _ini(ini, {"AdvOut": {"FFURL": fixed}})
+            changed = True
+    return changed
 
 
 def _even(n: float) -> int:

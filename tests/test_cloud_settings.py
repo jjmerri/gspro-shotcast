@@ -41,7 +41,7 @@ class Booth(Leagues):
             if path == "/api/sync" and got is not None and got.status_code == 200:
                 return httpx.Response(200, json=got.json() | {"settings_revision": self.revision})
             return got
-        if req.headers.get("X-Shotcast-Device") not in self.api.access:
+        if req.headers.get("X-RoundLocker-Device") not in self.api.access:
             return httpx.Response(401, json={"error": "access_token_invalid", "action": "retry", "message": "no"})
         self.calls.append((path, req.headers.get("If-None-Match")))
         if path in self.answers:

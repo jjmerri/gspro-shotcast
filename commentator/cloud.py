@@ -60,16 +60,19 @@ from threading import Lock
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
+from . import appdir
+
 log = logging.getLogger(__name__)
 
 TEST_ROOT: Path | None = None        # (tests only: tests/cloud_isolation.py) where the marker and profiles are
 INSTALL_ID = "install-id"            # in root(): this install's own id, for a machine with none (machine_id)
 FINGERPRINT_SALT = "fingerprint-salt" # in root(): this install's own salt for the fingerprint it pairs with
-EXPECT_ENV = "SHOTCAST_CLOUD_EXPECT" # set by the tray for the booth it starts: the pairing the tray started in
+EXPECT_ENV = "ROUNDLOCKER_CLOUD_EXPECT"   # set by the tray for the booth it starts: the pairing the tray started in
 MARKER = "device.json"               # in root(): this PC's pairing, with its tokens
 FOLDER_FILE = "pairing.json"         # in a profile's home: the folder_key it was made for
-DEVICE_HEADER = "X-Shotcast-Device"
-MIN_VERSION_HEADER = "X-Shotcast-Min-Version"
+DEVICE_HEADER = "X-RoundLocker-Device"
+MIN_VERSION_HEADER = "X-RoundLocker-Min-Version"
+OLD_HEADER_PREFIX = "X-Shotcast-"    # the headers' names before the rename, sent too while the API moves over
 BODY_HASH = "x-amz-content-sha256"   # CloudFront's signed hop to the API needs every POST/PUT body's hash
 REFRESH_EARLY_S = 60                 # refresh an access token this long before it runs out
 REFRESH_WINDOW_S = 40                # how long one refresh keeps retrying before its caller is told to wait
@@ -112,7 +115,7 @@ SCRUBBED = ("OPENAI_", "OPENROUTER_", "ANTHROPIC_", "CLAUDE_", "GOOGLE_", "GEMIN
 # exactly as before. PREVIEW_ENV=1 turns it on for one process and what it starts (development,
 # against a test API); a PC paired that way is paired only while it's set.
 ENABLED = False
-PREVIEW_ENV = "SHOTCAST_CLOUD_PREVIEW"
+PREVIEW_ENV = "ROUNDLOCKER_CLOUD_PREVIEW"   # (or the old SHOTCAST_CLOUD_PREVIEW: appdir.env)
 startup: Profile | None = None       # the pairing Shotcast started in (set once by __main__): None, self-hosted
 
 
@@ -158,25 +161,29 @@ class TooOld(CloudError):
 
 def enabled() -> bool:
     """Whether Shotcast Cloud is switched on in this app (ENABLED, or PREVIEW_ENV=1)."""
-    return ENABLED or os.environ.get(PREVIEW_ENV) == "1"
+    return ENABLED or appdir.env("CLOUD_PREVIEW") == "1"
 
 
 # ---- where things are -----------------------------------------------------------------------
 
+def root_base() -> Path:
+    """Where the app's own folder is on this machine (root's parent's parent)."""
+    if sys.platform == "win32":
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support"
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+
+
 def root() -> Path:
-    """The machine's Shotcast Cloud folder, which no config or command line moves, on this machine's
-    own disk (never a roaming profile's): %LOCALAPPDATA%\\Shotcast\\cloud on Windows, ~/Library/
-    Application Support/Shotcast/cloud on a Mac, else ~/.config/Shotcast/cloud. Nothing in the
-    environment moves it either (only the tests do, with TEST_ROOT)."""
+    """The machine's RoundLocker Cloud folder, which no config or command line moves, on this machine's
+    own disk (never a roaming profile's): %LOCALAPPDATA%\\RoundLocker\\cloud on Windows, ~/Library/
+    Application Support/RoundLocker/cloud on a Mac, else ~/.config/RoundLocker/cloud (each in the old
+    Shotcast folder until the tray's moved it: appdir). Nothing in the environment moves it either
+    (only the tests do, with TEST_ROOT)."""
     if TEST_ROOT is not None:
         return Path(TEST_ROOT)
-    if sys.platform == "win32":
-        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-    elif sys.platform == "darwin":
-        base = Path.home() / "Library" / "Application Support"
-    else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return base / "Shotcast" / "cloud"
+    return appdir.folder(root_base()) / "cloud"
 
 
 def marker() -> Path:
@@ -469,6 +476,30 @@ def clean_env() -> list[str]:
     return gone
 
 
+def both(name: str, value: str) -> dict[str, str]:
+    """A RoundLocker header, and its old name (X-Shotcast-...) too while the API takes either."""
+    return {name: value, OLD_HEADER_PREFIX + name.removeprefix("X-RoundLocker-"): value}
+
+
+def answered(r: Any, name: str) -> str | None:
+    """An API answer's RoundLocker header, else its old name's."""
+    got = r.headers.get(name)
+    return got if got is not None else r.headers.get(OLD_HEADER_PREFIX + name.removeprefix("X-RoundLocker-"))
+
+
+# The site's addresses before it moved to roundlocker.com, and where each is now: a pairing made with
+# one is kept as it was made (its address is part of what its pass is bound to), and reaches the
+# site at its new address (`moved`), since requests here don't follow redirects.
+MOVED = {f"https://{host}.shotcastgolf.com": f"https://{host}.roundlocker.com"
+         for host in ("app", "staging", "demo", "demo-staging", "self-hosted-demo")}
+
+
+def moved(api: str) -> str:
+    """Where an API origin is now: its roundlocker.com twin for one of the old shotcastgolf.com
+    addresses (exactly those), else itself."""
+    return MOVED.get(canon(api), api)
+
+
 def canon(api: str) -> str:
     """An API origin as it's kept and compared: lower-case scheme and host, no default port, no
     trailing slash."""
@@ -560,7 +591,7 @@ class Profile:
     @property
     def origin(self) -> str | None:
         """The verified API origin (the protected binding's, never the marker's clear part)."""
-        return self.bound[0] if self.bound and not self.damage else None
+        return moved(self.bound[0]) if self.bound and not self.damage else None
 
     @property
     def config(self) -> Path:
@@ -752,7 +783,7 @@ def check_expected(prof: Profile | None) -> None:
     this PC was paired or unpaired since (else a booth restarted after an unpair would run as the
     self-hosted Shotcast inside the cloud profile, and one restarted after a pairing, in a profile
     its tray knows nothing of)."""
-    want = os.environ.get(EXPECT_ENV)
+    want = appdir.env("CLOUD_EXPECT")
     if enabled() and want is not None and want != expectation(prof):
         raise PairingChanged("this PC was paired with Shotcast Cloud, or unpaired, since Shotcast started: "
                              "quit Shotcast and start it again")
@@ -1215,12 +1246,12 @@ class Cloud:
         self.device = {k: v for k, v in rec.items() if k != "tokens"}
         self.identity = identity(self.device)
         self.bound = binding(rec)   # (the protected binding: TokenStore.read checked the clear part against it)
-        self.http = _http(self.bound[0], http)
+        self.http = _http(moved(self.bound[0]), http)
 
     def _send(self, method: str, path: str, *args: Any, **kw: Any) -> Any:
         """Every request that carries a token: only to the API the tokens were issued for."""
         base = canon(str(getattr(self.http, "base_url", "") or ""))
-        if base != canon(self.bound[0]):
+        if base != canon(moved(self.bound[0])):
             raise PairingChanged(f"this PC's Shotcast Cloud pass is for {self.bound[0]}, not {base or 'this address'}; "
                                  "nothing sent")
         return _send(self.http, method, path, *args, **kw)
@@ -1303,7 +1334,7 @@ class Cloud:
                 raise Unreachable(problem)
             self.sleep(wait)
         if r.status_code == 426:
-            minimum = r.headers.get(MIN_VERSION_HEADER, "")
+            minimum = answered(r, MIN_VERSION_HEADER) or ""
             raise TooOld(minimum if re.fullmatch(r"\d{1,4}(?:\.\d{1,4}){1,3}", minimum) else None)
         try:
             got = r.json()
@@ -1331,13 +1362,13 @@ class Cloud:
         token = self.access_token()
         if before_send:
             before_send()
-        r = self._send(method, path, body, {**(headers or {}), DEVICE_HEADER: token}, params, raw=raw,
+        r = self._send(method, path, body, {**(headers or {}), **both(DEVICE_HEADER, token)}, params, raw=raw,
                        timeout=timeout)
         if r.status_code == 401:   # revoked meanwhile, or the clock is off: refresh once and retry
             token = self.access_token(stale=token)
             if before_send:
                 before_send()
-            r = self._send(method, path, body, {**(headers or {}), DEVICE_HEADER: token}, params, raw=raw,
+            r = self._send(method, path, body, {**(headers or {}), **both(DEVICE_HEADER, token)}, params, raw=raw,
                            timeout=timeout)
         _too_old(r)
         return r
@@ -1381,7 +1412,7 @@ def forget(st: TokenStore, bound: tuple | None, seen: str | None = None) -> None
 
 def _too_old(r: Any) -> None:
     if r.status_code == 426:
-        raise TooOld(r.headers.get(MIN_VERSION_HEADER))
+        raise TooOld(answered(r, MIN_VERSION_HEADER))
 
 
 # ---- pairing --------------------------------------------------------------------------------
@@ -1394,7 +1425,7 @@ def pair(store: TokenStore, api: str, name: str | None = None, http: Any = None,
     then, so the marker is never there without it). Returns the stored pairing (without its tokens)."""
     from .locks import file_lock
 
-    api = check_api(api)
+    api = moved(check_api(api))   # (a new pairing is made with the site's new address)
     try:   # one pairing of this PC at a time, from its code to its pass being stored: a second one
         # approved for the same sim would revoke the first's device and then not be kept itself
         with file_lock(store.path.with_name("pairing.lock"), 0, "another pairing holds"):

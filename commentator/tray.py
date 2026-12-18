@@ -21,7 +21,7 @@ import webbrowser
 from collections import deque
 from pathlib import Path
 
-from . import changelog
+from . import appdir, changelog
 from .cloud import EXPECT_ENV, booth_config, expectation, web_booth_url, web_stats_url
 from .cloud import enabled as cloud_enabled
 from .config import BOOTH_NOTE, BOOTH_STOP_CODE, BOOTH_STOPPED, ROUND_STATUS, ROUND_STATUS_EVERY_S
@@ -29,7 +29,8 @@ from .settings_files import env_value, set_commentary, set_env, set_yaml
 
 log = logging.getLogger(__name__)
 
-APP = "Shotcast"
+APP = "RoundLocker"
+OLD_APP = "Shotcast"   # its name before (the Run value, the tray's lock): see migrate
 CHANGELOG_URL = "https://github.com/jjmerri/gspro-shotcast/blob/main/commentator/changelog.md"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 STATS_PORT = 8765
@@ -48,9 +49,13 @@ NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
 
 # ---- the home folder ----------------------------------------------------------------------
 
+def home_base() -> Path:
+    return Path(os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local"))
+
+
 def default_home() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(base) / APP
+    """%LOCALAPPDATA%\\RoundLocker, or the old Shotcast folder until it's been moved (appdir)."""
+    return appdir.folder(home_base())
 
 
 def _templates() -> Path:
@@ -118,7 +123,87 @@ def set_starts_with_windows(on: bool, home: Path | None = None) -> None:
                 pass
 
 
-SETTINGS_KEY = r"Software\Shotcast"
+def migrate_run_value() -> bool:
+    """The Run value from before the rename ("Shotcast") as this name's, its command kept: whether it
+    moved."""
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as key:
+        try:
+            command, kind = winreg.QueryValueEx(key, OLD_APP)
+        except FileNotFoundError:
+            return False
+        try:
+            winreg.QueryValueEx(key, APP)   # (set already: that one's kept)
+        except FileNotFoundError:
+            winreg.SetValueEx(key, APP, 0, kind, command)
+        winreg.DeleteValue(key, OLD_APP)
+    return True
+
+
+def migrate(home: str | Path | None = None) -> None:
+    """The tray's first start after the rename from Shotcast (and every start till it's all done),
+    while it's the only tray: the app's folder moved (appdir.migrate; the cloud's folder with it, or
+    on its own where that's elsewhere), the paths into the old folder that were written down (OBS's
+    stream output, config.yaml) pointed at the new one, OBS's profile and scene collection renamed,
+    and the Start-with-Windows value renamed. Each step that can't be done now is tried again next
+    time; what happened goes to the tray's log (appdir.notes)."""
+    from . import cloud, live_stream, obs_setup
+
+    def inside(path: Path, folder: Path) -> bool:
+        return path == folder or folder in path.parents
+
+    given = Path(home).resolve() if home else None
+    for base in dict.fromkeys((home_base(), cloud.root_base())):
+        old = (Path(base) / OLD_APP).resolve()
+        if given is not None and inside(given, old):
+            continue   # (a --home inside the old folder: it stays where it is)
+        if (moved := appdir.migrate(base)) and base == home_base():
+            _repoint(*moved)
+    obs_home = given or default_home()
+    try:
+        running = os.name == "nt" and obs_setup.installed(obs_home) and live_stream.obs_running()
+    except OSError:
+        running = True
+    if not running:   # (OBS writes its own settings over these when it exits)
+        try:
+            if obs_setup.rename(obs_home):
+                appdir.notes.append(f"Renamed OBS's profile and scene collection to {obs_setup.NAME}")
+        except OSError as e:
+            appdir.notes.append(f"Couldn't rename OBS's profile and scene collection yet ({e})")
+    if os.name == "nt":
+        try:
+            if migrate_run_value():
+                appdir.notes.append(f"Start with Windows now starts {APP}")
+        except OSError as e:
+            appdir.notes.append(f"Couldn't rename the Start with Windows entry yet ({e})")
+
+
+def _repoint(old: Path, new: Path) -> None:
+    """After the folder's moved: config.yaml's and OBS's stream output's paths into it, pointed at
+    its new place."""
+    from . import obs_setup
+
+    config = new / "config.yaml"
+    try:
+        text = config.read_text(encoding="utf-8")
+        if (fixed := appdir.repoint(text, old, new)) != text:
+            tmp = config.with_name(config.name + ".saving")
+            tmp.write_text(fixed, encoding="utf-8")
+            os.replace(tmp, config)
+            appdir.notes.append(f"Pointed config.yaml's paths into {old} at {new}")
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        appdir.notes.append(f"Couldn't point config.yaml's paths at {new} ({e})")
+    try:
+        if obs_setup.repoint(new, old, new):
+            appdir.notes.append(f"Pointed OBS's stream output at {new}")
+    except OSError as e:
+        appdir.notes.append(f"Couldn't point OBS's stream output at {new} ({e})")
+
+
+SETTINGS_KEY = r"Software\Shotcast"   # (kept from before the rename: the installer's and the menu's settings)
 
 
 def checks_for_updates() -> bool:
@@ -404,8 +489,8 @@ class Booth:
             try:
                 self.proc = self._popen([python_exe(), "-m", "commentator", "run"], cwd=self.home,
                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
-                                        env={**base, "SHOTCAST_FILE_LOG_ONLY": "1",
-                                             "SHOTCAST_READY_FILE": str(self.ready_file), **self._expect},
+                                        env={**base, "ROUNDLOCKER_FILE_LOG_ONLY": "1",
+                                             "ROUNDLOCKER_READY_FILE": str(self.ready_file), **self._expect},
                                         creationflags=NO_WINDOW)
             finally:
                 err.close()   # the child has its own handle
@@ -1680,14 +1765,21 @@ def write_icon(path: str | Path) -> None:
 
 
 def single_instance() -> bool:
-    """True if no other tray is running for this Windows user."""
+    """True if no other tray is running for this Windows user: one of this name, or one from before the
+    rename (its lock's old name, which this one holds too). Asked again, the first answer."""
     if os.name != "nt":
         return True
+    if hasattr(single_instance, "alone"):
+        return single_instance.alone
     import ctypes
 
     kernel32 = ctypes.windll.kernel32
-    single_instance.handle = kernel32.CreateMutexW(None, False, "Local\\ShotcastTray")
-    return kernel32.GetLastError() != 183   # ERROR_ALREADY_EXISTS
+    single_instance.handles, alone = [], True
+    for name in (f"Local\\{APP}Tray", f"Local\\{OLD_APP}Tray"):
+        single_instance.handles.append(kernel32.CreateMutexW(None, False, name))
+        alone = alone and kernel32.GetLastError() != 183   # ERROR_ALREADY_EXISTS
+    single_instance.alone = alone
+    return alone
 
 
 def fatal(message: str) -> None:

@@ -1087,7 +1087,7 @@ class BackupConfig(BaseModel):
         return v
 
 
-# Beside the tray's booth-ready file (SHOTCAST_READY_FILE): a note on what a starting booth is doing that
+# Beside the tray's booth-ready file (ROUNDLOCKER_READY_FILE): a note on what a starting booth is doing that
 # takes a while, and why one stopped that won't start again as it is. The tray shows both.
 BOOTH_NOTE, BOOTH_STOPPED = "booth-note", "booth-stopped"
 BOOTH_STOP_CODE = 3   # the booth's exit code when it stopped for a reason starting it again won't fix

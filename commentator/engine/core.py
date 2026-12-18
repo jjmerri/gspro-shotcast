@@ -1,7 +1,6 @@
 """The Engine: what it holds (__init__) and its main loop. Its work is in the parts beside this
 file, one per job, which it is put together from."""
 import asyncio
-import os
 import random
 import re
 import sys
@@ -12,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .common import BoothCall, HoleWatch, PendingOpening, PreparedChat, PreparedNews, log
-from .. import round_file
+from .. import appdir, round_file
 from ..canned import Packs
 from ..alerts import Alerts
 from ..board import Board
@@ -740,7 +739,7 @@ class Engine(HudWatchMixin,
         health = None
         if self.cfg.health.enabled and self.cfg.source.type != "replay":
             health = asyncio.create_task(self._startup_health(), name="health")
-        if ready := os.environ.get("SHOTCAST_READY_FILE"):
+        if ready := appdir.env("READY_FILE"):
             asyncio.create_task(self._say_ready(ready, health), name="ready")
         self._schedule_backup("startup")
         self._start_live()

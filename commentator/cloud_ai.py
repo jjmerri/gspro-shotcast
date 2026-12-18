@@ -517,9 +517,9 @@ class CloudAI:
         self._check(hole)
         if role not in self.roles:
             raise Quiet("Role unavailable in this preset (not_in_preset)")
-        headers = {"X-Shotcast-AI-Pass": self.token}
+        headers = cloud.both("X-RoundLocker-AI-Pass", self.token)
         if hole is not None or self.finish_only:
-            headers["X-Shotcast-Hole"] = await self._ticket(hole)
+            headers |= cloud.both("X-RoundLocker-Hole", await self._ticket(hole))
             if role not in self.roles:
                 raise Quiet(refusal_reason("not_in_preset"))
         # Admission or renewal may have taken time. Recheck even cached credentials at dispatch.
@@ -552,7 +552,7 @@ class CloudAI:
             self._check(hole)
             auth_failure = self._auth_failure(exc)
             if exc.code == "no_ticket":
-                if "X-Shotcast-Hole" not in auth or self.ticket == auth["X-Shotcast-Hole"]:
+                if "X-RoundLocker-Hole" not in auth or self.ticket == auth["X-RoundLocker-Hole"]:
                     self.ticket = ""
                 if not retried_ticket and hole is not None:
                     retried_ticket = True
@@ -563,7 +563,7 @@ class CloudAI:
                 self._silence(str(exc))
             else:
                 log.warning("Shotcast AI: %s", exc)
-            if exc.action == "renew" and self.token == auth["X-Shotcast-AI-Pass"]:
+            if exc.action == "renew" and self.token == auth["X-RoundLocker-AI-Pass"]:
                 self.token = ""
             if retried or exc.action not in ("renew", "retry"):
                 raise exc
