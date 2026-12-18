@@ -80,7 +80,9 @@ def test_paths_into_the_old_folder_are_pointed_at_the_new_one_however_theyre_wri
             "d: C:\\Users\\Al\\AppData\\Local\\Shotcast\n"
             "e: C:\\Users\\Al\\AppData\\Local\\Shotcast2\\x\n"
         "f: C:\\Users\\Al\\AppData\\Local\\Shotcast Archive\\season.db\n"
-        "g: C:\\Users\\Al\\AppData\\Local\\Shotcast  # my folder\n")
+        "g: C:\\Users\\Al\\AppData\\Local\\Shotcast  # my folder\n"
+            "h: C:\\Users\\Al\\AppData\\Local/Shotcast/logs/season.db\n"
+            "i: C:/Users/Al/AppData/Local\\Shotcast\\live\n")
     assert appdir.repoint(text, old, new) == (
         "a: C:\\Users\\Al\\AppData\\Local\\RoundLocker\\obs\\obs64.exe\n"
         'b: "C:\\\\Users\\\\Al\\\\AppData\\\\Local\\\\RoundLocker\\\\videos"\n'
@@ -88,7 +90,9 @@ def test_paths_into_the_old_folder_are_pointed_at_the_new_one_however_theyre_wri
         "d: C:\\Users\\Al\\AppData\\Local\\RoundLocker\n"
         "e: C:\\Users\\Al\\AppData\\Local\\Shotcast2\\x\n"
         "f: C:\\Users\\Al\\AppData\\Local\\Shotcast Archive\\season.db\n"
-        "g: C:\\Users\\Al\\AppData\\Local\\RoundLocker  # my folder\n")
+        "g: C:\\Users\\Al\\AppData\\Local\\RoundLocker  # my folder\n"
+        "h: C:/Users/Al/AppData/Local/RoundLocker/logs/season.db\n"
+        "i: C:\\Users\\Al\\AppData\\Local\\RoundLocker\\live\n")
 
 
 def _old_obs(home: Path, playlist: Path) -> Path:

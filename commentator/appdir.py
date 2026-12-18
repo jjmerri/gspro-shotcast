@@ -103,13 +103,17 @@ def env(name: str, default: str | None = None) -> str | None:
 
 def repoint(text: str, old: Path, new: Path) -> str:
     """`text` (a config file, a command line) with paths into the old folder pointed at the new one:
-    as written with backslashes, doubled backslashes (a quoted YAML string) or forward slashes. The
-    folder's name must end there: at a separator, a quote, or the line's end or comment (not a
-    space, which a sibling folder's name can go on with: "Shotcast Archive")."""
-    def spelt(p: Path, sep: str) -> str:
-        return str(p).replace("\\", "/").replace("/", sep)
+    written with backslashes, doubled backslashes (a quoted YAML string), forward slashes or a mix of
+    them, each written as the new one with the separator in front of the folder's name. The folder's
+    name must end there: at a separator, a quote, or the line's end or comment (not a space, which a
+    sibling folder's name can go on with: "Shotcast Archive")."""
+    parts = str(old).replace("\\", "/").split("/")
+    sep = r"(?:\\\\|\\|/)"
+    pattern = sep.join(re.escape(p) for p in parts) + r"(?=[\\/'\"]|[ \t]*(?:#|$))"
 
-    for sep in ("\\\\", "\\", "/"):
-        text = re.sub(re.escape(spelt(old, sep)) + r"(?=[\\/'\"]|[ \t]*(?:#|$))", lambda _m, to=spelt(new, sep): to, text,
-                      flags=re.IGNORECASE | re.MULTILINE)
-    return text
+    def moved(m: re.Match) -> str:
+        before = m.group(0)[:-len(parts[-1])]
+        spelt = next(s for s in ("\\\\", "\\", "/") if before.endswith(s))
+        return str(new).replace("\\", "/").replace("/", spelt)
+
+    return re.sub(pattern, moved, text, flags=re.IGNORECASE | re.MULTILINE)

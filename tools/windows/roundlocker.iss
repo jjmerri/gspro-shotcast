@@ -241,12 +241,16 @@ begin
   end;
 end;
 
-// Where the tray keeps them: RoundLocker's folder, or Shotcast's until the tray has moved it.
+// Where the tray keeps them: RoundLocker's folder, or Shotcast's until the tray has moved it (both, where
+// the tray found both and left them: which one it uses depends on what's in them, see appdir.folder).
 function DataDir: String;
 begin
   Result := ExpandConstant('{localappdata}\RoundLocker');
-  if not DirExists(Result) and DirExists(ExpandConstant('{localappdata}\Shotcast')) then
-    Result := ExpandConstant('{localappdata}\Shotcast');
+  if DirExists(ExpandConstant('{localappdata}\Shotcast')) then
+    if DirExists(Result) then
+      Result := Result + ' and ' + ExpandConstant('{localappdata}\Shotcast')
+    else
+      Result := ExpandConstant('{localappdata}\Shotcast');
 end;
 
 function InitializeSetup: Boolean;
@@ -271,6 +275,10 @@ begin
     RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Shotcast');   // (the settings key's name before the rename)
   end;
   if (CurUninstallStep = usPostUninstall) and not UninstallSilent then
-    MsgBox('Your settings, season database and backups are still in ' + DataDir
-      + '. Delete that folder too if you don''t want them.', mbInformation, MB_OK);
+    if DirExists(ExpandConstant('{localappdata}\RoundLocker')) and DirExists(ExpandConstant('{localappdata}\Shotcast')) then
+      MsgBox('Your settings, season database and backups are still in ' + DataDir
+        + '. Delete those folders too if you don''t want them.', mbInformation, MB_OK)
+    else
+      MsgBox('Your settings, season database and backups are still in ' + DataDir
+        + '. Delete that folder too if you don''t want them.', mbInformation, MB_OK);
 end;
