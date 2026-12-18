@@ -51,6 +51,8 @@ The app was called Shotcast. A PC updated from it changes like this (the self-ho
   with your changes to them kept (not while OBS is running: then at the next start), and its paths into
   the old folder follow. **Your own OBS** (`live.obs_path`) isn't touched: point its output at the new
   folder's `live` by hand, or the live stream stops.
+- **Relative paths** in `config.yaml` that climb out of the folder by its old name (`../Shotcast/...`)
+  aren't repointed: change them by hand.
 - **The stats page's title** is RoundLocker unless `publish.site_name` is set; its icons and logo are new.
 - **Environment variables** are `ROUNDLOCKER_*` (`ROUNDLOCKER_CLOUD_PREVIEW`, `ROUNDLOCKER_READY_FILE`, ...);
   the `SHOTCAST_*` names still work.

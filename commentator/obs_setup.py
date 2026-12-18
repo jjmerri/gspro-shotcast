@@ -165,34 +165,34 @@ def rename(home: str | Path) -> bool:
     cfg = obs_folder(home) / "config" / "obs-studio"
     profiles, scenes = cfg / "basic" / "profiles", cfg / "basic" / "scenes"
     changed = False
-    renamed: list[tuple[Path, Path]] = []   # (undone if user.ini can't follow: OBS would make the old ones again)
-    if (profiles / OLD_NAME).is_dir() and not (profiles / NAME).exists():
-        os.rename(profiles / OLD_NAME, profiles / NAME)
-        renamed.append((profiles / OLD_NAME, profiles / NAME))
-        changed = True
-    ini = profiles / NAME / "basic.ini"
-    if ini.exists() and _read_ini(ini).get("General", "Name", fallback=None) == OLD_NAME:
-        _ini(ini, {"General": {"Name": NAME}})
-        changed = True
-    for old in sorted(scenes.glob(OLD_NAME + ".json*")) if scenes.is_dir() else ():
-        new = scenes / (NAME + old.name[len(OLD_NAME):])
-        if new.exists():
-            continue
-        try:
-            data = json.loads(old.read_text(encoding="utf-8-sig"))
-        except OSError:
-            continue   # (it can't be read now: renamed with its name inside at the next start)
-        except ValueError:
-            data = None
-        if isinstance(data, dict) and data.get("name") == OLD_NAME:
-            data["name"] = NAME
-            tmp = old.with_name(old.name + ".saving")
-            tmp.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, old)
-        os.rename(old, new)
-        renamed.append((old, new))
-        changed = True
+    renamed: list[tuple[Path, Path]] = []   # (undone if a later step fails: OBS would make the old ones again)
     try:
+        if (profiles / OLD_NAME).is_dir() and not (profiles / NAME).exists():
+            os.rename(profiles / OLD_NAME, profiles / NAME)
+            renamed.append((profiles / OLD_NAME, profiles / NAME))
+            changed = True
+        ini = profiles / NAME / "basic.ini"
+        if ini.exists() and _read_ini(ini).get("General", "Name", fallback=None) == OLD_NAME:
+            _ini(ini, {"General": {"Name": NAME}})
+            changed = True
+        for old in sorted(scenes.glob(OLD_NAME + ".json*")) if scenes.is_dir() else ():
+            new = scenes / (NAME + old.name[len(OLD_NAME):])
+            if new.exists():
+                continue
+            try:
+                data = json.loads(old.read_text(encoding="utf-8-sig"))
+            except OSError:
+                continue   # (it can't be read now: renamed with its name inside at the next start)
+            except ValueError:
+                data = None
+            if isinstance(data, dict) and data.get("name") == OLD_NAME:
+                data["name"] = NAME
+                tmp = old.with_name(old.name + ".saving")
+                tmp.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp, old)
+            os.rename(old, new)
+            renamed.append((old, new))
+            changed = True
         changed = _select(cfg, profiles, scenes) or changed
     except (OSError, ValueError, configparser.Error):
         for old, new in reversed(renamed):
@@ -224,8 +224,8 @@ def _select(cfg: Path, profiles: Path, scenes: Path) -> bool:
 
 
 def repoint(home: str | Path, old: Path, new: Path) -> bool:
-    """After the app's folder moved from `old` to `new`: each profile's stream output (its playlist,
-    written here as a whole path) and the files the scene collections show from it (an image a user
+    """After the app's folder moved from `old` to `new`: each profile's paths into it (its stream
+    output, a recordings folder the user chose there) and the files the scene collections show from it (an image a user
     keeps there) pointed into the new folder. A profile .ini this can't parse is left as it is (OBS
     has its own ways with it). Whether anything changed."""
     from .appdir import repoint as moved
@@ -234,12 +234,14 @@ def repoint(home: str | Path, old: Path, new: Path) -> bool:
     basic = obs_folder(home) / "config" / "obs-studio" / "basic"
     for ini in (basic / "profiles").glob("*/basic.ini"):
         try:
-            url = _read_ini(ini).get("AdvOut", "FFURL", fallback="")
+            read = _read_ini(ini)
         except (configparser.Error, ValueError) as e:
             log.warning("Left OBS's %s as it is: it doesn't read as an .ini (%s)", ini, e)
             continue
-        if url and (fixed := moved(url, old, new)) != url:
-            _ini(ini, {"AdvOut": {"FFURL": fixed}})
+        fix = {section: dict(edits) for section in read.sections()
+               if (edits := [(k, f) for k, v in read.items(section) if v and (f := moved(v, old, new)) != v])}
+        if fix:
+            _ini(ini, fix)
             changed = True
     for scenes in (basic / "scenes").glob("*.json*"):
         try:

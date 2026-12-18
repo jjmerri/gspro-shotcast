@@ -489,6 +489,32 @@ def test_obs_scenes_files_in_the_moved_folder_follow_it_and_a_profile_that_wont_
     assert not obs_setup.repoint(tmp_path, old, new)
 
 
+def test_obs_recording_folders_in_the_moved_folder_follow_it(tmp_path):
+    old, new = tmp_path / "Shotcast", tmp_path / "RoundLocker"
+    cfg = _old_obs(tmp_path, tmp_path / "elsewhere.m3u8")
+    ini = cfg / "basic" / "profiles" / "Shotcast" / "basic.ini"
+    obs_setup._ini(ini, {"AdvOut": {"RecFilePath": str(old / "recordings")},
+                         "SimpleOutput": {"FilePath": str(old / "recordings")}})
+    assert obs_setup.repoint(tmp_path, old, new)
+    profile = _ini(ini)
+    assert profile["AdvOut"]["RecFilePath"] == profile["SimpleOutput"]["FilePath"] == str(new / "recordings")
+    assert profile["AdvOut"]["FFURL"] == str(tmp_path / "elsewhere.m3u8") and profile["AdvOut"]["FFVBitrate"] == "4000"
+
+
+def test_obs_profile_rename_is_put_back_when_its_name_cant_be_written(tmp_path, monkeypatch):
+    cfg = _old_obs(tmp_path, tmp_path / "x.m3u8")
+    real = obs_setup._ini
+
+    def fails(path, values):
+        if path.name == "basic.ini":
+            raise PermissionError("read-only")
+        real(path, values)
+    monkeypatch.setattr(obs_setup, "_ini", fails)
+    with pytest.raises(PermissionError):
+        obs_setup.rename(tmp_path)
+    assert (cfg / "basic" / "profiles" / "Shotcast").is_dir() and not (cfg / "basic" / "profiles" / "RoundLocker").exists()
+
+
 def test_a_season_in_the_old_folder_wins_over_settings_alone_in_the_new(tmp_path):
     (tmp_path / "Shotcast" / "logs").mkdir(parents=True)
     (tmp_path / "Shotcast" / "logs" / "season.db").write_text("rounds")
