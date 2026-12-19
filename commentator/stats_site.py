@@ -63,7 +63,7 @@ KEEP_VERSIONS = 2  # the newest, plus the one before for pages opened just befor
 DATA_FILE = re.compile(r"[0-9a-f]{20}\.db")   # a data file's name: its content's hash
 # A summary round's fields only its own page reads: in its year's data file (pub_round), not the list.
 ROUND_DETAILS = ("card", "summary", "tee", "tee_yards", "course_yards", "course_holes", "mulligans",
-                 "putt_split", "scramble", "sand", "penalties", "longest_drive")
+                 "putt_split", "scramble", "sand", "penalties", "longest_drive", "teed")
 # latest.json's "page": the summaries' shape. A page open across a publish that changes it reloads.
 PAGE_FORMAT = 5
 
