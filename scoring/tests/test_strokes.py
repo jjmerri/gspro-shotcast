@@ -1,6 +1,6 @@
 import pytest
 
-from shotcast_scoring import handicap as H
+from roundlocker_scoring import handicap as H
 
 
 def test_strokes_go_hardest_first_and_plus_handicaps_give_back():

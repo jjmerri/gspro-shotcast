@@ -131,7 +131,7 @@ class CourseMixin:
             log.info("Own handicap indexes: %s", ", ".join(f"{p} {i}" for p, i in sorted(self.league.own_indexes.items())))
 
     def _start_cloud_history(self) -> None:
-        """Paired with Shotcast Cloud: the players' histories from the cloud (cloud_history), read with
+        """Paired with RoundLocker Cloud: the players' histories from the cloud (cloud_history), read with
         the season file's own rows. Self-hosted or replaying, nothing. If the history file can't be
         opened the booth goes on with the season file alone."""
         from .. import cloud
@@ -148,7 +148,7 @@ class CourseMixin:
                 self._cloud_indexes.update(cloud_history.indexes(self.store.db))
                 self.league.own_indexes.update(self._cloud_indexes)
         except Exception as e:
-            log.warning("Shotcast Cloud: the players' histories can't be used (%s); the booth goes on "
+            log.warning("RoundLocker Cloud: the players' histories can't be used (%s); the booth goes on "
                         "with this PC's rounds", e)
 
     def _history_leagues(self, leagues: list) -> bool:
@@ -161,11 +161,11 @@ class CourseMixin:
             self.store.history_leagues([(lg.cloud_id, lg.pack) for lg in leagues])
             return True
         except Exception:
-            log.exception("Shotcast Cloud: the history's league rounds couldn't be told from the leagues read")
+            log.exception("RoundLocker Cloud: the history's league rounds couldn't be told from the leagues read")
             return False
 
     def _start_cloud_leagues(self) -> None:
-        """Paired with Shotcast Cloud: the tenant's leagues' setups and packs kept up to date in the
+        """Paired with RoundLocker Cloud: the tenant's leagues' setups and packs kept up to date in the
         profile (cloud_leagues), the first sync asked for now. Self-hosted or replaying, nothing (the
         module isn't even imported)."""
         from .. import cloud
@@ -177,7 +177,7 @@ class CourseMixin:
         try:
             self._league_syncs = cloud_leagues.start(self.cfg)
         except Exception as e:
-            log.warning("Shotcast Cloud: the leagues can't be kept up to date (%s)", e)
+            log.warning("RoundLocker Cloud: the leagues can't be kept up to date (%s)", e)
 
     def _sync_leagues(self, why: str, names: list[str] | None = None) -> None:
         """Paired: bring the kept leagues up to date (cloud_leagues.Syncs.want). With the setup screen's
@@ -192,7 +192,7 @@ class CourseMixin:
                 else:
                     self._league_syncs.want(why, cloud_leagues.DEBOUNCE_S, tuple(names))
             except Exception:
-                log.exception("Shotcast Cloud: a league sync couldn't be asked for")
+                log.exception("RoundLocker Cloud: a league sync couldn't be asked for")
 
     def _leagues_after_upload(self) -> None:
         """Paired: rounds went up (cloud_booth): the leagues again, now and once the worker has run."""
@@ -200,7 +200,7 @@ class CourseMixin:
             try:
                 self._league_syncs.uploaded()
             except Exception:
-                log.exception("Shotcast Cloud: a league sync couldn't be asked for")
+                log.exception("RoundLocker Cloud: a league sync couldn't be asked for")
 
     def _history_loaded(self, player: str, index: float | None) -> None:
         """A player's history is in: the round's recall reads it afresh, and its handicap index (the
@@ -232,7 +232,7 @@ class CourseMixin:
     def _history_trouble(self) -> None:
         if not self._history_failed:
             self._history_failed = True
-            log.exception("Shotcast Cloud: asking for the players' histories failed; the round goes on")
+            log.exception("RoundLocker Cloud: asking for the players' histories failed; the round goes on")
 
     def _round_players(self, names: list[str]) -> list[str]:
         """Roster players in this round: every player on a team that has a GSPro name here.

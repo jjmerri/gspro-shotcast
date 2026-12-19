@@ -53,7 +53,7 @@ class ShotcastTTS(TTS):
                             yield _pcm(pcm[:whole])
                     elif kind == "E":
                         if carry:
-                            raise ValueError("Incomplete Shotcast PCM sample")
+                            raise ValueError("Incomplete RoundLocker PCM sample")
                         receipt = json.loads(payload)
                         if served is not None:
                             served.update(billed_chars=int(receipt["chars"]), cost_usd=float(receipt["cost_usd"]))

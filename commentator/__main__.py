@@ -9,14 +9,15 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from .config import Config, load_config
+from . import appdir
+from .config import REPORT_DROP_STACK, Config, load_config
 
 
 def _setup_logging(verbose: bool, log_dir: str | None = None, name: str = "booth") -> None:
     handlers: list[logging.Handler] = []
     # No console under pythonw (the tray); the tray's booth logs to its file only, keeping its stderr
     # file for crashes.
-    if sys.stderr is not None and not (log_dir and os.environ.get("SHOTCAST_FILE_LOG_ONLY")):
+    if sys.stderr is not None and not (log_dir and appdir.env("FILE_LOG_ONLY")):
         handlers.append(logging.StreamHandler())
     if log_dir:
         # A file copy, so a session can be reviewed afterwards (or watched remotely).
@@ -60,7 +61,7 @@ async def _open_paired_engine(cfg: Config):
         except SeasonCopyFailed:
             raise
         except Exception as exc:
-            reason = str(exc) if isinstance(exc, Quiet) else "Shotcast booth unavailable (startup_failed)"
+            reason = str(exc) if isinstance(exc, Quiet) else "RoundLocker booth unavailable (startup_failed)"
             cloud_booth.set_ai_issue(reason)
             logging.getLogger("commentator").warning("%s; recording only", reason)
             return _build_recording_engine(cfg, unavailable=reason)
@@ -244,7 +245,7 @@ def _booth_says(text: str, file: str | None = None) -> None:
 
     logging.getLogger("commentator").warning(text)
     print(text, flush=True)
-    if ready := os.environ.get("SHOTCAST_READY_FILE"):
+    if ready := appdir.env("READY_FILE"):
         try:
             Path(ready).with_name(file or BOOTH_NOTE).write_text(text, encoding="utf-8")
         except OSError:
@@ -277,10 +278,10 @@ def cmd_notify_test(cfg: Config, args) -> None:
 def build_id() -> str:
     """The newest source timestamp in the app's packages (commentator and the shared scoring rules it
     imports): which deployed build is actually running."""
-    import shotcast_scoring
+    import roundlocker_scoring
 
     pkgs = {Path(__file__).resolve().parent}
-    if f := getattr(shotcast_scoring, "__file__", None):   # (a frozen build may not say)
+    if f := getattr(roundlocker_scoring, "__file__", None):   # (a frozen build may not say)
         pkgs.add(Path(f).resolve().parent)
     mtimes = [p.stat().st_mtime for pkg in pkgs for p in pkg.rglob("*.py")]
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(max(mtimes))) if mtimes else "unknown"
@@ -341,7 +342,7 @@ async def _run_booth(cfg: Config) -> None:
                      showing=engine.screen.gspro_showing if engine.screen else None).start()
     from .cloud_booth import start as start_uploads
 
-    # Paired with Shotcast Cloud: settled rounds go up, and a venue's bay shows claim cards (unpaired: None).
+    # Paired with RoundLocker Cloud: settled rounds go up, and a venue's bay shows claim cards (unpaired: None).
     # (and the leagues brought up to date after rounds go up: cloud_leagues)
     uploads = start_uploads(cfg, where=engine.screen.monitor_rect if engine.screen else None,
                             on_sent=engine._leagues_after_upload)
@@ -781,7 +782,7 @@ async def cmd_check(cfg: Config, args) -> None:
 
 async def cmd_test_booth(cfg: Config, args) -> None:
     """The tray's Test the booth, in the terminal: keys, each model, then each voice out loud. Paired
-    with Shotcast Cloud, its models and voices are the cloud's: just the speakers, with a chime."""
+    with RoundLocker Cloud, its models and voices are the cloud's: just the speakers, with a chime."""
     from . import booth_check, cloud
 
     paired = cloud.startup is not None
@@ -1046,7 +1047,7 @@ def cmd_cost(cfg: Config, args) -> None:
 def _load_env(config: str, profile: bool = False) -> None:
     """The booth's own .env, so its keys aren't shared machine-wide: next to config.yaml (the
     Windows app's home folder), else next to the code (a checkout or ZIP). Values here override
-    anything set system-wide. `profile`: a Shotcast Cloud profile's, next to its config.yaml only."""
+    anything set system-wide. `profile`: a RoundLocker Cloud profile's, next to its config.yaml only."""
     from . import dotenv
     from .dotenv import load_env
 
@@ -1080,8 +1081,8 @@ def cmd_tray(parser, args, prof=None) -> None:
 
 
 def _paired_tray(args, prof, held):
-    """Paired with Shotcast Cloud, before the tray logs or starts anything: a second launch opens the
-    pairing's own stats page on Shotcast Cloud (none: nothing) and ends (None); the first takes the
+    """Paired with RoundLocker Cloud, before the tray logs or starts anything: a second launch opens the
+    pairing's own stats page on RoundLocker Cloud (none: nothing) and ends (None); the first takes the
     profile's lifecycle lock (held by `held`, so it isn't unpaired from under it) and returns the
     pairing as it stands once it's held (cloud.running)."""
     from . import cloud, tray
@@ -1093,7 +1094,7 @@ def _paired_tray(args, prof, held):
     try:
         return held.enter_context(cloud.running(prof, "tray"))
     except TimeoutError:
-        tray.fatal("Shotcast is already running with this PC's Shotcast Cloud pairing.")
+        tray.fatal("RoundLocker is already running with this PC's RoundLocker Cloud pairing.")
         return None
     except cloud.CloudError as e:   # (unpaired, paired again or damaged while it started)
         tray.fatal(str(e))
@@ -1103,7 +1104,7 @@ def _paired_tray(args, prof, held):
 def _tray(args, prof) -> None:
     from . import cloud, tray
 
-    if prof is not None:   # paired with Shotcast Cloud: the profile is its home (commentator.cloud)
+    if prof is not None:   # paired with RoundLocker Cloud: the profile is its home (commentator.cloud)
         cloud.startup = prof
         home, first = prof.home, False
         launch_home = Path(args.home).resolve() if args.home else tray.default_home()
@@ -1113,6 +1114,8 @@ def _tray(args, prof) -> None:
     os.chdir(home)
     config = home / "config.yaml"
     _setup_logging(args.verbose, "logs", name="tray")
+    for note in appdir.notes:
+        logging.info("%s", note)
     if prof is not None:
         from .cloud import clean_env
 
@@ -1127,12 +1130,12 @@ def _tray(args, prof) -> None:
         tray.self_test(home, cfg)
         return
     if prof is None and not tray.single_instance():   # (paired: looked at already, in _paired_tray)
-        logging.info("Shotcast is already running; opening the stats page")
+        logging.info("RoundLocker is already running; opening the stats page")
         tray.open_running_stats(home)
         return
     from .updater import current_version
 
-    logging.info("Shotcast %s starting in %s", current_version(), home)
+    logging.info("RoundLocker %s starting in %s", current_version(), home)
     if prof is None:
         tray.Tray(home, cfg, first_run=first).run()
         return
@@ -1146,7 +1149,7 @@ def _refuse(args, message: str) -> None:
         from .tray import fatal
 
         fatal(message)
-    elif args.command == "run" and os.environ.get("SHOTCAST_READY_FILE"):
+    elif args.command == "run" and appdir.env("READY_FILE"):
         from .config import BOOTH_STOP_CODE, BOOTH_STOPPED
 
         _booth_says(message, BOOTH_STOPPED)
@@ -1155,7 +1158,7 @@ def _refuse(args, message: str) -> None:
 
 
 # Commands that read or write the self-hosted booth's data, its stats page or its keys and outside
-# services: refused while this PC is paired with Shotcast Cloud (main).
+# services: refused while this PC is paired with RoundLocker Cloud (main).
 SELF_HOSTED = frozenset({"stats", "stats-web", "publish", "restore", "backfill-log", "snap-minimap",
                          "import-league", "squabbit", "fetch-report", "notify-test"})
 
@@ -1168,10 +1171,10 @@ def _enter_profile(parser, args, prof) -> None:
     if args.command == "run" and args.console:
         parser.error("--console selects a self-hosted voice provider; use --no-commentary to record quietly")
     if args.command in SELF_HOSTED:
-        sys.exit(f"This PC is paired with Shotcast Cloud: `{args.command}` is the self-hosted booth's "
+        sys.exit(f"This PC is paired with RoundLocker Cloud: `{args.command}` is the self-hosted booth's "
                  "(its data, stats page or keys), so it doesn't run while paired.")
     if args.config != "config.yaml":
-        parser.error(f"this PC is paired with Shotcast Cloud: it uses {prof.config}, not -c")
+        parser.error(f"this PC is paired with RoundLocker Cloud: it uses {prof.config}, not -c")
     for name in ("replay", "image", "log"):   # (inputs; what's written goes in the profile)
         if isinstance(value := getattr(args, name, None), str):
             setattr(args, name, os.path.abspath(value))
@@ -1184,7 +1187,7 @@ def main() -> None:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
-    parser = argparse.ArgumentParser(prog="shotcast")
+    parser = argparse.ArgumentParser(prog="roundlocker")
     parser.add_argument("-c", "--config", default="config.yaml")
     parser.add_argument("-v", "--verbose", action="store_true")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1266,7 +1269,7 @@ def main() -> None:
     p = sub.add_parser("fetch-report", help="Download a sent problem report by its code (report-drop stack owner)")
     p.add_argument("code", help="The code the sender was given, like ABCD-EFGH")
     p.add_argument("--out", default=".", help="Folder to save it in (default: here)")
-    p.add_argument("--stack", default="shotcast-report-drop", help="The report-drop stack's name")
+    p.add_argument("--stack", default=REPORT_DROP_STACK, help="The report-drop stack's name")
     p.add_argument("--region", help="The stack's region (default: the AWS profile's)")
     p.add_argument("--profile", help="AWS profile to use (default: the default credentials)")
 
@@ -1303,7 +1306,7 @@ def main() -> None:
     p.add_argument("--as-model", help="Price every call as this Claude model, e.g. claude-sonnet-5-5")
 
     p = sub.add_parser("tray", help="The Windows app: run the booth and stats page from a tray icon")
-    p.add_argument("--home", help="Folder for config.yaml, .env and logs (default %%LOCALAPPDATA%%\\Shotcast)")
+    p.add_argument("--home", help="Folder for config.yaml, .env and logs (default %%LOCALAPPDATA%%\\RoundLocker)")
     p.add_argument("--self-test", action="store_true", help="Check the app loads and serves the stats page, then exit")
     p.add_argument("--write-icon", metavar="ICO", help="Write the app's icon to this .ico file and exit")
 
@@ -1325,9 +1328,25 @@ def main() -> None:
 
     if args.command == "tray" and args.write_icon:
         return cmd_tray(parser, args)
+    if args.command == "tray" and args.home:   # (a --home naming either folder across the rename: see appdir)
+        from . import tray
+
+        if not args.self_test and Path(args.home).resolve() == (tray.home_base() / tray.APP).resolve():
+            args.home = None   # (the default folder, which is the old one till it's moved: tray.default_home)
+        elif (followed := appdir.follow(args.home, tray.home_base())) != Path(args.home):
+            appdir.notes.append(f"{args.home} has moved: using {followed}")
+            args.home = str(followed)
+    if args.command == "tray" and not args.self_test:
+        from . import tray
+
+        if tray.single_instance():   # (only the one tray moves the folder from before the rename: tray.migrate)
+            try:
+                tray.migrate(args.home)
+            except Exception as e:   # noqa: BLE001 - tried again next start; the app runs as it is meanwhile
+                appdir.notes.append(f"The move from Shotcast's folders stopped: {e!r}")
     if args.command == "tray" and args.self_test:   # (the release build's check, of the self-hosted app)
         if args.home is None and cloud.enabled() and cloud.marker().exists():
-            sys.exit("This PC is paired with Shotcast Cloud: tray --self-test runs only against a disposable "
+            sys.exit("This PC is paired with RoundLocker Cloud: tray --self-test runs only against a disposable "
                      "folder given with --home.")
         try:   # (nor against a cloud profile's home, kept from a pairing: that's no scratch folder)
             from .tray import default_home
@@ -1336,7 +1355,7 @@ def main() -> None:
         except cloud.CloudError as e:
             sys.exit(str(e))
         return cmd_tray(parser, args)
-    # Paired with Shotcast Cloud, everything runs in the cloud profile's own home: its config.yaml,
+    # Paired with RoundLocker Cloud, everything runs in the cloud profile's own home: its config.yaml,
     # .env, data and logs, never the self-hosted ones (commentator.cloud). Checked before anything is
     # logged or captured: a pairing that can't be trusted starts nothing, nor does a booth whose tray
     # started in another pairing (or in none). A paired booth then takes its profile's lifecycle lock,
@@ -1355,7 +1374,7 @@ def main() -> None:
             if prof is not None and args.command == "run":
                 prof = held.enter_context(cloud.running(prof, "run"))
         except TimeoutError:
-            _refuse(args, "A booth is already running with this PC's Shotcast Cloud pairing.")
+            _refuse(args, "A booth is already running with this PC's RoundLocker Cloud pairing.")
         except cloud.CloudError as e:
             _refuse(args, str(e))
         cloud.startup = prof

@@ -1,5 +1,5 @@
 """Closest to the pin: which strokes count and who is closest on each hole. The app (the booth's own
-week) and Shotcast Cloud (a league's results) both run this, so they name the same winner."""
+week) and RoundLocker Cloud (a league's results) both run this, so they name the same winner."""
 
 from __future__ import annotations
 

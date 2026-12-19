@@ -5,7 +5,7 @@
 - "pc": this machine's own (GSPro paths, screen regions, overlay, audio, backups): always local.
 - "service": set by the hosting plan (models, the bucket, how long video is kept).
 
-Paired with Shotcast Cloud, the "web" settings are the website's document laid over the app's defaults
+Paired with RoundLocker Cloud, the "web" settings are the website's document laid over the app's defaults
 (cloud_settings), and the cloud pins this map with the config's schema (its tools/pin_settings.py).
 Self-hosted, every setting stays in config.yaml exactly as before. A new top-level setting must be given an owner here (a test
 checks), so the split can't silently fall behind the config."""

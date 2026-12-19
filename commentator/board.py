@@ -1,7 +1,7 @@
 """The league's week results and season standings, live from Squabbit's leaderboards.
 
-The rules (places, points, standings: Board) are shotcast_scoring.board's, shared with
-Shotcast Cloud (scoring/); this is the Squabbit side: reading its leaderboards into a Board.
+The rules (places, points, standings: Board) are roundlocker_scoring.board's, shared with
+RoundLocker Cloud (scoring/); this is the Squabbit side: reading its leaderboards into a Board.
 
 Squabbit scores the league: each week's leaderboard has every team's net to par once they've posted.
 A week's places come from those nets (ties share a place), and the season's points from the league's
@@ -19,8 +19,8 @@ import logging
 import re
 from typing import Any, Callable
 
-from shotcast_scoring.board import ALL, Entry, flight_label, place, place_points
-from shotcast_scoring.board import Board as _Board
+from roundlocker_scoring.board import ALL, Entry, flight_label, place, place_points
+from roundlocker_scoring.board import Board as _Board
 
 from .league import League
 
@@ -124,7 +124,7 @@ def squabbit_holes(tournament: dict[str, Any], rounds: list[dict[str, Any]], car
 
 
 class Board(_Board):
-    """shotcast_scoring's Board over the app's League, read from Squabbit's leaderboards."""
+    """roundlocker_scoring's Board over the app's League, read from Squabbit's leaderboards."""
 
     @classmethod
     def from_squabbit(cls, items: list[tuple[dict, dict | None]], league: League,

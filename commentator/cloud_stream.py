@@ -1,4 +1,4 @@
-"""The live stream to Shotcast Cloud (shotcast-cloud's docs/dev/video-stream.md, step 2a): paired, the
+"""The live stream to RoundLocker Cloud (roundlocker-cloud's docs/dev/video-stream.md, step 2a): paired, the
 booth sends OBS's HLS segments to the cloud as OBS finishes them, and the cloud writes the playlists
 and tells the league's Live tab. The self-hosted booth's bucket mirror (live_stream.Mirror) is never
 used paired, and this is never used unpaired.
@@ -33,7 +33,7 @@ cloud is asked again OFF_S later (a fresh stream from then on, if OBS is still o
 ends it for the rest of OBS's session (the month's streaming is used up) and says so in the tray
 (cloud_booth.stream_issues), cleared once a stream starts again. The network, or any other answer,
 is tried again after a wait that grows to MAX_WAIT_S (said once in the log, then only in its debug
-lines); so is storage failing a PUT, the wait reset only once a batch has gone up. Losing the pairing, or an app too old for the API, stops the thread till Shotcast restarts;
+lines); so is storage failing a PUT, the wait reset only once a batch has gone up. Losing the pairing, or an app too old for the API, stops the thread till RoundLocker restarts;
 the cloud ends a stream that's stopped hearing from its PC by itself (after minutes), and one it's
 ended (`stream_ended`, or `no_stream`) is followed by a fresh one.
 
@@ -113,7 +113,7 @@ def _put(url: str, headers: dict[str, str], body: bytes) -> int:
 
 
 class CloudStream:
-    """Sends OBS's stream folder to Shotcast Cloud while OBS writes it. step() does one pass; start()
+    """Sends OBS's stream folder to RoundLocker Cloud while OBS writes it. step() does one pass; start()
     runs it every second on its own thread. `cloud_of` gives the paired cloud.Cloud (it raises once
     the pairing isn't the booth's). Offers the mirror's methods the booth calls on every stream copy
     (mark, shot, league, week, watched_at, on_page): the cloud keeps none of that yet."""
@@ -186,7 +186,7 @@ class CloudStream:
 
     def _trouble(self, what: str) -> None:
         """No answer, or one not understood: tried again after a wait, longer each time. Said once."""
-        (log.debug if self._noisy else log.info)("Live stream to Shotcast Cloud: %s; trying again", what)
+        (log.debug if self._noisy else log.info)("Live stream to RoundLocker Cloud: %s; trying again", what)
         self._noisy = True
         self._wait = min(max(self._wait * 2, 2.0), MAX_WAIT_S)
         self.wait_until = self.clock() + self._wait
@@ -222,7 +222,7 @@ class CloudStream:
             self.stream_id = got["id"]
             self._fine()
             self.issues([])
-            log.info("Live stream on: sending %s to Shotcast Cloud (stream %s)", self.folder, self.stream_id)
+            log.info("Live stream on: sending %s to RoundLocker Cloud (stream %s)", self.folder, self.stream_id)
             return True
         if r.status_code == 403 and err in REFUSED:
             self._refused(got, err)
@@ -246,15 +246,15 @@ class CloudStream:
 
     def _refused(self, got: dict, err: str | None) -> None:
         if self.off_until <= 0:
-            log.info("Live stream: Shotcast Cloud isn't taking this PC's stream (%s); asked again later",
+            log.info("Live stream: RoundLocker Cloud isn't taking this PC's stream (%s); asked again later",
                      got.get("message") or err)
         self.off_until = self.clock() + OFF_S
         self._stop_stream("refused")
 
     def _allowance_used(self, got: dict) -> None:
-        log.warning("Live stream: this month's streaming on Shotcast Cloud is used up; the stream stopped (%s)",
+        log.warning("Live stream: this month's streaming on RoundLocker Cloud is used up; the stream stopped (%s)",
                     got.get("message") or "allowance_used")
-        self.issues([("warn", "Shotcast Cloud: this month's streaming is used up; the live stream is off")])
+        self.issues([("warn", "RoundLocker Cloud: this month's streaming is used up; the live stream is off")])
         self._stop_stream("allowance")
 
     def _ended_by_cloud(self, err: str | None) -> bool:
@@ -264,7 +264,7 @@ class CloudStream:
             return False
         from .live_stream import _session_name
 
-        log.info("Live stream: Shotcast Cloud ended stream %s (%s); starting another", self.stream_id, err)
+        log.info("Live stream: RoundLocker Cloud ended stream %s (%s); starting another", self.stream_id, err)
         self.session, self.stream_id = _session_name(self.clock()), None
         self.stored, self.lost = {}, set()
         return True
@@ -293,7 +293,7 @@ class CloudStream:
                 self._give_up(seq)
                 continue
             if not data or len(data) > MAX_SEGMENT_BYTES or not 0.1 <= q["seconds"] <= MAX_SEGMENT_SECONDS:
-                log.info("Live stream: segment %s can't go to Shotcast Cloud (%s bytes, %ss); given up",
+                log.info("Live stream: segment %s can't go to RoundLocker Cloud (%s bytes, %ss); given up",
                          seq, len(data), q["seconds"])
                 self._give_up(seq)
                 continue
@@ -384,7 +384,7 @@ class CloudStream:
                 return
             if r.status_code != 200:
                 err, _ = _error(r)
-                log.info("Live stream: Shotcast Cloud took no marks (HTTP %s %s); none more on this stream",
+                log.info("Live stream: RoundLocker Cloud took no marks (HTTP %s %s); none more on this stream",
                          r.status_code, err or "")
                 self.marks_off = sid
         with self._marks_lock:
@@ -410,7 +410,7 @@ class CloudStream:
                 stored.pop(s, None)
                 self.done.add(s)
             elif now - stored[s] > GIVE_UP_S:
-                log.info("Live stream: Shotcast Cloud still hasn't segment %s; given up", s)
+                log.info("Live stream: RoundLocker Cloud still hasn't segment %s; given up", s)
                 stored.pop(s, None)
                 lost.add(s)
         for s in gone:
@@ -482,14 +482,14 @@ class CloudStream:
                 r = None
             code = _error(r)[0] if r is not None else None
             if r is not None and (r.status_code == 200 or r.status_code in (404, 409) or code == "device_not_paired"):
-                log.info("Live stream off (Shotcast Cloud stream %s)", e["id"])
+                log.info("Live stream off (RoundLocker Cloud stream %s)", e["id"])
                 continue   # (ended; or ended, gone or not this PC's already: nothing more to ask)
             if r is not None:
                 self._trouble(f"stream {e['id']} not ended yet (HTTP {r.status_code} {code or ''})")
             if now - e["first"] < END_TRIES_S:
                 left.append(e)
             else:
-                log.warning("Live stream: Shotcast Cloud didn't answer ending stream %s; left to it", e["id"])
+                log.warning("Live stream: RoundLocker Cloud didn't answer ending stream %s; left to it", e["id"])
         self.ending = left
 
     def _confirming(self) -> bool:
@@ -646,11 +646,11 @@ class CloudStream:
                 try:
                     self.step()
                 except (NotPaired, PairingChanged, TooOld) as e:
-                    log.warning("Live stream: nothing more goes to Shotcast Cloud till Shotcast restarts: %s", e)
+                    log.warning("Live stream: nothing more goes to RoundLocker Cloud till RoundLocker restarts: %s", e)
                     self.session = None   # (the idle watch and the folder's other readers see it's over)
                     return
                 except Exception:
-                    log.exception("Live stream to Shotcast Cloud failed (trying again)")
+                    log.exception("Live stream to RoundLocker Cloud failed (trying again)")
                     self._stop.wait(5)
             try:   # here, not in close(): only this thread touches the stream
                 if self.session:
@@ -658,7 +658,7 @@ class CloudStream:
                 elif self.ending:
                     self._end_streams()
             except Exception:
-                log.exception("Live stream: going off air on Shotcast Cloud failed")
+                log.exception("Live stream: going off air on RoundLocker Cloud failed")
         finally:   # however the thread stops: nothing on air (an update that cures it isn't held back)
             self._status(False)
 

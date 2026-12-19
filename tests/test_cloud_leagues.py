@@ -1,4 +1,4 @@
-"""A paired booth's leagues from Shotcast Cloud (commentator/cloud_leagues.py): each league's setup and
+"""A paired booth's leagues from RoundLocker Cloud (commentator/cloud_leagues.py): each league's setup and
 pack synced into the profile, only what moved fetched, kept only as a matching pair, forgotten when
 the cloud says so, aged out, deleted on unpair, and nothing of it self-hosted or replaying."""
 import asyncio
@@ -20,7 +20,7 @@ L1, L2 = "abcdefghijklmnop", "qrstuvwxyzabcdef"   # (the cloud's league ids: 16 
 
 
 class Leagues:
-    """The cloud's league routes as shotcast-cloud's league_setup.py, league_pack.py and
+    """The cloud's league routes as roundlocker-cloud's league_setup.py, league_pack.py and
     league_seasons.py answer them (GET /api/sync, GET /api/setup/{id}, GET /api/devices/leagues/{id}/pack
     and .../seasons), on a FakeAPI."""
 
@@ -70,7 +70,7 @@ class Leagues:
         path = req.url.path
         if not (path == "/api/sync" or path.startswith(("/api/setup/", "/api/devices/leagues/"))):
             return None
-        if req.headers.get("X-Shotcast-Device") not in self.api.access:
+        if req.headers.get("X-RoundLocker-Device") not in self.api.access:
             return httpx.Response(401, json={"error": "access_token_invalid", "action": "retry", "message": "no"})
         self.calls.append((path, req.headers.get("If-None-Match")))
         if path in self.answers:

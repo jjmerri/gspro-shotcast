@@ -284,7 +284,7 @@ def test_an_api_that_needs_a_newer_shotcast_shows_in_the_tray_till_it_takes_roun
     api.minimum = "9.0.0"
     _loop(cfg, 1)
     [(level, msg)] = _health(cfg)
-    assert level == "fail" and "9.0.0" in msg and "update Shotcast" in msg
+    assert level == "fail" and "9.0.0" in msg and "update RoundLocker" in msg
     api.minimum = None
     _loop(cfg, 1)
     assert _health(cfg) == [] and u in api.rounds
@@ -320,13 +320,13 @@ def test_rounds_that_arent_going_up_turn_the_tray_red_whatever_the_cause_and_cle
     now[0] += cloud_rounds.RETRY_MAX_S + 1
     _loop(cfg, 1, up)
     assert _health(cfg) == [] and u in api.rounds
-    now[0] += cloud_booth.BEHIND_S + 1   # (all on Shotcast Cloud since: a new round starts the clock again)
+    now[0] += cloud_booth.BEHIND_S + 1   # (all on RoundLocker Cloud since: a new round starts the clock again)
     _loop(cfg, 1, up)
     assert _health(cfg) == []
 
 
 @pytest.mark.parametrize("failure", [TimeoutError("another upload holds the lock"), OSError("the season file is busy"),
-                                     cloud.CloudError("Shotcast Cloud refused to refresh this PC's pass")])
+                                     cloud.CloudError("RoundLocker Cloud refused to refresh this PC's pass")])
 def test_drains_that_cant_even_run_turn_the_tray_red_once_rounds_wait_too_long(tmp_path, api, monkeypatch, failure):
     monkeypatch.setattr(cloud_rounds, "CEILING_S", 0.0)
     cfg = paired_cfg(tmp_path, api)
@@ -367,7 +367,7 @@ def test_a_season_file_that_cant_be_read_counts_as_behind(tmp_path, api, monkeyp
 # ---- the command line --------------------------------------------------------------------------
 
 def _self_hosted_home(tmp_path, monkeypatch):
-    """A self-hosted Shotcast folder (config.yaml, .env), as the working directory."""
+    """A self-hosted RoundLocker folder (config.yaml, .env), as the working directory."""
     home = tmp_path / "self-hosted"
     home.mkdir()
     monkeypatch.chdir(home)
@@ -392,7 +392,7 @@ def test_paired_the_self_hosted_commands_refuse_to_run(tmp_path, api, monkeypatc
     for name in dir(cli):
         if name.startswith("cmd_") and name != "cmd_tray":
             monkeypatch.setattr(cli, name, lambda *a, n=name: ran.append(n))
-    with pytest.raises(SystemExit, match="paired with Shotcast Cloud"):
+    with pytest.raises(SystemExit, match="paired with RoundLocker Cloud"):
         _run(monkeypatch, *argv)
     assert ran == []
     assert set(cli.SELF_HOSTED) == {"stats", "stats-web", "publish", "restore", "backfill-log", "snap-minimap",
@@ -495,7 +495,7 @@ def test_paired_a_problem_report_is_the_profiles_and_leaves_out_gspros_history(t
     assert "PAIRED NIGHT" in text and "SELF-HOSTED NIGHT" not in text and "sk-profile-secret" not in text
     for old in ("OLD GSPRO NIGHT", "OLD ROUND", "OLD CONNECTOR", "KEPT GSPRO NIGHT", "KEPTROUNDPLAYER"):
         assert old not in text
-    assert "left out (paired with Shotcast Cloud)" in text
+    assert "left out (paired with RoundLocker Cloud)" in text
 
 
 # ---- the tray ------------------------------------------------------------------------------------
@@ -571,10 +571,10 @@ def test_the_paired_tray_shows_how_uploads_stand(api, monkeypatch):
     t, _ = _tray(api, monkeypatch)
     t.booth.state = "running"
     assert t.issues() == [] and t._light() == "green"
-    cloud_booth.set_health(t.cfg.log_dir, [("warn", "Shotcast Cloud: rounds aren't going up")])
+    cloud_booth.set_health(t.cfg.log_dir, [("warn", "RoundLocker Cloud: rounds aren't going up")])
     assert t._light() == "orange" and "1 warning" in t.status()
-    cloud_booth.set_health(t.cfg.log_dir, [("fail", "Shotcast Cloud needs Shotcast 9.0 or later: update Shotcast")])
-    assert t._light() == "red" and t.issues()[0][1].endswith("update Shotcast")
+    cloud_booth.set_health(t.cfg.log_dir, [("fail", "RoundLocker Cloud needs RoundLocker 9.0 or later: update RoundLocker")])
+    assert t._light() == "red" and t.issues()[0][1].endswith("update RoundLocker")
     cloud_booth.set_health(t.cfg.log_dir, [])
     assert t._light() == "green"
 
@@ -585,7 +585,7 @@ def test_the_tray_of_a_profile_that_needs_pairing_again_is_red_and_says_so(api, 
     store.write(store.read() | {"refused": 1.0})
     t, _ = _tray(api, monkeypatch, prof=cloud.locate())
     t.booth.state = "running"
-    assert t._light() == "red" and t.issues() == [("fail", f"Shotcast Cloud: {cloud.REPAIR}")]
+    assert t._light() == "red" and t.issues() == [("fail", f"RoundLocker Cloud: {cloud.REPAIR}")]
     assert prof.home == t.home
 
 
@@ -612,7 +612,7 @@ def test_paired_settings_offer_and_save_only_what_a_cloud_profile_keeps():
     for config_change, env_change in (({("publish", "bucket"): "b"}, {}), ({}, {"AWS_ACCESS_KEY_ID": "a"}),
                                       ({("live", "enabled"): True}, {}), ({}, {"NTFY_TOPIC": "t"}),
                                       ({("llm", "live", "model"): "x"}, {}), ({}, {"OPENAI_API_KEY": "k"})):
-        with pytest.raises(ValueError, match="paired with Shotcast Cloud"):
+        with pytest.raises(ValueError, match="paired with RoundLocker Cloud"):
             tray_ui.check_paired_changes(config_change, env_change)
 
 
@@ -627,7 +627,7 @@ def test_paired_the_self_hosted_services_checks_are_refused(key, monkeypatch):
     assert "self-hosted" in tray_ui.check_key(key, {key: "v"}, base_cfg(Path(".")), paired=True)
 
 
-# ---- starting up: what a paired Shotcast refuses, holds and leaves behind -------------------------
+# ---- starting up: what a paired RoundLocker refuses, holds and leaves behind -------------------------
 
 def test_a_damaged_pairing_starts_no_booth_and_says_how_to_repair_it(tmp_path, api, monkeypatch):
     from commentator import tray
@@ -692,7 +692,7 @@ def test_a_running_paired_booth_or_tray_cant_be_unpaired_from_under_it(tmp_path,
     refused = []
 
     def unpair(*a, **kw):
-        with pytest.raises(SystemExit, match="stop Shotcast first") as e:
+        with pytest.raises(SystemExit, match="stop RoundLocker first") as e:
             cloud.main(["unpair"])
         refused.append(str(e.value))
     monkeypatch.setattr(cli, "cmd_run", unpair)
@@ -826,7 +826,7 @@ def test_a_booth_the_self_hosted_tray_starts_after_a_pairing_waits_for_shotcast_
     with pytest.raises(SystemExit) as e:
         _run(monkeypatch, "run")
     assert e.value.code == BOOTH_STOP_CODE and len(ran) == 1
-    monkeypatch.delenv(cloud.EXPECT_ENV)    # (started by hand, or by a restarted Shotcast: paired)
+    monkeypatch.delenv(cloud.EXPECT_ENV)    # (started by hand, or by a restarted RoundLocker: paired)
     _run(monkeypatch, "run")
     assert len(ran) == 2 and Path(ran[1]).is_relative_to(cloud.root())
 
@@ -912,7 +912,7 @@ def test_a_self_hosted_env_put_in_the_profile_gives_the_paired_booth_only_obss_p
                                         "OBS_WEBSOCKET_PASSWORD")}))
     monkeypatch.setattr(cli, "_setup_logging", lambda *a, **kw: None)
     _run(monkeypatch, "run")
-    # (OBS's password: the PC's own OBS, for the live stream to Shotcast Cloud)
+    # (OBS's password: the PC's own OBS, for the live stream to RoundLocker Cloud)
     assert seen == [{"OPENAI_API_KEY": None, "AWS_ACCESS_KEY_ID": None, "SQUABBIT_PASSWORD": None,
                      "OBS_WEBSOCKET_PASSWORD": "o"}]
 
@@ -965,7 +965,7 @@ def test_unpaired_shotcast_never_runs_self_hosted_in_a_cloud_profile_kept_from_a
     for argv in (["run"], ["backup"], ["-c", str(prof.config), "run"], ["tray", "--home", str(prof.home)],
                  ["-c", str(home / "config.yaml"), "publish"],     # (a config elsewhere, the profile's files here)
                  ["-c", str(home / "config.yaml"), "run"]):
-        with pytest.raises(SystemExit, match="Shotcast Cloud profile"):
+        with pytest.raises(SystemExit, match="RoundLocker Cloud profile"):
             _run(monkeypatch, *argv)
     assert ran == [] and len(told) == 1 and "OPENAI_API_KEY" not in os.environ
     assert "AWS_ACCESS_KEY_ID" not in os.environ   # (the self-hosted .env wasn't loaded either)
@@ -984,7 +984,7 @@ def test_paired_settings_leave_the_installers_gspro_pick_to_the_self_hosted_shot
     assert "not self.paired" in src[src.rindex("if gspro", 0, at):at]
 
 
-# ---- the switch: Shotcast Cloud is off for now ---------------------------------------------------
+# ---- the switch: RoundLocker Cloud is off for now ---------------------------------------------------
 
 def test_shotcast_cloud_is_switched_off_in_the_app_as_shipped():
     import importlib.util
@@ -1046,7 +1046,7 @@ def test_the_release_self_test_never_runs_against_a_cloud_profiles_home(tmp_path
     cloud.main(["unpair"])                  # (the profile is kept)
     ran = []
     monkeypatch.setattr(tray, "self_test", lambda home, cfg: ran.append(Path(home)))
-    with pytest.raises(SystemExit, match="Shotcast Cloud profile"):
+    with pytest.raises(SystemExit, match="RoundLocker Cloud profile"):
         _run(monkeypatch, "tray", "--self-test", "--home", str(prof.home))
     assert ran == []
     _run(monkeypatch, "tray", "--self-test", "--home", str(tmp_path / "scratch"))

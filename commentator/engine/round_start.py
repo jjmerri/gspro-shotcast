@@ -75,7 +75,7 @@ class RoundStartMixin:
             self.store.set_shot_rest(shot_id, time.time() - (time.monotonic() - at))
 
     async def _live_rest(self, fire: int, impact: float, wait: float = REST_WAIT_SECONDS) -> None:
-        """When GSPro's log has this shot's ball stop, for Shotcast Cloud's stream marks (a shot whose
+        """When GSPro's log has this shot's ball stop, for RoundLocker Cloud's stream marks (a shot whose
         round file gave no rest: a putt, GSPro's classic look)."""
         deadline = time.monotonic() + wait
         while "rest_at" not in self.gspro.fire_info(fire) and time.monotonic() < deadline:

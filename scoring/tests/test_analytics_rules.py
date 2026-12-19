@@ -1,12 +1,12 @@
-"""shotcast_scoring.analytics and handicap_index from plain mappings, as Shotcast Cloud calls them (the
+"""roundlocker_scoring.analytics and handicap_index from plain mappings, as RoundLocker Cloud calls them (the
 booth's own tests cover them through its season file)."""
 
 import random
 
 import pytest
 
-from shotcast_scoring import analytics as A
-from shotcast_scoring import handicap_index as H
+from roundlocker_scoring import analytics as A
+from roundlocker_scoring import handicap_index as H
 
 
 def stroke(n, lie, yards, outcome=None, **over):

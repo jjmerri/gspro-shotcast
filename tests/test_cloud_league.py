@@ -203,7 +203,7 @@ def test_one_live_league_passing_decides_the_round_with_its_weeks_handicaps(tmp_
     r = e._build_round(["MikeD", "Sarah"], "Pebble Beach", entry, True)
     # The pack's week 1 handicaps (10 and 20), not the setup's (12 and 24), over nine holes at 90%.
     assert r.league.handicap("Mike") == 10.0 and r.league.handicap("Sarah") == 20.0
-    from shotcast_scoring import round as scoring
+    from roundlocker_scoring import round as scoring
     want = [scoring.strokes("best_ball", [h], list(range(1, 10)), [0.9]) for h in (10.0, 20.0)]
     assert [s.strokes for s in r.sides] == want
 

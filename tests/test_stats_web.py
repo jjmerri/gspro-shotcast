@@ -1866,7 +1866,7 @@ const app = { key: KEY, offered: null, topics: [], changes: 0 }, drawAppPanel = 
     for (let i = 0; i < 100 && !saved[SUB_AT]; i++) await new Promise(r => setTimeout(r, 1));
   };
   // Signed up before the page remembered what it sent: replaced on loading, and the old one turned off.
-  current = mint(); server[current.endpoint] = ["round"]; saved["shotcast.alerts"] = '["round"]';
+  current = mint(); server[current.endpoint] = ["round"]; saved["roundlocker.alerts"] = '["round"]';
   await loaded();
   seen.push(Object.entries(server));
   for (const topics of [["round"], ["round", "record"], ["round", "record", "live"]]) {
@@ -1888,6 +1888,58 @@ const app = { key: KEY, offered: null, topics: [], changes: 0 }, drawAppPanel = 
                    [["round", "record", "live"]], 0, {}]
 
 
+def test_what_a_browser_kept_before_the_rename_moves_over_and_its_alerts_stay_on():
+    import re
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("needs node")
+    page = (Path(__file__).parent.parent / "commentator" / "stats_web.html").read_text(encoding="utf-8")
+    fns = "".join(re.search(pat, page, re.S).group(0) for pat in (
+        r"\nconst store = .*?\n.*?\n", r"\nfunction moveOldKeys\(.*?\n}\n", r"\nconst PUSH_URL = .*?\n",
+        r"\nconst ALERT_TOPICS = .*?\]\];\n", r"\nconst offers = .*?\n", r"\nconst pushable = .*?\n",
+        r"\nconst keyBytes = .*?\n", r"\nconst sameKey = .*?\n", r"\nasync function postPush\(.*?\n}\n",
+        r"\nconst SUB_AT = .*?\nasync function dropOldSub\(.*?\n}\n", r"\nconst within = .*?\n.*?\n",
+        r"\nasync function pushReg\(.*?\n}\n", r"\nfunction setAlerts\(.*?\n}\n", r"\nasync function initApp\(.*?\n}\n"))
+    script = """
+const saved = {
+  "shotcast.alerts": '["round"]', "shotcast.alerts.sub": "https://push.example/1", "shotcast.seen": "5",
+  "shotcast.news": "1.0", "roundlocker.news": "2.0", "chatName": "Al" };
+const localStorage = { getItem: k => k in saved ? saved[k] : null, setItem: (k, v) => { saved[k] = v; },
+                       removeItem: k => { delete saved[k]; }, key: i => Object.keys(saved)[i] ?? null,
+                       get length() { return Object.keys(saved).length; } };
+const posted = [], KEY = "BBm6XXZx_ik9T4vgplIZkwQBKe9LounzxozFZQGTVegsTecCtK8KifzSGtIIZ9PXzVramYKNrkB7LRxZ-rfHq0s";
+async function fetch(url, opts) {
+  if (opts && opts.method === "POST") posted.push(JSON.parse(opts.body));
+  return { ok: true, json: async () => ({ key: KEY }) };
+}
+""" + fns + """
+// The subscription the browser has had all along, made with this booth's key.
+const current = { endpoint: "https://push.example/1", options: { applicationServerKey: keyBytes(KEY).buffer },
+                  toJSON() { return { endpoint: this.endpoint }; }, unsubscribe: async () => { throw new Error("no"); } };
+const reg = { pushManager: { getSubscription: async () => current, subscribe: async () => { throw new Error("no"); } } };
+const navigator = { serviceWorker: { register: async () => reg, ready: Promise.resolve(reg) } };
+const window = { PushManager: 1, Notification: 1 }, Notification = { permission: "granted" };
+const app = { key: KEY, offered: null, topics: [], changes: 0 }, drawAppPanel = () => {}, drawAppBtn = () => {};
+(async () => {
+  moveOldKeys();
+  const moved = { ...saved };
+  moveOldKeys();   // (again: nothing more to do)
+  await initApp();
+  await new Promise(r => setTimeout(r, 10));
+  console.log(JSON.stringify([moved, saved, app.topics, posted]));
+  process.exit();
+})();"""
+    moved, after, topics, posted = json.loads(
+        subprocess.run([node], input=script, capture_output=True, encoding="utf-8", check=True).stdout)
+    assert moved == after == {"roundlocker.alerts": '["round"]', "roundlocker.alerts.sub": "https://push.example/1",
+                              "roundlocker.seen": "5", "roundlocker.news": "2.0", "chatName": "Al"}
+    assert topics == ["round"] and posted == []   # (its alerts stay on, as they were: nothing sent again)
+
+
 def test_alerts_in_another_sites_iframe_point_to_the_page_in_its_own_tab():
     import re
     import shutil
@@ -1903,7 +1955,7 @@ def test_alerts_in_another_sites_iframe_point_to_the_page_in_its_own_tab():
         + re.search(r"\nfunction drawAppPanel\(.*?\n}\n", page, re.S).group(0)
     script = """
 const location = {origin: "https://x.cloudfront.net", href: "https://x.cloudfront.net/#home?player="};
-const self = {}, box = {innerHTML: ""}, $ = () => box, siteTitle = () => "Shotcast", isIOS = () => true;
+const self = {}, box = {innerHTML: ""}, $ = () => box, siteTitle = () => "RoundLocker", isIOS = () => true;
 let top = self;
 const window = {self, get top() { return top; }};
 """ + fns + """

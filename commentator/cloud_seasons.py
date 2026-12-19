@@ -1,5 +1,5 @@
 """A paired booth's league history: a league's earlier seasons from its seasons part
-(shotcast-cloud's docs/dev/league-seasons.md, A4), read by the self-hosted booth's `History`.
+(roundlocker-cloud's docs/dev/league-seasons.md, A4), read by the self-hosted booth's `History`.
 
 cloud_leagues keeps the part (`<id>.seasons.json`, fetched when `GET /api/sync`'s
 `seasons_generation` moves; there only with league play and the Booth), and each CloudLeague has a

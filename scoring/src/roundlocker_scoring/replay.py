@@ -1,6 +1,6 @@
 """Hole replays: each hole of a round drawn from where GSPro had the ball, shot by shot. The parts that
 need no database, shared by the app (commentator/hole_replay.py, which reads its own tables and says
-in full what a replay is) and Shotcast Cloud, so both draw a hole the same way.
+in full what a replay is) and RoundLocker Cloud, so both draw a hole the same way.
 
 A shot is a mapping with the app's shots columns (id, player, course, hole, shot_number, club, is_putt,
 lie_before, lie_after, to_pin_yards, total_yards, offline_yards, outcome, mulligan, shared_ball, fmt, tags (JSON
@@ -15,7 +15,7 @@ import math
 import re
 from typing import Any
 
-from shotcast_scoring import shot_shape
+from roundlocker_scoring import shot_shape
 
 M_TO_YD = 1.0936133       # GSPro's log distances are Unity metres; the booth works in yards
 AIM_MAP_SPAN = 677.0    # minimap units from the ball (y ~ -338) to the pin (y ~ +339)

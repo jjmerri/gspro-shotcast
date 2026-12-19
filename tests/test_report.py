@@ -32,7 +32,7 @@ def test_scrubber_blanks_short_secrets_but_not_ordinary_short_values():
 
 def test_the_windows_account_name_goes_from_every_path():
     scrub = report.Scrubber([], accounts={"Pat Golfer"})
-    assert scrub(r"C:\Users\Pat Golfer\AppData\Local\Shotcast") == r"C:\Users\<user>\AppData\Local\Shotcast"
+    assert scrub(r"C:\Users\Pat Golfer\AppData\Local\RoundLocker") == r"C:\Users\<user>\AppData\Local\RoundLocker"
     assert scrub(json.dumps(r"C:\Users\Pat Golfer\x")) == json.dumps(r"C:\Users\<user>\x")   # escaped in JSON
     # Another account, an 8.3 short name or a Mac's: the folder after Users goes whoever it is.
     assert scrub(r"c:\users\PATGOL~1\Temp, /Users/pat/x") == r"c:\users\<user>\Temp, /Users/<user>/x"
@@ -178,7 +178,7 @@ def test_report_zips_logs_screens_and_maps_without_the_env(tmp_path, monkeypatch
     (tmp_path / ".env").write_text("OPENAI_API_KEY=sk-secret-value-123\nNTFY_TOPIC=4207319\n", encoding="utf-8")
     (tmp_path / "config.yaml").write_text("screen:\n  monitor: 1\n", encoding="utf-8")
     monkeypatch.setenv("USERNAME", "Pat Golfer")
-    (logs / "booth-2099-01-01.log").write_text("started with sk-secret-value-123 in C:\\Users\\Pat Golfer\\Shotcast\n",
+    (logs / "booth-2099-01-01.log").write_text("started with sk-secret-value-123 in C:\\Users\\Pat Golfer\\RoundLocker\n",
                                                encoding="utf-8")
     (logs / "perf-2099-01-01.jsonl").write_text('{"t":"2099-01-01T10:00:00","mark":"round_start","round":3}\n'
                                                 '{"t":"2099-01-01T10:00:05","cpu":20,"booth":{"cpu":2,"mb":400}}\n'
@@ -209,9 +209,10 @@ def test_report_zips_logs_screens_and_maps_without_the_env(tmp_path, monkeypatch
     assert "4207319" not in perf and all(json.loads(line) for line in perf.splitlines())   # a secret number: still JSON
     assert ".env" not in names and not any(n.endswith(".env") for n in names)
     assert "sk-secret-value-123" not in booth and "<redacted>" in booth
-    assert "Pat Golfer" not in booth and "C:\\Users\\<user>\\Shotcast" in booth
+    assert "Pat Golfer" not in booth and "C:\\Users\\<user>\\RoundLocker" in booth
     assert {"config.yaml", "gspro/Player.log", "screens/fixture-frame.jpg", "minimaps/Pebble-03-no-pin.jpg",
             "logs/health.json", "logs/perf-2099-01-01.jsonl"} <= names
+    assert summary.startswith("RoundLocker problem report, ")   # (what the report drop keeps: is_report)
     assert "== Performance ==" in summary and "Booth CPU avg 2%" in summary
     assert any(n.startswith("screens/report-frames/no-player-") and n.endswith(".jpg") for n in names)
     assert "OPENAI_API_KEY" in summary and "sk-secret" not in summary
@@ -298,6 +299,27 @@ def test_the_senders_description_heads_the_summary_and_empty_keys_arent_listed_a
     keys = next(line for line in text.splitlines() if line.startswith("Keys set in .env"))
     assert "OPENAI_API_KEY" in keys and "GEMINI_API_KEY" not in keys
     assert "(none given)" in summary(report.build(cfg, tmp_path / "config.yaml"))
+
+
+def test_the_report_drop_keeps_this_apps_reports_and_those_from_before_the_rename(tmp_path):
+    import re
+    import textwrap
+    from pathlib import Path
+
+    template = (Path(__file__).parent.parent / "tools" / "aws" / "report-drop.yaml").read_text(encoding="utf-8")
+    source = re.search(r"\n( +)def is_report\(path\):\n.*?\n(?=\n)", template, re.S).group(0)
+    assert "f.read(64)" in source   # (only the start of the summary is read)
+    space = {"zipfile": zipfile}
+    exec(textwrap.dedent(source), space)
+
+    def zipped(summary):
+        path = tmp_path / "r.zip"
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("summary.txt", summary)
+        return path
+    assert space["is_report"](zipped("RoundLocker problem report, 2099-01-01 10:00:00 UTC\n"))
+    assert space["is_report"](zipped("Shotcast problem report, 2099-01-01 10:00:00 UTC\n"))   # (an older app's)
+    assert not space["is_report"](zipped("Something else\n"))
 
 
 def test_keep_frame_keeps_only_the_newest_few(tmp_path, monkeypatch):
@@ -393,7 +415,7 @@ def test_the_sent_box_copies_the_report_code(monkeypatch):
         copied = []   # not the real clipboard: that's the tester's
         monkeypatch.setattr(ui.root, "clipboard_clear", lambda: copied.clear())
         monkeypatch.setattr(ui.root, "clipboard_append", copied.append)
-        ui._code_box("Sent. Your report code is:", "ABCD-2345", "Pass it on.", "Shotcast")()
+        ui._code_box("Sent. Your report code is:", "ABCD-2345", "Pass it on.", "RoundLocker")()
         assert copied == ["ABCD-2345"]
     finally:
         ui.root.destroy()

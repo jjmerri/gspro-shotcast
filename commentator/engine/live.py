@@ -19,7 +19,7 @@ class LiveMixin:
 
     @staticmethod
     def _live_cloud_profile():
-        """Paired with Shotcast Cloud (a pairing it still accepts): the stream goes there (cloud_stream)."""
+        """Paired with RoundLocker Cloud (a pairing it still accepts): the stream goes there (cloud_stream)."""
         from .. import cloud
 
         prof = cloud.startup
@@ -72,7 +72,7 @@ class LiveMixin:
             try:
                 self.live_cloud = self._cloud_stream(prof)
             except Exception:
-                log.exception("The live stream can't go to Shotcast Cloud")
+                log.exception("The live stream can't go to RoundLocker Cloud")
             # Its members' chat on the Live tab, which the booth reads and answers as the page's.
             if self.live_cloud is not None and self.chat is None and self.cfg.chat.enabled \
                     and not self.cfg.canned.model_free:
@@ -97,7 +97,7 @@ class LiveMixin:
         asyncio.get_running_loop().create_task(self._live_idle_watch(), name="live-idle")
 
     def _cloud_stream(self, prof):
-        """The stream's copy for Shotcast Cloud, sent with this booth's pairing (and only while the
+        """The stream's copy for RoundLocker Cloud, sent with this booth's pairing (and only while the
         stored pairing is still that one)."""
         from .. import cloud, cloud_booth
         from ..cloud_stream import CloudStream
@@ -107,7 +107,7 @@ class LiveMixin:
         def cloud_of() -> cloud.Cloud:
             cl = cloud.Cloud(cloud.store(), expect=prof.bound)
             if cl.identity != identity:
-                raise cloud.PairingChanged("this PC's Shotcast Cloud pairing changed; restart Shotcast to use it")
+                raise cloud.PairingChanged("this PC's RoundLocker Cloud pairing changed; restart RoundLocker to use it")
             return cl
         return CloudStream(self.cfg.live.dir, cloud_of, playlist=self.cfg.live.playlist,
                            issues=cloud_booth.set_stream_issues,

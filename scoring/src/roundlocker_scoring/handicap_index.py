@@ -1,6 +1,6 @@
 """A handicap index from a player's cards, the way the World Handicap System works it out, with no
 database: see commentator/handicap_index.py for the rules and how the booth reads the cards (shared
-with Shotcast Cloud, which reads them from rounds' stored bodies).
+with RoundLocker Cloud, which reads them from rounds' stored bodies).
 
 A tee is a mapping {tee, rating, slope, yards: {hole: yards}, par: {hole: par}, index: {hole: stroke
 index}}; a card is (player, course, date, scores {hole: strokes}, pars {hole: par}, tee or None,

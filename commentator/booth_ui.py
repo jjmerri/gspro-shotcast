@@ -128,7 +128,7 @@ class TestWindow:
         f = ttk.Frame(w, padding=ui.px(14))
         f.pack(fill="both", expand=True)
         intro = ("Plays a test tone through this PC's speakers. The booth's models and voices are "
-                 "Shotcast Cloud's while this PC is paired." if self.paired else
+                 "RoundLocker Cloud's while this PC is paired." if self.paired else
                  "Tries each model the booth uses once, then has both commentators say a line through "
                  "this PC's speakers (turn them up). It costs a fraction of a cent.")
         ttk.Label(f, text=intro, wraplength=ui.px(540), justify="left").pack(anchor="w")
@@ -220,9 +220,9 @@ class TestWindow:
             if outside is not False:
                 r = booth_check.Result(
                     "Another booth is running" if outside else "Couldn't check for another booth",
-                    False, ("Shotcast is also running outside this tray, and the test can't tell if that booth "
-                            "is mid-round. Stop it (or test from where it runs: shotcast test-booth), then Test "
-                            "again.") if outside else ("Windows didn't say whether Shotcast is also running "
+                    False, ("RoundLocker is also running outside this tray, and the test can't tell if that booth "
+                            "is mid-round. Stop it (or test from where it runs: roundlocker test-booth), then Test "
+                            "again.") if outside else ("Windows didn't say whether RoundLocker is also running "
                             "outside this tray (whose rounds the test can't see): Test again in a moment."))
                 report(r)
                 self.ui.call(lambda: None if stale() else self.done([r]))
@@ -520,7 +520,7 @@ class SetupWizard:
         if kept and not messagebox.askyesno(
                 "Set up the AI booth", "With the box left empty, the booth keeps using "
                 + " and ".join(f"{k} from {where}" for k, where in kept.items())
-                + ". To stop, remove it there, then restart Shotcast.\n\nSave anyway?", parent=self.win):
+                + ". To stop, remove it there, then restart RoundLocker.\n\nSave anyway?", parent=self.win):
             return
         # (a blank Anthropic key is fine when the SDK signs in another way: a token, a login)
         empty = [booth_check.KEY_NAMES[k] for k, v in values.items() if not v and k not in kept
@@ -556,11 +556,11 @@ class SetupWizard:
         if state in ("stopped", "crashed"):   # (nothing running to interrupt or restart: the test runs here)
             open_test(self.ui, self.tray, fresh=True)
         elif state == "other":   # (a booth this tray didn't start: not one for it to stop unasked)
-            self.tray.info("Saved. Shotcast is also running outside this tray, so that booth takes the new "
+            self.tray.info("Saved. RoundLocker is also running outside this tray, so that booth takes the new "
                            "setup when it next restarts: choose Restart the booth between rounds, then Test the booth.")
         elif (outside := self.tray.outside_booth()) is not False:
             # (another booth's status could be the one saying "between rounds": this one's isn't known)
-            self.tray.info("Saved. " + ("Shotcast is also running outside this tray" if outside else
+            self.tray.info("Saved. " + ("RoundLocker is also running outside this tray" if outside else
                                         "Couldn't check for another booth running")
                            + ", so the booth takes the new setup when it next restarts: choose Restart the "
                              "booth, then Test the booth, between rounds.")
@@ -582,7 +582,7 @@ def kept_by(name: str, home: Path) -> str | None:
         # (save_setup writes a symlinked .env where it points: the same file if they resolve alike)
         if dotenv.CODE_ENV.resolve() != dotenv.beside_config(home / "config.yaml").resolve() \
                 and (dict(dotenv.read_env(dotenv.CODE_ENV)).get(name) or "").strip():
-            return f"the .env beside Shotcast's code ({dotenv.CODE_ENV})"
+            return f"the .env beside RoundLocker's code ({dotenv.CODE_ENV})"
     except Exception:
         log.debug("Reading %s failed", dotenv.CODE_ENV, exc_info=True)
     if (dotenv._SYSTEM.get(name) or "").strip():

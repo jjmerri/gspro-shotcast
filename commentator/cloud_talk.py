@@ -1,5 +1,5 @@
 """A paired booth's league talk: the week board and standings, closest to the pin, the league's longest
-drive and how the league has scored a hole, from the league's pack (shotcast-cloud's
+drive and how the league has scored a hole, from the league's pack (roundlocker-cloud's
 docs/dev/league-cloud.md, A3), with this bay's own rounds the pack doesn't have yet.
 
 The pack's talk section is there only when the account has the Booth as well as league play
@@ -48,7 +48,7 @@ def _at(rows: Any, i: int) -> list:
     return rows[i] if isinstance(rows, list) and i < len(rows) and isinstance(rows[i], list) else []
 
 
-# The pack's parts the server empties when it's over its size cap (shotcast-cloud's league_pack.TRIM).
+# The pack's parts the server empties when it's over its size cap (roundlocker-cloud's league_pack.TRIM).
 TRIMMED = ("holes", "ctp")
 # The season's records and hole scoring without a schedule's first day (league_pack.SEASON_DAYS).
 SEASON_DAYS = 365
@@ -184,7 +184,7 @@ class Talk:
             if isinstance(got, list) and len(got) == 3 and _int(got[0]) is not None and got[1] \
                     and _num(got[2]) is not None:
                 marks.append((got[0], str(got[1]), float(got[2])))
-        from shotcast_scoring import ctp
+        from roundlocker_scoring import ctp
 
         marks += self.store.records_ctp_marks(self._local(week_id, but), None, team_of)
         return ctp.closest(marks, holes)

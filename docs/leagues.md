@@ -127,7 +127,7 @@ file by hand.
   format allowance (`handicap_allowances`). With `squabbit.enabled: true`, the booth signs in at
   round start and overwrites the file's handicaps with each player's live Squabbit profile index
   (read-only, best-effort). `python -m commentator squabbit --handicaps` prints them for a check.
-- **Gross flights.** A Shotcast Cloud league can score a flight gross (its setup's flight
+- **Gross flights.** A RoundLocker Cloud league can score a flight gross (its setup's flight
   `scoring: gross`; the pack's `weeks.gross` says which teams are, week by week). Such a team gets
   no handicap strokes, and the booth talks of its scores, the week board and the stakes in gross,
   without the "handicap league" line; a round with teams of both kinds says which is which. Its

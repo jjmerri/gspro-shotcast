@@ -190,9 +190,9 @@ class RecapMixin:
         """recap.turn_moments' `find`: a team's shot on a hole of its week's round (highlights.turn_shot),
         of its players' when it shared the round with another team, and none of another team's; its
         `counted(team, hole)`, the players whose balls counted there (highlights.counted_players); its
-        `finish(team)`, the shot that finished the team's round (shotcast_scoring's finish(), as a reel's
+        `finish(team)`, the shot that finished the team's round (roundlocker_scoring's finish(), as a reel's
         moment, or None). Best ball's by `cards` (_net_cards'), where known."""
-        from shotcast_scoring import highlights as scored
+        from roundlocker_scoring import highlights as scored
 
         from .. import highlights
         from ..stats_web import _late_gimmes, round_groups, shot_rounds

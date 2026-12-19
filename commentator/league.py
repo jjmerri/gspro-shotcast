@@ -254,7 +254,7 @@ class League:
             text = re.sub(rf"\b{re.escape(word)}(?=(?:e?s)?\b)", say, text)
         return text
 
-    # With team_players, team_name and week_entry, what a shotcast_scoring Board reads of its league
+    # With team_players, team_name and week_entry, what a roundlocker_scoring Board reads of its league
     # (LeagueView). This league has no flights: every team plays in one field.
     @property
     def flights(self) -> dict[str, tuple[str, str]]:

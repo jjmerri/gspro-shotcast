@@ -1,12 +1,12 @@
-"""The shared recap rules on plain data (shotcast_scoring.recap, .grounding and highlights.turn_shot):
-what Shotcast Cloud tells a league week with. The app's own recap tests (tests/test_recap.py) run
+"""The shared recap rules on plain data (roundlocker_scoring.recap, .grounding and highlights.turn_shot):
+what RoundLocker Cloud tells a league week with. The app's own recap tests (tests/test_recap.py) run
 the same code through commentator.recap, which imports it."""
 import json
 
-from shotcast_scoring import highlights as H
-from shotcast_scoring import recap as R
-from shotcast_scoring.board import Board, Entry, LeagueData
-from shotcast_scoring.grounding import check_line, meta_talk
+from roundlocker_scoring import highlights as H
+from roundlocker_scoring import recap as R
+from roundlocker_scoring.board import Board, Entry, LeagueData
+from roundlocker_scoring.grounding import check_line, meta_talk
 
 LEAGUE = LeagueData(
     team_players={"t1": ["Ann", "Bo"], "t2": ["Cy", "Di"], "t3": ["Ed"]},

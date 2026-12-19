@@ -104,7 +104,7 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   rise or fall (from 3 inches, spoken in inches and feet) replaces the grid's uphill/downhill.
 - **`grounding.py`** the checker. Rejects any line whose numbers are not in the facts, that
   claims where an airborne ball lands, or that names a course feature without a screenshot. Its
-  checks of a line against its facts are `shotcast_scoring.grounding`'s (shared with Shotcast Cloud).
+  checks of a line against its facts are `roundlocker_scoring.grounding`'s (shared with RoundLocker Cloud).
 - **`interest.py`** scores how notable a shot is and whether to comment at all.
 
 ### Shot and game state
@@ -152,7 +152,7 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   - `memory.py` what the booth remembers saying: form mentions, asides, news and predictions
   - `rounds.py` rounds, week results, and each player's and team's season
 
-  Paired with Shotcast Cloud, the booth also attaches a history file (`history.db`, beside the season
+  Paired with RoundLocker Cloud, the booth also attaches a history file (`history.db`, beside the season
   file; `cloud_history.py`) holding what the cloud answered for each player set up, and the reads of
   a player's or side's earlier rounds (`rounds.py`'s, `booth_history.py`'s nights before today) go
   through temp views of both files (`Store.attach_history`). Self-hosted, nothing is attached.
@@ -278,17 +278,17 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
   tournament (its allowances, max index and max hole score), a team's net scored from its players'
   Squabbit rounds, and the season validation that recomputes leaderboard nets. The rules themselves
   (course handicap, strokes, stroke allocation, caps, a team's net per hole by format) are
-  `shotcast_scoring.handicap`'s (below), re-exported here. `round.py` uses them, with the week card
+  `roundlocker_scoring.handicap`'s (below), re-exported here. `round.py` uses them, with the week card
   when one is saved.
 - **`board.py`** the week's posted results and the season standings from Squabbit's leaderboards,
   read with the handicaps at round start: `Board.from_squabbit` and the Squabbit team matching. The
   places, points and standings (places from the nets, tied places splitting their points) are
-  `shotcast_scoring.board`'s `Board`, which this one extends; its names are re-exported here. (The
+  `roundlocker_scoring.board`'s `Board`, which this one extends; its names are re-exported here. (The
   package's Board also does flights; this league has none, so it's one field.) The engine's week
   facts: the week so far, standings, the closer's projected place, the net stakes late in a round,
   and the week's closest to the pin (`Store.week_ctp`).
-- **`scoring/`** (`shotcast_scoring`, its own package): the pure league scoring rules, shared with
-  Shotcast Cloud, which installs it from a tag (`...#subdirectory=scoring`). Plain data in and out:
+- **`scoring/`** (`roundlocker_scoring`, its own package): the pure league scoring rules, shared with
+  RoundLocker Cloud, which installs it from a tag (`...#subdirectory=scoring`). Plain data in and out:
   no I/O, no app imports, no third-party dependencies. `round` there puts one round together (a side's
   strokes, the holes they fall on, a team's net per hole): `commentator/round.py` scores its live round
   with it. `recap` there is the league week's recap with no bucket or model (its facts, the week as
@@ -323,7 +323,7 @@ sources/  ─►  engine/    ─►  facts.py  ─►  prompts.py ─► LLM ─
 - **`backend.py`** where every AWS client (S3, DynamoDB) is made: boto3's own credentials by
   default, swappable in one place with `backend.use()`.
 - **`settings_owner.py`** who owns each setting (`web`, `pc` or `service`): a paired booth's `web`
-  ones come from Shotcast Cloud (`cloud_settings.py`); unused self-hosted. `tools/settings_schema.py` writes it with the config's JSON Schema.
+  ones come from RoundLocker Cloud (`cloud_settings.py`); unused self-hosted. `tools/settings_schema.py` writes it with the config's JSON Schema.
 
 ### `llm/` and `tts/` (one file per provider, swapped by config)
 - `llm/`: `base.py`, `ollama_client.py`, `anthropic_client.py`, `openai_client.py`.

@@ -1,4 +1,4 @@
-"""A paired booth's settings from Shotcast Cloud (commentator/cloud_settings.py, engine/web_settings.py):
+"""A paired booth's settings from RoundLocker Cloud (commentator/cloud_settings.py, engine/web_settings.py):
 the website-owned ones are the app's defaults with the kept document laid over them, the PC's and the
 service's stay the profile's; fetched only when the sync's revision moves, the last good copy kept
 through failures; taken up between rounds; and nothing of it self-hosted or replaying."""
@@ -41,7 +41,7 @@ class Booth(Leagues):
             if path == "/api/sync" and got is not None and got.status_code == 200:
                 return httpx.Response(200, json=got.json() | {"settings_revision": self.revision})
             return got
-        if req.headers.get("X-Shotcast-Device") not in self.api.access:
+        if req.headers.get("X-RoundLocker-Device") not in self.api.access:
             return httpx.Response(401, json={"error": "access_token_invalid", "action": "retry", "message": "no"})
         self.calls.append((path, req.headers.get("If-None-Match")))
         if path in self.answers:

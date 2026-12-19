@@ -26,6 +26,18 @@ def test_release_needs_an_installer_and_its_hash():
     assert updater.pick({**data, "prerelease": True}) is None
 
 
+def test_a_release_s_roundlocker_installer_comes_before_its_shotcast_copy(tmp_path):
+    asset = lambda name: {"name": name, "browser_download_url": f"https://x/{name}"}  # noqa: E731
+    names = ["Shotcast-Setup-0.3.0.exe", "Shotcast-Setup-0.3.0.exe.sha256",
+             "RoundLocker-Setup-0.3.0.exe", "RoundLocker-Setup-0.3.0.exe.sha256"]
+    got = updater.pick({"tag_name": "v0.3.0", "assets": [asset(n) for n in names]})
+    assert (got.version, got.name) == ("0.3.0", "RoundLocker-Setup-0.3.0.exe")
+    # Downloads under either name count; the newest wins.
+    for name in ("Shotcast-Setup-0.2.0.exe", "RoundLocker-Setup-0.3.0.exe", "Other-Setup-9.0.exe"):
+        (tmp_path / name).write_text("")
+    assert updater.downloaded(tmp_path, "0.1.0") == ("0.3.0", tmp_path / "RoundLocker-Setup-0.3.0.exe")
+
+
 class _Http:
     def __init__(self, body: bytes, published: str):
         self.body, self.published = body, published
@@ -53,6 +65,10 @@ def test_download_keeps_only_a_file_matching_its_hash(tmp_path):
     good = b"installer"
     out = updater.download(release, tmp_path, _Http(good, hashlib.sha256(good).hexdigest() + "  x.exe\n"))
     assert out.read_bytes() == good
+    (tmp_path / "Shotcast-Setup-0.1.0.exe").write_text("")   # an older download, before the rename
+    out = updater.download(updater.Release("0.2.0", "u", "u.sha256", "RoundLocker-Setup-0.2.0.exe", ""),
+                           tmp_path, _Http(good, hashlib.sha256(good).hexdigest()))
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["RoundLocker-Setup-0.2.0.exe"]
     out.unlink()
     with pytest.raises(RuntimeError):
         updater.download(release, tmp_path, _Http(b"tampered", hashlib.sha256(good).hexdigest()))
@@ -60,7 +76,7 @@ def test_download_keeps_only_a_file_matching_its_hash(tmp_path):
 
 
 def test_a_new_home_records_only_and_keeps_existing_files(tmp_path):
-    home, first = tray.prepare_home(tmp_path / "Shotcast")
+    home, first = tray.prepare_home(tmp_path / "RoundLocker")
     assert first and (home / ".env").exists() and (home / "logs").is_dir()
     assert load_config(home / "config.yaml").commentary.enabled is False
     (home / "config.yaml").write_text("commentary:\n  enabled: true\n")
@@ -152,7 +168,7 @@ def test_the_booth_is_starting_until_it_says_its_ready(tmp_path):
                        clock=lambda: now[0])
     booth.ready_file.write_text("1")   # the last run's
     booth.start()
-    assert booth.state == "starting" and started[0][1]["SHOTCAST_READY_FILE"] == str(booth.ready_file)
+    assert booth.state == "starting" and started[0][1]["ROUNDLOCKER_READY_FILE"] == str(booth.ready_file)
     assert not booth.poll() and booth.state == "starting"
     booth.ready_file.write_text("1")
     assert booth.poll() and booth.state == "running"   # started from the menu: say so

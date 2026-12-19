@@ -17,7 +17,7 @@ from . import night_totals as N
 from .round_record import reuse
 from .store import DRIVE_SQL
 
-from shotcast_scoring.analytics import (  # noqa: F401 (the shared copy; this module keeps the app's names)
+from roundlocker_scoring.analytics import (  # noqa: F401 (the shared copy; this module keeps the app's names)
     APPROACH_MAX_YARDS,
     AROUND_GREEN_YARDS,
     BASELINE,

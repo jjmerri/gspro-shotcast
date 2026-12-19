@@ -1,7 +1,7 @@
 # Deploy and operate on the sim PC
 
-Shotcast runs on the Windows PC that runs GSPro, installed from
-[Releases](https://github.com/jjmerri/gspro-shotcast/releases) (see the
+RoundLocker runs on the Windows PC that runs GSPro, installed from
+[Releases](https://github.com/jjmerri/roundlocker/releases) (see the
 [README](README.md#the-windows-app-easiest)). To work on the code, see
 [Setup and development](docs/setup.md).
 
@@ -10,18 +10,19 @@ gitignored. Keep personal notes there, not here.
 
 ## The Windows app
 
-The installer puts a private Python with Shotcast in `%LOCALAPPDATA%\Programs\Shotcast` and runs
-`shotcast tray`, which keeps the booth running (restarting it after a crash, up to 3 times in 10
+The installer puts a private Python with RoundLocker in `%LOCALAPPDATA%\Programs\RoundLocker` (a PC updated from
+Shotcast, the app's name before, keeps its `Programs\Shotcast` folder) and runs
+`roundlocker tray`, which keeps the booth running (restarting it after a crash, up to 3 times in 10
 minutes), serves the stats page on this PC and offers updates. Everything else (config.yaml, .env,
 the league file, `logs\` with season.db, backups and the booth, tray and `booth-errors.log` logs)
-lives in `%LOCALAPPDATA%\Shotcast`.
+lives in `%LOCALAPPDATA%\RoundLocker`.
 
 **Updating.** The tray offers new releases (**Check for updates** / **Restart to update**). With
 **Options → Install updates automatically** ticked in the menu (the default), a downloaded update also
-installs by itself as Shotcast starts, or once GSPro's been closed for 30 minutes, or open with
+installs by itself as RoundLocker starts, or once GSPro's been closed for 30 minutes, or open with
 nobody hitting a shot for 30 minutes (after an on-screen countdown you can postpone), never with a
 round on or the stream on air. Untick it to install only from **Restart to update**. An update
-closes the booth, installs, and starts Shotcast again, so don't update mid-round.
+closes the booth, installs, and starts RoundLocker again, so don't update mid-round.
 
 **Publishing the stats page** (optional): with sharing set up in **Settings**, the booth uploads
 the page right after each round's sign-off
@@ -29,6 +30,56 @@ the page right after each round's sign-off
 
 Don't run two booths: if another one is running (say, from a source checkout), the tray doesn't
 start its own and says so; **Restart the booth** in its menu stops the other and starts its own.
+
+## The rename from Shotcast
+
+The app was called Shotcast. A PC updated from it changes like this (the self-hosted booth included):
+
+- **Your folder.** At the tray's first start, `%LOCALAPPDATA%\Shotcast` is renamed to
+  `%LOCALAPPDATA%\RoundLocker` (with the cloud pairing's `cloud` folder in it; on a Mac or Linux that
+  one is under `~/Library/Application Support` or `~/.config`, and moves too), and config.yaml's and
+  OBS's paths into it follow. If Windows won't rename it
+  (a file in it open), the app keeps using the old folder and tries again at the next start. A
+  `--home` inside the old folder isn't moved. Run from a source checkout, nothing moves till the tray runs.
+- **Start with Windows.** The `Shotcast` Run value becomes `RoundLocker` (same command); the Start menu
+  and desktop shortcuts are RoundLocker's. The app stays in `Programs\Shotcast` (the installer keeps
+  Shotcast's AppId, so it updates in place).
+- **The tray's settings** (update checks, the GSPro folder, ...) move from `HKCU\Software\Shotcast` to
+  `HKCU\Software\RoundLocker` at the tray's first start: each value the new key doesn't have yet is
+  copied, then the old key is deleted (till then they're read from the old one). Uninstalling deletes both.
+- **OBS.** The portable OBS's profile and scene collection named `Shotcast` are renamed `RoundLocker`,
+  with your changes to them kept (not while OBS is running: then at the next start), and its paths into
+  the old folder follow. **Your own OBS** (`live.obs_path`) isn't touched: point its output at the new
+  folder's `live` by hand, or the live stream stops.
+- **Relative paths** in `config.yaml` that climb out of the folder by its old name (`../Shotcast/...`)
+  aren't repointed: change them by hand.
+- **The stats page's title** is RoundLocker unless `publish.site_name` is set; its icons and logo are new.
+- **Environment variables** are `ROUNDLOCKER_*` (`ROUNDLOCKER_CLOUD_PREVIEW`, `ROUNDLOCKER_READY_FILE`, ...);
+  the `SHOTCAST_*` names still work.
+- **The command** is `roundlocker`. The `shotcast` command is gone (an update deletes it): a script or
+  scheduled task that runs `shotcast` must run `roundlocker` instead.
+- **Updates and releases** come from `jjmerri/roundlocker`, as `RoundLocker-Setup-<version>.exe`. Each
+  release also carries the same installer as `Shotcast-Setup-<version>.exe`, which is what versions from
+  before the rename update from.
+- **What the app sends out:** its User-Agents (news, scores, trivia, Azure voices, the cloud) and the
+  OpenRouter and ntfy titles say RoundLocker; a paired PC sends each `X-Shotcast-*` header as
+  `X-RoundLocker-*` too, and a pairing made at a `*.shotcastgolf.com` address is used at its
+  `*.roundlocker.com` twin.
+- **Problem reports** are saved as `roundlocker-report-*.zip`, and their summary starts "RoundLocker problem
+  report". The report-drop stack keeps those and older apps' "Shotcast problem report" ones, once it's
+  been updated with this `tools/aws/report-drop.yaml`: **redeploy the existing stack before releasing
+  an app with the new name in its reports**, or the old stack deletes every report it sends.
+- **RoundLocker Cloud.** The pass stored on a paired PC is protected under RoundLocker's name now: one
+  stored before the rename is still read, and stored anew the next time the PC uses the cloud, so it
+  stays paired. The fingerprint a PC pairs with is worked out under the new name, so a PC paired before
+  the rename shows another fingerprint when it's paired again, and the site takes it for a new PC
+  rather than the one it replaces.
+- **The stats page** moves what a browser kept under `shotcast.*` (what's new it's seen, the handicap
+  view, alerts and their subscription) to `roundlocker.*` the first time it's opened: alerts stay on.
+- **The demo's deploy role** trusts the repository by its OIDC subject, which has the repository's name
+  in it: `tools/demo/demo-site.yaml`'s `GitHubRepo` is `roundlocker` now, but the deployed stack keeps
+  its old value till it's updated. **Update the demo stack's `GitHubRepo` parameter** once the
+  repository is renamed, or demo.yml can't deploy.
 
 ## Releases
 
@@ -54,7 +105,7 @@ are only saved.
 stats page's: a private bucket, a Lambda function URL that hands out one-time upload links, and a
 DynamoDB table counting uploads. Nobody can list or download through it, so it's no use as
 storage: each upload is one zip of at most 25 MB, a few per IP and 100 in all per day, anything
-that isn't a Shotcast report is deleted as it lands, and everything is deleted after 14 days. At a
+that isn't a RoundLocker report is deleted as it lands, and everything is deleted after 14 days. At a
 handful of reports it costs nothing (free tier, or cents).
 
 ```
@@ -63,12 +114,15 @@ aws cloudformation deploy --stack-name shotcast-report-drop --template-file tool
 aws cloudformation describe-stacks --stack-name shotcast-report-drop --query "Stacks[0].Outputs"
 ```
 
-The stack name must be lowercase (it names the bucket). Put the `UploadUrl` output in
+The stack name must be lowercase (it names the bucket). The maintainer's keeps its name from before the
+rename (`shotcast-report-drop`, `fetch-report`'s default `--stack`): another name is another stack,
+with another bucket and `UploadUrl`. Deploy the template again over the existing stack whenever it
+changes, before releasing an app that needs it (the rename's "RoundLocker problem report" does). Put the `UploadUrl` output in
 `REPORT_DROP_URL` (or a user's `report.upload_url`). To read a report someone sent, with this AWS
 account's credentials and `pip install -e ".[publish]"`:
 
 ```
-shotcast fetch-report ABCD-EFGH        # saves shotcast-report-ABCD-EFGH.zip here
+roundlocker fetch-report ABCD-EFGH        # saves roundlocker-report-ABCD-EFGH.zip here
 ```
 
 ## Remote administration (optional)
@@ -103,8 +157,8 @@ and is the option for third-party connectors that don't go through GSPconnect's 
 ## Files on the PC
 
 ```
-%LOCALAPPDATA%\Programs\Shotcast\   the app: its own Python, Shotcast, shotcast.exe (replaced by updates)
-%LOCALAPPDATA%\Shotcast\             your files (kept by updates and uninstall)
+%LOCALAPPDATA%\Programs\RoundLocker\  the app: its own Python, RoundLocker, roundlocker.cmd (replaced by updates)
+%LOCALAPPDATA%\RoundLocker\            your files (kept by updates and uninstall)
   config.yaml            your config. Secrets are NOT here
   .env                   secrets only
   data\
@@ -146,13 +200,13 @@ Advanced**).
 
 ## Quick checks
 
-From the tray's **More → Command prompt** (or `%LOCALAPPDATA%\Programs\Shotcast\python\Scripts\shotcast.cmd`
-from `%LOCALAPPDATA%\Shotcast`):
+From the tray's **More → Command prompt** (or `%LOCALAPPDATA%\Programs\RoundLocker\python\Scripts\roundlocker.cmd`
+from `%LOCALAPPDATA%\RoundLocker`):
 
 ```
-shotcast check                     # league loads, models answer
+roundlocker check                     # league loads, models answer
 type logs\transcript-<today>.txt   # what was said tonight
-shotcast cost                      # tonight's spend
+roundlocker cost                      # tonight's spend
 ```
 
 In `cmd`, read the end of a log with PowerShell `Get-Content ... | Select-Object -Last 20`, since

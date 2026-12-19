@@ -1,5 +1,5 @@
 """A round's highlight moments: the parts of the app's highlight reels (commentator/highlights.py) that
-need no database or bucket, shared with Shotcast Cloud so both pick a round's moments the same way.
+need no database or bucket, shared with RoundLocker Cloud so both pick a round's moments the same way.
 The app keeps its own copy of the picking for now; the two are kept the same (its parity test).
 `turn_shot` (the shot a league week's lead turned on, for its recap) has one copy, here: the app
 imports it.
@@ -24,7 +24,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Collection, Literal, Mapping
 
-from shotcast_scoring import excitement as I
+from roundlocker_scoring import excitement as I
 
 SHOT_SHOWS = 5.0             # a shot's swing is on the stream this long after the booth logged it (measured 5.2-5.8 s)
 
@@ -732,7 +732,7 @@ def _sg_run(run: list[dict]) -> list[tuple[dict, float]]:
     before, less after (a conceded putt: 1), less one and any penalty strokes (a jump in the number
     after a ball in a penalty area or out of bounds; after any other, a stroke the sim didn't record:
     not compared)."""
-    from shotcast_scoring.analytics import expected
+    from roundlocker_scoring.analytics import expected
 
     def at(s: dict) -> float | None:
         return expected(s["lie_before"] or ("green" if s["is_putt"] else None), s["to_pin_yards"])

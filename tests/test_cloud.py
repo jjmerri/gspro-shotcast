@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -16,10 +17,11 @@ from commentator import cloud
 API = "https://cloud.test"
 _CLIENT = httpx.Client
 _PAIR = cloud.pair
+_ROOT_BASE = cloud.root_base   # (tests.cloud_isolation puts each test's elsewhere)
 
 
 class FakeAPI:
-    """Shotcast Cloud's device-facing API as the PC sees it (shotcast-cloud's devices.py and rounds.py):
+    """RoundLocker Cloud's device-facing API as the PC sees it (roundlocker-cloud's devices.py and rounds.py):
     pairing, refresh-token rotation and round uploads."""
 
     def __init__(self, host="cloud.test"):
@@ -62,15 +64,15 @@ class FakeAPI:
     def __call__(self, req: httpx.Request) -> httpx.Response:
         path = req.url.path
         self.calls.append((req.url.host, req.method, path))
-        assert req.headers["user-agent"].startswith("Shotcast/")
+        assert re.fullmatch(r"RoundLocker/(\S+) Shotcast/\1", req.headers["user-agent"])   # (the old name's for an old API)
         if req.method != "GET":   # CloudFront's signed hop needs every body's hash
             assert req.headers["x-amz-content-sha256"] == hashlib.sha256(req.content).hexdigest()
         if self.hook is not None and (hooked := self.hook(req)) is not None:
             return hooked
         if self.minimum:
-            return httpx.Response(426, headers={"X-Shotcast-Min-Version": self.minimum},
+            return httpx.Response(426, headers={"X-RoundLocker-Min-Version": self.minimum},
                                   json={"error": "client_too_old", "action": "update",
-                                        "message": f"update Shotcast to {self.minimum}"})
+                                        "message": f"update RoundLocker to {self.minimum}"})
         if path.startswith("/api/rounds/") and req.method == "PUT":
             return self.put(req)
         if path == "/api/devices/hole-pictures" and req.method == "PUT":
@@ -126,7 +128,7 @@ class FakeAPI:
                 return httpx.Response(401, json={"error": "refresh_token_invalid", "action": "repair",
                                                  "message": "refresh token not valid; pair this PC again"})
             return httpx.Response(200, json=self.tokens(self.refresh[old]))
-        if req.headers.get("X-Shotcast-Device") not in self.access or self.revoked:
+        if req.headers.get("X-RoundLocker-Device") not in self.access or self.revoked:
             return httpx.Response(401, json={"error": "access_token_invalid", "action": "retry",
                                              "message": "device access token not valid"})
         if path == "/api/devices/me":
@@ -147,7 +149,7 @@ class FakeAPI:
 
     def put(self, req):
         assert req.headers["content-encoding"] == "gzip"
-        if req.headers.get("X-Shotcast-Device") not in self.access or self.revoked:
+        if req.headers.get("X-RoundLocker-Device") not in self.access or self.revoked:
             return httpx.Response(401)
         rid = req.url.path.split("/")[3]
         assert req.url.path == f"/api/rounds/{rid}"   # (a round is sent once: no revision in its address)
@@ -190,7 +192,7 @@ def pair(store, api, url=API, prepare=None):
 
 def paired(api, url=API, seed=None):
     """Pair this PC as the command line does (the profile made before the marker): the profile
-    Shotcast then starts in."""
+    RoundLocker then starts in."""
     pair(cloud.store(), api, url, prepare=lambda rec: cloud.make_profile(cloud.folder_key(rec), rec, seed))
     prof = cloud.locate()
     assert prof is not None and prof.connected, prof and prof.problem
@@ -221,13 +223,22 @@ def paired_cfg(tmp_path, api, url=API):
 def test_the_pairing_is_the_machines_at_a_fixed_place_no_config_moves(tmp_path, monkeypatch):
     assert cloud.root() == cloud.TEST_ROOT   # (tests.cloud_isolation: each test its own)
     monkeypatch.setattr(cloud, "TEST_ROOT", None)
-    monkeypatch.setenv("SHOTCAST_CLOUD_DIR", str(tmp_path / "elsewhere"))   # (nothing in the environment moves it)
+    monkeypatch.setattr(cloud, "root_base", _ROOT_BASE)
+    monkeypatch.setenv("ROUNDLOCKER_CLOUD_DIR", str(tmp_path / "elsewhere"))   # (nothing in the environment moves it)
+    monkeypatch.setenv("SHOTCAST_CLOUD_DIR", str(tmp_path / "elsewhere"))
     monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))      # (a roaming profile: never there)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
-    for platform, want in (("win32", tmp_path / "Local" / "Shotcast" / "cloud"),
-                           ("darwin", Path.home() / "Library" / "Application Support" / "Shotcast" / "cloud")):
+    monkeypatch.setenv("HOME", str(tmp_path / "user"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "user"))
+    for platform, base in (("win32", tmp_path / "Local"),
+                           ("darwin", tmp_path / "user" / "Library" / "Application Support")):
         monkeypatch.setattr(cloud.sys, "platform", platform)
+        want = base / "RoundLocker" / "cloud"
         assert cloud.root() == want and cloud.marker() == want / "device.json"
+        # Until the tray's moved it, the folder from before the rename (appdir)
+        (base / "Shotcast" / "cloud").mkdir(parents=True)
+        assert cloud.root() == base / "Shotcast" / "cloud"
+        assert cloud.appdir.migrate(cloud.root_base()) and cloud.root() == want and want.is_dir()
 
 
 def test_unpaired_is_only_a_missing_marker_and_changes_nothing(tmp_path):
@@ -279,12 +290,12 @@ def test_an_edit_to_the_clear_pairing_never_sends_its_tokens_anywhere(api, monke
     rec = json.loads(store.path.read_text())
     store.path.write_text(json.dumps(rec | edit))
     before = len(api.calls)
-    with pytest.raises(cloud.PairingChanged, match="changed outside Shotcast"):
+    with pytest.raises(cloud.PairingChanged, match="changed outside RoundLocker"):
         cloud.Cloud(store)
-    # Damaged: nothing starts, and never as the self-hosted Shotcast.
-    with pytest.raises(cloud.Damaged, match="changed outside Shotcast"):
+    # Damaged: nothing starts, and never as the self-hosted RoundLocker.
+    with pytest.raises(cloud.Damaged, match="changed outside RoundLocker"):
         cloud.locate()
-    assert "changed outside Shotcast" in cloud.inspect().damage
+    assert "changed outside RoundLocker" in cloud.inspect().damage
     assert len(api.calls) == before and evil.calls == [] and prof.home.is_dir()
 
 
@@ -366,7 +377,7 @@ def test_a_profile_made_for_another_pairing_or_a_season_file_bound_to_another_st
     db = cloud_rounds.connect(str(prof.db))
     db.execute("UPDATE cloud_pairing SET device_id = 'd9'")
     db.close()
-    with pytest.raises(cloud.Damaged, match="isn't this Shotcast Cloud pairing's"):
+    with pytest.raises(cloud.Damaged, match="isn't this RoundLocker Cloud pairing's"):
         cloud.locate()
     prof.db.unlink()
     from commentator.store import Store
@@ -375,7 +386,7 @@ def test_a_profile_made_for_another_pairing_or_a_season_file_bound_to_another_st
     with pytest.raises(cloud.Damaged, match="season file"):
         cloud.locate()
     (prof.home / cloud.FOLDER_FILE).write_text(json.dumps({"key": [API, "t1", "d9"]}))
-    with pytest.raises(cloud.Damaged, match="another Shotcast Cloud pairing"):
+    with pytest.raises(cloud.Damaged, match="another RoundLocker Cloud pairing"):
         cloud.locate()
 
 
@@ -410,7 +421,7 @@ def test_a_profile_whose_config_is_invalid_starts_nothing(api, text):
 # ---- the profile ------------------------------------------------------------------------------
 
 def _self_hosted(tmp_path):
-    """A self-hosted Shotcast home: config.yaml with private bits and outbound jobs, and a .env."""
+    """A self-hosted RoundLocker home: config.yaml with private bits and outbound jobs, and a .env."""
     import yaml
 
     home = tmp_path / "self-hosted"
@@ -445,7 +456,7 @@ def test_pairing_seeds_the_profile_from_the_allow_list_without_private_bits(tmp_
     before = {p.name: p.read_bytes() for p in home.iterdir()}
     prof = _pair_cli(api, monkeypatch, "--config", str(home / "config.yaml"))
     assert prof.home.parent == cloud.root() and prof.connected
-    assert "Restart Shotcast to apply" in capsys.readouterr().out
+    assert "Restart RoundLocker to apply" in capsys.readouterr().out
     data = yaml.safe_load(prof.config.read_text(encoding="utf-8"))
     assert set(data) <= set(cloud.CARRIED)
     text = prof.config.read_text(encoding="utf-8")
@@ -624,8 +635,58 @@ def test_an_api_that_needs_a_newer_shotcast_says_which(api):
         c.request("GET", "/api/devices/me")   # (the refresh first)
     assert e.value.minimum == "2.5.0"
     store.delete()
-    with pytest.raises(cloud.TooOld, match="update Shotcast"):
+    with pytest.raises(cloud.TooOld, match="update RoundLocker"):
         pair(store, api)
+
+
+def test_the_old_header_names_go_too_and_an_api_still_on_them_is_understood(api):
+    store = cloud.store()
+    pair(store, api)
+    c = cloud.Cloud(store, clock=lambda: api.now, sleep=lambda s: None)
+    sent = []
+    api.hook = lambda req: sent.append(req.headers) and None
+    c.request("GET", "/api/devices/me")
+    assert sent[-1]["X-RoundLocker-Device"] == sent[-1]["X-Shotcast-Device"] in api.access
+    api.hook = lambda req: httpx.Response(426, headers={"X-Shotcast-Min-Version": "3.1.0"})
+    with pytest.raises(cloud.TooOld, match="3.1.0"):
+        c.request("GET", "/api/devices/me")
+
+
+def test_only_the_sites_old_addresses_move_to_roundlocker_com():
+    assert cloud.moved("https://app.shotcastgolf.com") == "https://app.roundlocker.com"
+    assert cloud.moved("HTTPS://Staging.ShotcastGolf.com:443/") == "https://staging.roundlocker.com"
+    for host in ("demo", "demo-staging", "self-hosted-demo"):
+        assert cloud.moved(f"https://{host}.shotcastgolf.com") == f"https://{host}.roundlocker.com"
+    for same in ("https://cloud.test", "http://app.shotcastgolf.com", "https://app.shotcastgolf.com:8443",
+                 "https://x.app.shotcastgolf.com", "https://shotcastgolf.com", "https://app.shotcastgolf.com.evil"):
+        assert cloud.moved(same) == same
+
+
+def test_a_pairing_made_at_an_old_address_is_kept_and_reaches_the_new_one(monkeypatch):
+    fake, old_host = FakeAPI(), {"open": True}
+
+    def route(req):
+        assert req.url.host == "cloud.test" or old_host["open"], f"sent to {req.url}"
+        return fake(req)
+
+    def client(*a, **kw):
+        kw.pop("transport", None)
+        return _CLIENT(*a, transport=httpx.MockTransport(route), **kw)
+
+    monkeypatch.setattr(httpx, "Client", client)
+    monkeypatch.setattr(cloud, "MOVED", {})
+    prof = paired(fake, "https://old.test")   # (made before the move)
+    assert prof.bound[0] == "https://old.test" and prof.origin == "https://old.test"
+    old_host["open"] = False
+    monkeypatch.setattr(cloud, "MOVED", {"https://old.test": API})
+    prof = cloud.locate()
+    assert prof.connected and prof.bound[0] == "https://old.test" and prof.origin == API
+    assert cloud.web_stats_url(prof) == f"{API}/leagues/lg1/"
+    c = cloud.Cloud(cloud.store(), clock=lambda: fake.now, sleep=lambda s: None, expect=prof.bound)
+    assert c.request("GET", "/api/devices/me").status_code == 200
+    assert fake.calls[-1] == ("cloud.test", "GET", "/api/devices/me")
+    cloud.store().delete()
+    assert pair(cloud.store(), fake, "https://old.test")["api"] == API   # (a new pairing: the new address)
 
 
 # ---- the command line -------------------------------------------------------------------------
@@ -639,7 +700,7 @@ def test_the_command_line_pairs_reports_and_unpairs_each_taking_effect_at_restar
     out = capsys.readouterr().out
     assert "sim 'Bay 1'" in out and "0 not sent yet" in out and str(prof.home) in out
     cloud.main(["unpair"])
-    assert "Restart Shotcast to apply" in capsys.readouterr().out
+    assert "Restart RoundLocker to apply" in capsys.readouterr().out
     assert cloud.locate() is None and api.revoked and prof.home.is_dir()   # (its data kept)
     assert (cloud.root() / cloud.FINGERPRINT_SALT).read_text() == salt   # (and its fingerprint's salt)
     with pytest.raises(SystemExit, match="isn't paired"):
@@ -696,7 +757,7 @@ def test_unpair_refuses_while_shotcast_runs_with_the_pairing(api, monkeypatch):
     prof = _pair_cli(api, monkeypatch)
     for who in ("run", "tray"):
         with cloud.running(prof, who):
-            with pytest.raises(SystemExit, match="stop Shotcast first"):
+            with pytest.raises(SystemExit, match="stop RoundLocker first"):
                 cloud.main(["unpair"])
     assert cloud.marker().exists() and not api.revoked
     cloud.main(["unpair"])
@@ -985,6 +1046,44 @@ def test_on_windows_only_a_dpapi_protected_pass_is_read(monkeypatch):
     assert cloud.unprotect("dpapi:" + "eA==") == b"opened:x"
 
 
+def test_a_pass_protected_before_the_rename_is_read_and_protected_anew(api, monkeypatch):
+    import types
+
+    def fake_dpapi(data, protect, entropy=None):   # (DPAPI opens only what was protected with the same entropy)
+        entropy = entropy or cloud._ENTROPY
+        if protect:
+            return entropy + b"|" + data
+        if not data.startswith(entropy + b"|"):
+            raise OSError(13, "The data is invalid")
+        return data[len(entropy) + 1:]
+
+    def entropy_of(store):
+        return base64.b64decode(json.loads(store.path.read_text())["secret"].partition(":")[2]).partition(b"|")[0]
+
+    store = cloud.store()
+    paired(api)
+    rec = store.read()
+    monkeypatch.setattr(cloud, "sys", types.SimpleNamespace(**{**vars(cloud.sys), "platform": "win32"}))
+    monkeypatch.setattr(cloud, "_dpapi", fake_dpapi)
+    new = cloud._ENTROPY
+    monkeypatch.setattr(cloud, "_ENTROPY", cloud._OLD_ENTROPY)
+    store.write(rec)   # (as a PC paired before the rename has it)
+    monkeypatch.setattr(cloud, "_ENTROPY", new)
+    assert entropy_of(store) == b"shotcast-cloud-device"
+    assert cloud.locate().connected and store.read() == rec and store.old
+    c = cloud.Cloud(store, clock=lambda: api.now, sleep=lambda s: None)
+    assert c.access_token() == "a1" and api.n == 1   # (its tokens as they were: no refresh)
+    assert entropy_of(store) == b"roundlocker-cloud-device"
+    assert store.read() == rec and not store.old and cloud.locate().connected
+    json.loads(store.path.read_text())   # (still the whole file)
+    monkeypatch.setattr(cloud, "_OLD_ENTROPY", b"another")
+    store.write(rec)
+    assert store.read() == rec   # (the new entropy's needs no fallback)
+    monkeypatch.setattr(cloud, "_ENTROPY", b"neither")
+    with pytest.raises(cloud.CloudError, match="pair this PC again"):
+        store.read()
+
+
 def test_a_paired_profiles_env_ignores_old_ai_and_voice_keys(api, monkeypatch):
     prof = paired(api)
     prof.env.write_text("OPENAI_API_KEY=mine\nAWS_ACCESS_KEY_ID=AKIA\nAWS_SECRET_ACCESS_KEY=s\nNTFY_TOPIC=t\n"
@@ -1053,7 +1152,7 @@ def test_a_pc_paired_before_its_first_start_gets_the_installers_gspro_folder(tmp
     source = load_config(prof.config).source
     assert source.connector_log == r"D:\Golf\GSPro\Core\GSPC\ConnectDebug.txt"
     assert source.gspro_courses_dirs == [r"D:\Golf\GSPro\Courses", r"D:\Golf\GSPro\Core\GSP\Courses"]
-    assert marked == []   # (still pending for the self-hosted Shotcast's own config.yaml)
+    assert marked == []   # (still pending for the self-hosted RoundLocker's own config.yaml)
 
 
 def test_with_no_pick_pending_the_profile_keeps_the_self_hosted_gspro_folder(tmp_path, api, monkeypatch, capsys):
@@ -1122,7 +1221,7 @@ def test_pairing_keeps_polling_through_an_answer_it_doesnt_know_and_sends_a_name
     api.__class__ = type("Named", (FakeAPI,), {"__call__": lambda self, req: (
         names.append(json.loads(req.content)["name"]) if req.url.path == "/api/devices/pair" else None, real(req))[1]})
     rec = cloud.pair(cloud.store(), API, name="  Bay\tone  " + "x" * 100, http=httpx.Client(
-        base_url=API, transport=httpx.MockTransport(api), headers={"User-Agent": "Shotcast/9.9"}),
+        base_url=API, transport=httpx.MockTransport(api), headers={"User-Agent": "RoundLocker/9.9 Shotcast/9.9"}),
         clock=lambda: api.now, sleep=lambda s: None, say=lambda s: None)
     assert rec["device_id"] == "d1" and names == [("Bay one " + "x" * 100)[:64]]
 
@@ -1226,12 +1325,12 @@ def test_pairing_again_says_that_an_earlier_pairings_unsent_rounds_stay_on_this_
     _unsent_round(prof)
     cloud.main(["unpair", "--force"])
     capsys.readouterr()
-    api.device = "d2"   # (pairing again makes another device on Shotcast Cloud)
+    api.device = "d2"   # (pairing again makes another device on RoundLocker Cloud)
     cloud.main(["pair", "--api", API])   # (cloud.pair is still the test's)
     again = cloud.locate()
     out = capsys.readouterr().out
     assert again.home != prof.home
-    assert "1 round(s) from an earlier pairing of this PC weren't confirmed as on Shotcast Cloud" in out
+    assert "1 round(s) from an earlier pairing of this PC weren't confirmed as on RoundLocker Cloud" in out
     assert "stays on this PC only" in out
 
 
@@ -1265,7 +1364,7 @@ def test_unpair_deletes_the_clouds_copies_and_keeps_the_season_file_and_backups(
     out = capsys.readouterr().out
     assert sorted(p.name for p in prof.logs.iterdir() if not p.name.endswith(".lock")) == ["backups", "season.db"]
     assert (prof.logs / "backups" / "season-2026-11-27.db").is_file() and (prof.home / "config.yaml").is_file()
-    assert (f"Deleted Shotcast Cloud's copies from {prof.logs}: history.db, history.db-wal, history.db-shm, "
+    assert (f"Deleted RoundLocker Cloud's copies from {prof.logs}: history.db, history.db-wal, history.db-shm, "
             f"leagues{os.sep} (the history answers, leagues and booth settings it gave this PC). Kept: the season file and its "
             "backups.") in out
     assert f"its season file, backups, settings and logs, is kept in {prof.home}" in out
@@ -1285,13 +1384,13 @@ def test_unpair_says_what_of_the_clouds_copies_it_couldnt_delete(api, monkeypatc
     monkeypatch.setattr(Path, "unlink", held)
     cloud.main(["unpair"])
     out = capsys.readouterr().out
-    assert (f"{prof.logs / cloud_history.FILE} couldn't be deleted (in use): delete it by hand once Shotcast is "
+    assert (f"{prof.logs / cloud_history.FILE} couldn't be deleted (in use): delete it by hand once RoundLocker is "
             "stopped.") in out
     assert "history.db-wal, history.db-shm" in out and cloud.locate() is None
 
 
 def _pair_again(api, monkeypatch, device):
-    api.device, api.revoked, api.signed_out = device, False, False   # (another device on Shotcast Cloud)
+    api.device, api.revoked, api.signed_out = device, False, False   # (another device on RoundLocker Cloud)
     cloud.main(["pair", "--api", API])   # (cloud.pair is still the test's)
     return cloud.locate()
 
@@ -1312,9 +1411,9 @@ def test_an_unpair_deletes_each_earlier_pairings_profile_whose_every_round_is_on
     # unpaired keeps its season file and backups, for the next unpair to judge.
     assert not first.home.exists() and not (cloud.root() / f"{first.home.name}.lock").exists()
     assert (f"Deleted {first.home}, an earlier pairing's whole profile (its settings and .env keys, season file "
-            "with its practice stretches, backups and logs): every round in it is on Shotcast Cloud.") in out
+            "with its practice stretches, backups and logs): every round in it is on RoundLocker Cloud.") in out
     assert second.db.is_file()
-    assert f"Kept {second.home}, an earlier pairing's profile: 1 round(s) in it aren't on Shotcast Cloud." in out
+    assert f"Kept {second.home}, an earlier pairing's profile: 1 round(s) in it aren't on RoundLocker Cloud." in out
     assert third.db.is_file() and f"{third.home}, an earlier" not in out
 
 
@@ -1330,7 +1429,7 @@ def test_an_earlier_pairings_profile_is_kept_by_a_forced_unpair_while_shotcast_r
     with _held(first.home / "tray.lock"):   # (a tray left running in it)
         cloud.main(["unpair"])
     out = capsys.readouterr().out
-    assert first.home.is_dir() and f"Kept {first.home}, an earlier pairing's profile: Shotcast is running in it." in out
+    assert first.home.is_dir() and f"Kept {first.home}, an earlier pairing's profile: RoundLocker is running in it." in out
     assert second.home.is_dir() and f"Kept {second.home}, an earlier pairing's profile: its season file can't be read" in out
     assert third.home.is_dir()
 

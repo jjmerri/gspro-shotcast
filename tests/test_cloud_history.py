@@ -1,4 +1,4 @@
-"""A paired booth's players' histories from Shotcast Cloud (commentator/cloud_history.py): the answer
+"""A paired booth's players' histories from RoundLocker Cloud (commentator/cloud_history.py): the answer
 loaded into the history file, the booth's past read from it and the season file together, the calls
 made as players set up, and nothing of it self-hosted."""
 import asyncio
@@ -471,7 +471,7 @@ async def test_a_failed_call_keeps_the_last_answer_and_says_so_once(tmp_path, mo
     await asks.ready(["Ann"])
     assert s.season_rounds("Ann")["rounds"] == 1
     asks.answered.clear()   # (another day)
-    calls.answers["Ann"] = cloud.Unreachable("couldn't reach Shotcast Cloud: offline")
+    calls.answers["Ann"] = cloud.Unreachable("couldn't reach RoundLocker Cloud: offline")
     with caplog.at_level(logging.WARNING, logger="commentator.cloud_history"):
         for _ in range(3):
             asks.want(["Ann"], now=True)
@@ -492,7 +492,7 @@ def test_a_paired_booth_asks_the_api_and_a_429_holds_its_calls_quietly(tmp_path,
     def hook(req):
         if req.url.path != cloud_history.PATH:
             return None
-        if req.headers.get("X-Shotcast-Device") not in api.access:
+        if req.headers.get("X-RoundLocker-Device") not in api.access:
             return httpx.Response(401, json={"error": "access_token_invalid", "action": "retry", "message": "no"})
         asked.append(json.loads(req.content))
         if len(asked) > 1:
@@ -743,7 +743,7 @@ async def test_8_a_call_with_no_answer_in_its_time_is_given_up(tmp_path, monkeyp
 # ---- step 3: the season file stops keeping what the cloud gives back -------------------------------------
 
 def _paired(tmp_path, monkeypatch):
-    """A paired booth's config, its profile (as Shotcast started in it) and the fake cloud."""
+    """A paired booth's config, its profile (as RoundLocker started in it) and the fake cloud."""
     api = FakeAPI()
     mock_http(monkeypatch, api)
     cfg = paired_cfg(tmp_path, api)
@@ -1107,7 +1107,7 @@ def test_nothing_is_dropped_but_from_a_paired_profiles_own_bound_file_the_cloud_
     db = sqlite3.connect(cfg.db_path)
     if how == "bound elsewhere":
         db.execute("UPDATE cloud_pairing SET device_id = 'd2'")
-    if how == "no marks kept":   # (an older Shotcast's queue)
+    if how == "no marks kept":   # (an older RoundLocker's queue)
         db.executescript("CREATE TABLE u2 AS SELECT uuid, revision, error, tries FROM cloud_uploads;"
                          " DROP TABLE cloud_uploads; ALTER TABLE u2 RENAME TO cloud_uploads;")
     db.commit()

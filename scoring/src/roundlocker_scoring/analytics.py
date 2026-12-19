@@ -1,6 +1,6 @@
 """A player's season analytics with no database: strokes gained, gapping and dispersion, the typical
 miss, recovery. Shared by the booth's stats page (commentator/season_analytics.py reads its season
-file and hands the rows here) and Shotcast Cloud (which works them out from a round's stored body).
+file and hands the rows here) and RoundLocker Cloud (which works them out from a round's stored body).
 
 A stroke is a mapping with the booth's `shots` columns: id, player, session_id, course, hole (its label,
 "Hole 3, par 4, 380 yards"), shot_number, lie_before, is_putt, to_pin_yards, outcome, gimme_yards,

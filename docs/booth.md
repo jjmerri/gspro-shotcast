@@ -132,7 +132,7 @@ paying its dearest model for asides nobody will hear.
 
 ## Models and voices
 
-**Paired with Shotcast Cloud:** the PC sends a role (such as `flight` or `opener`), not a provider
+**Paired with RoundLocker Cloud:** the PC sends a role (such as `flight` or `opener`), not a provider
 or model name, to the AI proxy on the pairing's own host. The account's preset chooses the model.
 Minimap images travel together for each side read, and speech streams back as it is generated,
 using the booth's `tts.google_voices`. No local provider keys or voice fallbacks are used.
@@ -358,7 +358,7 @@ python -m commentator cost --as-model claude-sonnet-5-5   # the text calls repri
 
 ## Privacy
 
-The full list of what Shotcast sends anywhere is in the [privacy policy](../PRIVACY.md).
+The full list of what RoundLocker sends anywhere is in the [privacy policy](../PRIVACY.md).
 With the default cloud setup, the booth sends to OpenAI and Anthropic what the commentators need
 to talk: player names, shot and score data, and the league file's context (notes, storylines).
 The pre-shot hazard look also sends a screenshot of GSPro to the vision model (Claude by default;

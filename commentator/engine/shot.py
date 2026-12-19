@@ -900,7 +900,7 @@ class ShotMixin:
         # Into the trail after its buffered tiles, so a next stroke already in checks it with them.
         self._trail_carry(player, (my_seq, rec, before.elevation_yards, to_yards(before.to_pin), check,
                                    (shared or unnamed, dropped)))
-        # Its moments for Shotcast Cloud's stream (a screen cycling between bays switches at a shot's
+        # Its moments for RoundLocker Cloud's stream (a screen cycling between bays switches at a shot's
         # end): hit at impact, at rest when GSPro's round file had it, else when its log does (a putt,
         # GSPro's classic look: waited for in the background); a replay's shot: neither, its time isn't
         # now. On the PC's clock, as the stream's segments are.

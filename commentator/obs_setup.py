@@ -1,5 +1,5 @@
 """Sets OBS up for the live stream (docs/tracking.md#live-stream), from the tray: downloads OBS's
-portable build into the Shotcast folder (its settings stay in there, apart from any other OBS),
+portable build into the RoundLocker folder (its settings stay in there, apart from any other OBS),
 writes its settings so its recording output is the HLS stream the booth mirrors, and then, with OBS
 running, adds a Game Capture of GSPro over obs-websocket.
 """
@@ -28,7 +28,8 @@ OBS_ZIP_URL = (f"https://github.com/obsproject/obs-studio/releases/download/{OBS
 OBS_ZIP_SHA256 = "3369a3ecd67b5669a8a08d77357f87cc786d1fba42fbbd1054d841a69f6271a7"
 OBS_ZIP_MB = 224
 FOLDER = "obs"
-NAME = "Shotcast"
+NAME = "RoundLocker"   # the profile and scene collection set up here
+OLD_NAME = "Shotcast"  # theirs before the rename (rename)
 SOURCE = "GSPro"
 GSPRO_WINDOW = "GSPro:UnityWndClass:GSpro.exe"   # title:class:exe; OBS matches the exe first
 GAME_SOUND = "Game sound"
@@ -90,18 +91,17 @@ def download(home: str | Path, url: str = OBS_ZIP_URL, sha256: str = OBS_ZIP_SHA
 
 def _ini(path: Path, values: dict[str, dict[str, object]]) -> None:
     """Set these keys in one of OBS's .ini files, keeping the rest. OBS writes Key=Value, with a BOM."""
-    ini = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
-    ini.optionxform = str   # OBS's keys are case-sensitive
-    if path.exists():
-        ini.read(path, encoding="utf-8-sig")
+    ini = _read_ini(path)
     for section, keys in values.items():
         if not ini.has_section(section):
             ini.add_section(section)
         for k, v in keys.items():
             ini.set(section, k, str(int(v)) if isinstance(v, bool) else str(v))
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8-sig", newline="\r\n") as f:
+    tmp = path.with_name(path.name + ".saving")   # (whole, then in its place: never left half-written)
+    with open(tmp, "w", encoding="utf-8-sig", newline="\r\n") as f:
         ini.write(f, space_around_delimiters=False)
+    os.replace(tmp, path)
 
 
 def video_encoder() -> tuple[str, str]:
@@ -114,9 +114,10 @@ def write_settings(home: str | Path, password: str, playlist: Path, port: int = 
                    encoder: tuple[str, str] | None = None) -> None:
     """OBS's settings for the stream, in its portable config folder. OBS mustn't be running: it writes
     its own over these when it exits."""
+    rename(home)   # (an earlier setup's, under the old name: kept, not made again)
     folder = obs_folder(home)
     (folder / "portable_mode.txt").touch()
-    (folder / "disable_updater.txt").touch()   # this copy is updated with Shotcast's setup
+    (folder / "disable_updater.txt").touch()   # this copy is updated with RoundLocker's setup
     cfg = folder / "config" / "obs-studio"
     _ini(cfg / "global.ini", {"General": {"LastVersion": LAST_VERSION}})
     _ini(cfg / "user.ini", {"Basic": {"Profile": NAME, "ProfileDir": NAME,
@@ -142,6 +143,130 @@ def write_settings(home: str | Path, password: str, playlist: Path, port: int = 
     ws.write_text(json.dumps({"first_load": False, "server_enabled": True, "server_port": port,
                               "alerts_enabled": False, "auth_required": True, "server_password": password},
                              indent=2), encoding="utf-8")
+
+
+def _read_ini(path: Path) -> configparser.ConfigParser:
+    """One of OBS's .ini files (empty if there's none). One that's there but can't be read raises, rather
+    than reading as empty (ConfigParser.read's way), so nothing's written over it or taken as done."""
+    ini = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
+    ini.optionxform = str   # OBS's keys are case-sensitive
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            ini.read_file(f)
+    except FileNotFoundError:
+        pass
+    return ini
+
+
+def rename(home: str | Path) -> bool:
+    """The profile and scene collection an earlier setup made under the old name, renamed to NAME with
+    whatever was changed in them kept; user.ini follows where it pointed at them. OBS mustn't be
+    running. Whether anything changed."""
+    cfg = obs_folder(home) / "config" / "obs-studio"
+    profiles, scenes = cfg / "basic" / "profiles", cfg / "basic" / "scenes"
+    changed = False
+    renamed: list[tuple[Path, Path]] = []   # (undone if a later step fails: OBS would make the old ones again)
+    rewritten: dict[Path, bytes] = {}   # (each file whose name inside was changed, as it was)
+    try:
+        if (profiles / OLD_NAME).is_dir() and not (profiles / NAME).exists():
+            os.rename(profiles / OLD_NAME, profiles / NAME)
+            renamed.append((profiles / OLD_NAME, profiles / NAME))
+            changed = True
+        ini = profiles / NAME / "basic.ini"
+        if ini.exists() and _read_ini(ini).get("General", "Name", fallback=None) == OLD_NAME:
+            rewritten[ini] = ini.read_bytes()
+            _ini(ini, {"General": {"Name": NAME}})
+            changed = True
+        for old in sorted(scenes.glob(OLD_NAME + ".json*")) if scenes.is_dir() else ():
+            new = scenes / (NAME + old.name[len(OLD_NAME):])
+            if new.exists():
+                continue
+            try:
+                data = json.loads(old.read_text(encoding="utf-8-sig"))
+            except OSError:
+                continue   # (it can't be read now: renamed with its name inside at the next start)
+            except ValueError:
+                data = None
+            if isinstance(data, dict) and data.get("name") == OLD_NAME:
+                data["name"] = NAME
+                rewritten[old] = old.read_bytes()
+                tmp = old.with_name(old.name + ".saving")
+                tmp.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp, old)
+            os.rename(old, new)
+            renamed.append((old, new))
+            changed = True
+        changed = _select(cfg, profiles, scenes) or changed
+    except (OSError, ValueError, configparser.Error):
+        back: set[Path] = set()
+        for old, new in reversed(renamed):
+            try:
+                os.rename(new, old)
+                back.add(old)
+            except OSError:
+                log.exception("Couldn't put OBS's %s back as %s", new, old)
+        for path, was in rewritten.items():
+            if path.parent == profiles / NAME and profiles / OLD_NAME in back:
+                path = profiles / OLD_NAME / path.name
+            try:
+                if path.exists():
+                    path.write_bytes(was)
+            except OSError:
+                log.exception("Couldn't put OBS's %s back as it was", path)
+        raise
+    return changed
+
+
+def _select(cfg: Path, profiles: Path, scenes: Path) -> bool:
+    """user.ini's choice of profile and scene collection, where it was the old name's, pointed at the
+    renamed ones: whether it changed."""
+    user = cfg / "user.ini"
+    if user.exists():
+        read = _read_ini(user)
+        basic = dict(read.items("Basic")) if read.has_section("Basic") else {}
+        # (Only where the old one's gone: with both there, the user's choice of the old one stands.)
+        there = {"Profile": (profiles / NAME, profiles / OLD_NAME), "ProfileDir": (profiles / NAME, profiles / OLD_NAME),
+                 "SceneCollection": (scenes / f"{NAME}.json", scenes / f"{OLD_NAME}.json"),
+                 "SceneCollectionFile": (scenes / f"{NAME}.json", scenes / f"{OLD_NAME}.json")}
+        fix = {k: NAME for k, (path, was) in there.items()
+               if basic.get(k) == OLD_NAME and path.exists() and not was.exists()}
+        if fix:
+            _ini(user, {"Basic": fix})
+            return True
+    return False
+
+
+def repoint(home: str | Path, old: Path, new: Path) -> bool:
+    """After the app's folder moved from `old` to `new`: each profile's paths into it (its stream
+    output, a recordings folder the user chose there) and the files the scene collections show from it (an image a user
+    keeps there) pointed into the new folder. A profile .ini this can't parse is left as it is (OBS
+    has its own ways with it). Whether anything changed."""
+    from .appdir import repoint as moved
+
+    changed = False
+    basic = obs_folder(home) / "config" / "obs-studio" / "basic"
+    for ini in (basic / "profiles").glob("*/basic.ini"):
+        try:
+            read = _read_ini(ini)
+        except (configparser.Error, ValueError) as e:
+            log.warning("Left OBS's %s as it is: it doesn't read as an .ini (%s)", ini, e)
+            continue
+        fix = {section: dict(edits) for section in read.sections()
+               if (edits := [(k, f) for k, v in read.items(section) if v and (f := moved(v, old, new)) != v])}
+        if fix:
+            _ini(ini, fix)
+            changed = True
+    for scenes in (basic / "scenes").glob("*.json*"):
+        try:
+            text = scenes.read_text(encoding="utf-8-sig")
+        except ValueError:
+            continue   # (not text: not OBS's)
+        if (fixed := moved(text, old, new)) != text:
+            tmp = scenes.with_name(scenes.name + ".saving")
+            tmp.write_text(fixed, encoding="utf-8")
+            os.replace(tmp, scenes)
+            changed = True
+    return changed
 
 
 def _even(n: float) -> int:

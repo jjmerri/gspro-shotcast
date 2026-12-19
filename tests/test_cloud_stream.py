@@ -1,4 +1,4 @@
-"""The live stream to Shotcast Cloud (cloud_stream.CloudStream) against a fake of the API's stream routes."""
+"""The live stream to RoundLocker Cloud (cloud_stream.CloudStream) against a fake of the API's stream routes."""
 import hashlib
 import json
 import os
@@ -35,11 +35,11 @@ class FakeStreams:
         self.calls.append((path, json.loads(json.dumps(body))))
         if self.unreachable:
             self.unreachable -= 1
-            raise cloud.Unreachable("couldn't reach Shotcast Cloud: down")
+            raise cloud.Unreachable("couldn't reach RoundLocker Cloud: down")
         answer = self._answer(path, body)
         if self.answer_lost:
             self.answer_lost -= 1
-            raise cloud.Unreachable("couldn't reach Shotcast Cloud: answer lost")
+            raise cloud.Unreachable("couldn't reach RoundLocker Cloud: answer lost")
         return answer
 
     def _answer(self, path, body):

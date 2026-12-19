@@ -1,5 +1,5 @@
 """A league week's recap: the parts of the app's recap (commentator/recap.py) that need no database,
-bucket, model or voice, shared with Shotcast Cloud so both tell a week the same way. The app imports
+bucket, model or voice, shared with RoundLocker Cloud so both tell a week the same way. The app imports
 them from here.
 
 `week_facts` reads a week off a Board (its rows, the standings it leaves, who didn't post); with each
@@ -7,7 +7,7 @@ team's net to par per hole added as facts["holes"] (team -> {hole: net}), `race`
 one tournament. `choose` picks the clips from each team's moments (team -> {key, moments, finish?},
 each moment {id, at, hole, what, level, bad, player}); `prompt` and `schema` ask a model for the
 lines, and `script` reads what it wrote. `turn_moments` asks for the shots a lead turned on
-(shotcast_scoring.highlights.turn_shot of a team's round).
+(roundlocker_scoring.highlights.turn_shot of a team's round).
 
 Names (teams, players, the course) go into the prompt as they are: a caller with untrusted ones
 cleans them first.
@@ -19,7 +19,7 @@ import json
 import re
 from typing import Any, Callable
 
-from shotcast_scoring.board import Board, place, place_points
+from roundlocker_scoring.board import Board, place, place_points
 
 RECAP_SECONDS = 180.0   # the whole recap, cards and clips (about three minutes: a highlights show segment)
 INTRO_SECONDS = 22.0    # what the intro and outro take, for picking how many clips fit

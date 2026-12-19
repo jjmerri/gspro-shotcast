@@ -4,13 +4,13 @@ How the booth stores rounds in `season.db`, for self-hosted and cloud mode alike
 inferred from timestamps and names each time it's read; this makes it a stored record with an ID,
 players with slot IDs and a change counter, and edits wait till the booth is done with a round. Self-hosted
 uses it for speed (stored totals, cached reels: `stats-longevity.md` steps 4 and 5); cloud mode
-uses the same record to upload rounds (shotcast-cloud `docs/architecture.html`, "Data design (rev 4)").
+uses the same record to upload rounds (roundlocker-cloud `docs/architecture.html`, "Data design (rev 4)").
 One model, one set of write paths, one importer.
 
 Nothing here changes what the stats page or the booth shows. Existing databases are migrated in
 place, and older app versions still open them.
 
-**Local first.** Shotcast Cloud may never ship, so the design comes in two layers:
+**Local first.** RoundLocker Cloud may never ship, so the design comes in two layers:
 
 - **The local layer** is worth having on its own: stored rounds, slots, the change counter, the
   migration, edits only on settled rounds, stored totals and cached reels. It ships in the app with no cloud code,
@@ -143,7 +143,7 @@ happens to opening drives adopted by `_adopt_opening_shots`, and to late gimmes.
     transaction.
   - The early return for a round quit before any hole was finished sets the record `abandoned` too.
     The shots it has are kept, as today.
-- **Shotcast restarted mid-round.** A crash, a Windows update reboot or the tray being closed
+- **RoundLocker restarted mid-round.** A crash, a Windows update reboot or the tray being closed
   stops the booth. There's no auto-restart, so it's whoever notices (a player, venue staff)
   relaunching it. It's rare.
   - Shots played while it's down are missed, as today. (The log backfill fills in details of
@@ -158,7 +158,7 @@ happens to opening drives adopted by `_adopt_opening_shots`, and to late gimmes.
     `in_progress` round with no row for `ROUND_SPAN_SECONDS`. Both are kept, never dropped. (Opening
     the file for maintenance, such as the stats page or a backfill, doesn't.)
   - A practice stretch that ends with no rows is dropped.
-  - Tested by stopping Shotcast mid-round on a sim and starting it again.
+  - Tested by stopping RoundLocker mid-round on a sim and starting it again.
 - **Duplicate names** stay refused for now. With slots, two "Mike"s could be allowed later without a
   data change; that's an engine change for another day.
 
@@ -263,7 +263,7 @@ excluded and a deleted round. Readers then switch to the stored grouping.
 3-year copy. If it takes more than about 10 s, it runs per session in the background instead, with
 readers using the function until `meta` says it's done.
 
-## The cloud layer *(only if Shotcast Cloud ships)*
+## The cloud layer *(only if RoundLocker Cloud ships)*
 
 Everything from here to "Indexes" is the cloud layer. It's added by its own migration, after the
 local layer has shipped, and only if the cloud goes ahead. It adds:
@@ -493,7 +493,7 @@ The `EXPLAIN QUERY PLAN` test from step 1 covers the triggers' lookups as well.
 Steps 1 to 5 are the local layer. They need nothing from the cloud and ship on their own.
 
 6. *(cloud layer, only if it ships)* Its migration, the outbox, uploader, ownership guard, feed
-   records and eviction, with the shotcast-cloud pilot.
+   records and eviction, with the roundlocker-cloud pilot.
 
 ## Open questions
 

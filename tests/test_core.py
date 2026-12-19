@@ -8369,7 +8369,7 @@ def test_a_full_shots_concession_after_gspros_round_file_made_it_a_putt_is_store
 
 
 async def test_a_shots_hit_and_rest_go_to_the_live_streams_by_the_pcs_clock(tmp_path, monkeypatch):
-    # (Shotcast Cloud's stream marks them, for screens that cycle between bays at a shot's end)
+    # (RoundLocker Cloud's stream marks them, for screens that cycle between bays at a shot's end)
     import dataclasses
     from types import SimpleNamespace
     from commentator.models import Shot, ShotEvent

@@ -324,12 +324,12 @@ publish:
   # region: us-east-1
   # delay_seconds: 180                   # it publishes once the sign-off has aired; this is the backup
   # recaps: true                         # a narrated recap of each final league week (docs/tracking.md)
-  # site_name: Shotcast                  # the page's title and header
+  # site_name: RoundLocker                  # the page's title and header
   # more_tab: More                       # the tab for Schedule, Broadcasts and Booth
   # distance_unit: yd                    # the page's distances for everyone: yd (yards) or m (meters)
   # speed_unit: mph                      # ...and its speeds: mph or kmh
   # season_start: "10-01"                # the league's season starts each Oct 1: Records gets This season
-  # theme:                               # the page's colours, as hex; any left out keep Shotcast's own
+  # theme:                               # the page's colours, as hex; any left out keep RoundLocker's own
   #   background: "#3B7C5E"
   #   panel: "#326D53"                   # the header, cards and tables
   #   border: "#75A68C"
@@ -338,7 +338,7 @@ publish:
   #   accent: "#FFD21F"                  # the selected tab, links, buttons and chart lines
   #   highlight: "#285941"               # a selected or hovered row; empty: mixed from the others
 
-# "Create a problem report" in the tray can send its zip to whoever supports Shotcast and give you
+# "Create a problem report" in the tray can send its zip to whoever supports RoundLocker and give you
 # a code to pass on. Set upload_url to "" to only save it (DEPLOY.md#problem-report-drop).
 # report:
 #   upload_url: ""
@@ -353,9 +353,9 @@ live:
   # idle_minutes: 20           # stop it after this long with no shots (the round's next shot restarts it); 0: never
   # keep_days: 7               # keep each stream this long for the page's Round replays tab; 0: keep nothing
   # local_keep_days: 7         # keep each stream on this PC too, one .ts per stream; 0: not kept here
-  # local_dir: recordings      # where, in the Shotcast folder unless a full path
+  # local_dir: recordings      # where, in the RoundLocker folder unless a full path
   # launch_obs: true           # start OBS minimized when the booth starts, if it isn't running
-  # dir: live                  # where OBS writes the stream, in the Shotcast folder
+  # dir: live                  # where OBS writes the stream, in the RoundLocker folder
   # playlist: stream.m3u8
   # obs_host: localhost        # OBS's WebSocket server
   # obs_port: 4455

@@ -14,7 +14,7 @@ import httpx
 log = logging.getLogger(__name__)
 
 _BASE = "https://site.api.espn.com/apis/site/v2/sports"
-_UA = "gspro-shotcast/1.0 (booth scores reader)"
+_UA = "roundlocker/1.0 (booth scores reader)"
 TOURS = {"pga": "PGA Tour", "lpga": "LPGA Tour", "eur": "DP World Tour", "champions-tour": "PGA Tour Champions"}
 LEAGUES = {"nhl": "hockey/nhl", "nba": "basketball/nba", "mlb": "baseball/mlb", "nfl": "football/nfl",
            "wnba": "basketball/wnba", "mls": "soccer/usa.1"}

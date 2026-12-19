@@ -1,5 +1,5 @@
-"""A paired booth's leagues from Shotcast Cloud: each league's setup and pack, kept in the profile
-(shotcast-cloud's docs/dev/league-cloud.md, A1; the calls are in its device-api.md).
+"""A paired booth's leagues from RoundLocker Cloud: each league's setup and pack, kept in the profile
+(roundlocker-cloud's docs/dev/league-cloud.md, A1; the calls are in its device-api.md).
 
 The cloud is the authority on a league, and the PC keeps no league file of its own. So a paired
 booth asks `GET /api/sync` what its tenant's leagues are, and, with league play, fetches each active
@@ -30,7 +30,7 @@ A failure there keeps the last good copy and doesn't stop the leagues'.
 `asked`) are kept in setups.json too (`hint_hows`), for the uploader: it sends `unanswered` only to
 a server that listed it (cloud_league.hint). A failed sync keeps the last word.
 
-**A league's seasons part** (its earlier seasons, for the booth's league history; shotcast-cloud's
+**A league's seasons part** (its earlier seasons, for the booth's league history; roundlocker-cloud's
 docs/dev/league-seasons.md, A4), with league play and the Booth: fetched when the sync's
 `seasons_generation` moves (`GET /api/devices/leagues/{id}/seasons`, with its ETag), kept as
 `<id>.seasons.json` and noted in the league's entry (`seasons`: {generation, etag, checked}). It isn't
@@ -107,7 +107,7 @@ class Bad(ValueError):
 class Throttled(Exception):
     def __init__(self, wait: float) -> None:
         self.wait = wait
-        super().__init__(f"Shotcast Cloud: this PC's league allowance is spent; asking again in {int(wait)}s")
+        super().__init__(f"RoundLocker Cloud: this PC's league allowance is spent; asking again in {int(wait)}s")
 
 
 def folder_for(logs: str | Path) -> Path:
@@ -527,7 +527,7 @@ def _sync(cl: Any, folder: Path, asked: set[str], now: Callable[[], float], hold
     try:
         r = _get(cl, SYNC_PATH)
         if r.status_code != 200:
-            raise CloudError(f"Shotcast Cloud didn't say what this PC's leagues are (HTTP {r.status_code}: "
+            raise CloudError(f"RoundLocker Cloud didn't say what this PC's leagues are (HTTP {r.status_code}: "
                              f"{_message(r)})")
         answer = _json(r, "the sync answer")
         play, listed = check_sync(answer)
@@ -546,7 +546,7 @@ def _sync(cl: Any, folder: Path, asked: set[str], now: Callable[[], float], hold
                 raise
             except (Bad, CloudError, Throttled) as e:   # (that league's copies kept; the others go on)
                 done.failed.append(league)
-                log.warning("Shotcast Cloud: league %s not brought up to date (what's kept stays): %s", league, e)
+                log.warning("RoundLocker Cloud: league %s not brought up to date (what's kept stays): %s", league, e)
         _settings(cl, folder.parent, answer.get("settings_revision"), done)
     finally:
         if leagues or folder.exists():   # (no folder made for none)
@@ -567,11 +567,11 @@ def _settings(cl: Any, logs: Path, revision: Any, done: Done) -> None:
     except (NotPaired, PairingChanged, TooOld, Unreachable):
         raise
     except Throttled as e:   # (the settings route's own 429: not the leagues')
-        done.settings_failed = f"Shotcast Cloud: this PC's settings allowance is spent; asking again in {int(e.wait)}s"
+        done.settings_failed = f"RoundLocker Cloud: this PC's settings allowance is spent; asking again in {int(e.wait)}s"
         log.warning("%s", done.settings_failed)
     except (Bad, cloud_settings.Bad, CloudError, OSError) as e:
         done.settings_failed = str(e)
-        log.warning("Shotcast Cloud: the booth settings not brought up to date (the last good copy stays): %s", e)
+        log.warning("RoundLocker Cloud: the booth settings not brought up to date (the last good copy stays): %s", e)
 
 
 def _settings_alone(cl: Any, logs: Path, done: Done) -> None:
@@ -583,7 +583,7 @@ def _settings_alone(cl: Any, logs: Path, done: Done) -> None:
         if r.status_code == 200 and isinstance(got := _json(r, "the sync answer"), dict):
             _settings(cl, logs, got.get("settings_revision"), done)
     except (Bad, CloudError, Throttled) as e:   # (the leagues' own failure is the one raised)
-        log.warning("Shotcast Cloud: the booth settings not brought up to date: %s", e)
+        log.warning("RoundLocker Cloud: the booth settings not brought up to date: %s", e)
 
 
 def _newest(entry: dict[str, Any]) -> int:
@@ -694,7 +694,7 @@ def _league_calls(cl: Any, folder: Path, bound: list, leagues: dict[str, dict[st
     match = [s for s in (entry, entry.get("next")) if isinstance(s, dict) and s.get("revision") == pack["revision"]
              and isinstance(s.get("setup"), dict)]
     if not match:
-        log.info("Shotcast Cloud: league %s's pack (setup revision %s) matches no setup kept here; not kept",
+        log.info("RoundLocker Cloud: league %s's pack (setup revision %s) matches no setup kept here; not kept",
                  league, pack["revision"])
         return
     _write(pack_path(folder, league), pack)   # (before the setups that pair it)
@@ -752,7 +752,7 @@ def _seasons_call(cl: Any, folder: Path, bound: list, leagues: dict[str, dict[st
         raise CloudError(f"its seasons part wasn't given (HTTP {r.status_code}: {_message(r)})")
     got = _json(r, "the seasons part")
     if isinstance(got, dict) and got.get("v") != SEASONS_FORMAT:   # (a newer format: what's held stays)
-        log.info("Shotcast Cloud: league %s's seasons part is of format %r, which this PC doesn't read; left",
+        log.info("RoundLocker Cloud: league %s's seasons part is of format %r, which this PC doesn't read; left",
                  league, got.get("v"))
         return
     part = check_seasons(got, league)
@@ -850,13 +850,13 @@ class Syncs:
                 raise cloud.Unreachable("the league sync took too long") from None
             self.said.clear()
             if done.held:
-                self._say("held", f"Shotcast Cloud: this PC's league {held_text(done.held)} is spent; asking "
+                self._say("held", f"RoundLocker Cloud: this PC's league {held_text(done.held)} is spent; asking "
                                   f"again in {int(max(done.held.values()))}s")
             if done.settings is not None:
-                log.info("Shotcast Cloud: booth settings revision %d kept (%s); the booth takes them up between "
+                log.info("RoundLocker Cloud: booth settings revision %d kept (%s); the booth takes them up between "
                          "rounds", done.settings, why)
             if done.setups or done.packs or done.seasons or done.dropped:
-                log.info("Shotcast Cloud: leagues brought up to date (%s): %d setup(s), %d pack(s) and %d seasons "
+                log.info("RoundLocker Cloud: leagues brought up to date (%s): %d setup(s), %d pack(s) and %d seasons "
                          "part(s) fetched, %d forgotten; %d league(s) ready", why, len(done.setups), len(done.packs),
                          len(done.seasons), len(done.dropped), done.pairs)
         except asyncio.CancelledError:
@@ -866,12 +866,12 @@ class Syncs:
             self._say("throttled", str(e))
         except (cloud.NotPaired, cloud.PairingChanged, cloud.TooOld) as e:
             self.stopped = True
-            log.warning("Shotcast Cloud: leagues no longer brought up to date: %s", e)
+            log.warning("RoundLocker Cloud: leagues no longer brought up to date: %s", e)
         except cloud.Unreachable as e:
-            self._say("offline", f"Shotcast Cloud: leagues not brought up to date (the booth goes on with what "
+            self._say("offline", f"RoundLocker Cloud: leagues not brought up to date (the booth goes on with what "
                                  f"it has): {e}")
         except Exception as e:   # noqa: BLE001 - a refusal, a busy lock, an odd answer: what's kept stays
-            self._say(type(e).__name__, f"Shotcast Cloud: leagues not brought up to date (what's kept stays): {e}")
+            self._say(type(e).__name__, f"RoundLocker Cloud: leagues not brought up to date (what's kept stays): {e}")
 
 
 def start(cfg: Any) -> Syncs | None:
@@ -887,7 +887,7 @@ def start(cfg: Any) -> Syncs | None:
     def pass_() -> Any:
         cl = cloud.Cloud(cloud.store(), expect=bound)
         if cl.identity != identity:
-            raise cloud.PairingChanged("this PC's Shotcast Cloud pairing changed; restart Shotcast to use it")
+            raise cloud.PairingChanged("this PC's RoundLocker Cloud pairing changed; restart RoundLocker to use it")
         return cl
 
     syncs = Syncs(prof.logs, pass_)
