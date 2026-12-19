@@ -455,6 +455,7 @@ def _round_facts(db: sqlite3.Connection) -> dict[str, Any]:
     from . import hole_replay
     tees = hole_replay.round_tees(db)
     who: dict[int, set] = {}
+    first: dict[tuple[int, str], float] = {}
     lengths: dict[tuple[int, str], dict[int, Counter]] = {}
     started: dict[int, float] = {}
     kept: dict[tuple, float | None] = {}
@@ -465,6 +466,9 @@ def _round_facts(db: sqlite3.Connection) -> dict[str, Any]:
     for night in N.per_night(db, "round_facts", lambda ns: _collect_round_facts(db, ns), memo=False).values():
         for rnd, names in night["who"]:
             who.setdefault(rnd, set()).update(names)
+        for rnd, player, ts in night["first"]:
+            if (rnd, player) not in first or ts < first[(rnd, player)]:
+                first[(rnd, player)] = ts
         for rnd, player, hole, yards, n in night["lengths"]:
             lengths.setdefault((rnd, player), {}).setdefault(hole, Counter())[yards] += n
         for rnd, ts in night["started"]:
@@ -479,26 +483,30 @@ def _round_facts(db: sqlite3.Connection) -> dict[str, Any]:
             hole_putts[(rnd, player, hole)] += n
         for rnd, player, hole, sid, number, gimme in night["team_putts"]:
             team_putts.setdefault((rnd, hole), {})[sid] = (player, number, gimme)
-    return {"of_row": of_row, "end_of": end_of, "who": who, "tees": tees, "course_lengths": _course_lengths(db),
+    return {"of_row": of_row, "end_of": end_of, "who": who, "first": first, "tees": tees, "course_lengths": _course_lengths(db),
             "lengths": lengths, "started": started, "kept": kept, "left": left, "mulligans": mulligans,
             "hole_putts": hole_putts, "team_putts": team_putts, "sides": Counter(of_row.values())}
 
 
 def _collect_round_facts(db: sqlite3.Connection, ns: "N.Nights") -> dict[str, dict[str, list]]:
     """Per night, what _round_facts reads from its shots, per round (a round resumed after midnight
-    has some on each night): who played, hole lengths read, the first shot, longest drives, mulligans,
+    has some on each night): who played and each one's first shot, hole lengths read, the round's first shot, longest drives, mulligans,
     putts per hole (a one-ball team's strokes from the green too)."""
     of_shot = shot_rounds(db)
-    parts: dict[str, dict[str, dict]] = {d: {k: {} for k in ("who", "lengths", "started", "kept", "mulligans",
+    parts: dict[str, dict[str, dict]] = {d: {k: {} for k in ("who", "first", "lengths", "started", "kept", "mulligans",
                                                              "hole_putts")} | {"left": set(), "team_putts": set()}
              for d in ns.dates}
 
     def night(ses: int) -> dict[str, Any]:
         return parts[ns.date[ses]]
-    for sid, ses, player in db.execute("SELECT id, session_id, player FROM shots WHERE player IS NOT NULL"
-                                       " AND player != 'unknown'" + ns.where):
+    for sid, ses, player, ts in db.execute("SELECT id, session_id, player, ts FROM shots WHERE player IS NOT NULL"
+                                           " AND player != 'unknown'" + ns.where):
         if (rnd := of_shot.get(sid)) is not None:
             night(ses)["who"].setdefault(rnd, set()).add(player)
+            # each player's first shot of the round: the order they teed off, for the round page
+            got = night(ses)["first"]
+            if (rnd, player) not in got or ts < got[(rnd, player)]:
+                got[(rnd, player)] = ts
     # Each player's hole lengths from their tees, as GSPro's hole label read with their shots gave them
     # (the most read, past a misread): a side's distance when every hole on its card has one.
     for sid, ses, player, hole in db.execute("SELECT id, session_id, player, hole FROM shots WHERE hole LIKE"
@@ -550,6 +558,7 @@ def _collect_round_facts(db: sqlite3.Connection, ns: "N.Nights") -> dict[str, di
         if (rnd := late.get(sid)) is not None and (m := _HOLE.match(hole or "")):
             night(ses)["team_putts"].add((rnd, player or "", int(m.group(1)), sid, number, outcome == "gimme"))
     return {d: {"who": [(rnd, sorted(names)) for rnd, names in p["who"].items()],
+                "first": [(*k, ts) for k, ts in p["first"].items()],
                 "lengths": [(*k, n) for k, n in p["lengths"].items()],
                 "started": list(p["started"].items()),
                 "kept": [(*k, d_) for k, d_ in p["kept"].items()],
@@ -575,7 +584,8 @@ def rounds(db: sqlite3.Connection, context: str | None = None,
     out = []
     gimmes = round_gimmes(db) if gimmes is None else gimmes
     f = reuse(db, ("round_facts",), lambda: _round_facts(db))
-    of_row, end_of, who, tees, course_lengths = f["of_row"], f["end_of"], f["who"], f["tees"], f["course_lengths"]
+    of_row, end_of, who, first, tees, course_lengths = (f["of_row"], f["end_of"], f["who"], f["first"], f["tees"],
+                                                        f["course_lengths"])
     lengths, started, kept, left, mulligans = f["lengths"], f["started"], f["kept"], f["left"], f["mulligans"]
     hole_putts, team_putts, sides = f["hole_putts"], f["team_putts"], f["sides"]
     for r in db.execute("SELECT * FROM rounds WHERE 1=1" + _ctx(context) + " ORDER BY ended_at DESC, id DESC"):
@@ -635,6 +645,9 @@ def rounds(db: sqlite3.Connection, context: str | None = None,
             "tee_yards": tee_yards, "course_yards": course_yards, "course_holes": course_holes,
             # this side's players' mulligans (a team side's players aren't always on record: its own)
             "mulligans": {p: mulligans.get(rnd, Counter())[p] for p in played_by or [r["side"]] if p},
+            # when this side hit its first shot of the round (its players' earliest, or its own GSPro
+            # profile's: a team's shared one): the order they teed off
+            "teed": min((first[(rnd, p)] for p in {*(played_by or []), r["side"]} if (rnd, p) in first), default=None),
         })
     return out
 

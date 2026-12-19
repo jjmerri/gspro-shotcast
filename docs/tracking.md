@@ -304,8 +304,10 @@ Distances show in yards or meters (`publish.distance_unit`: `yd` or `m`) and spe
   distances match, the tee box the tee shot's yardage matches), else the pin is estimated from those
   distances; a one-player round of nine
   holes or more gets a summary: score per nine, fairways, greens and putts against the player's
-  season, strokes gained by category, best and worst shot, best and worst hole; **Share card**
-  saves the card as an image, or opens the phone's share sheet; **What the booth said** opens that night's
+  season, strokes gained by category, best and worst shot, best and worst hole; a round with more
+  than one side shows every side's row on its scorecard, in the order they teed off, the one shown
+  highlighted; **Share card** saves the card as an image, or opens the phone's share sheet (with more
+  than one side, it first asks who's on the card: everyone, or the sides ticked); **What the booth said** opens that night's
   broadcast), **Courses** (each hole's scoring average, hardest and easiest, best nine, the rounds played
   there).
 - **Records**: records, aces, eagles, hole-outs, birdie streaks, bounce-backs, blow-ups, and

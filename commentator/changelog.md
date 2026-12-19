@@ -4,6 +4,12 @@
 page: each release's heading is the version it ships in, newest first. "Stats page" items show on the
 stats page and in the app; "Booth" items only in the app. Plain words, one line each, for the players. -->
 
+## 0.1.204
+
+### Stats page
+- A round's scorecard shows everyone in it, in the order they teed off, with the player you opened highlighted. Tap another row to see their round.
+- Share card on a round with more than one player asks who goes on the card: everyone (the default) or the players you tick. The card shows each one's score and row on the card, with the highlighted player's numbers.
+
 ## 0.1.203
 
 ### Stats page
