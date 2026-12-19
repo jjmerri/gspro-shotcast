@@ -38,7 +38,8 @@ from commentator.speech import SpeechQueue  # noqa: E402
 from commentator.store import Store  # noqa: E402
 from commentator.tts.console_tts import ConsoleTTS  # noqa: E402
 
-HOLE = re.compile(r"Hole (\d+), par (\d+), (\d+) yards")
+# (A session's first hole is sometimes stored without its length.)
+HOLE = re.compile(r"Hole (\d+), par (\d+)(?:, (\d+) yards)?")
 
 
 def load_round(db: str, session: int, player: str, partner: str | None = None) -> list[dict]:
@@ -106,7 +107,7 @@ def build_events(rows: list[dict], partner: str | None = None) -> list[tuple[str
                     course=r["course"], par=par, hole_number=number, others=others)), None))
         strokes = r["shot_number"] or strokes + 1
         m = HOLE.match(hole)
-        base = dict(course=r["course"], par=par, hole_number=int(m.group(1)), hole_length=f"{m.group(3)} yards")
+        base = dict(course=r["course"], par=par, hole_number=int(m.group(1)), hole_length=m.group(3) and f"{m.group(3)} yards")
         pre = Hud(player_text=player, shot_number=strokes, to_pin=r["to_pin"], score_to_par=_fmt(score),
                   lie=r["lie_before"], elevation_yards=r["elevation_yards"], slope_updown=r["slope_updown"],
                   slope_side=r["slope_side"], slope_side_degrees=r["slope_side_degrees"], club=r["club"], **base)
