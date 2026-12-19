@@ -377,30 +377,32 @@ def test_render_retries_a_bad_take_then_build_packs_only_whole_items(tmp_path, m
     (work / "STOP").unlink()
 
     out = build.build(work, tmp_path / "out", "en-test", 1, thin=2)
-    assert out["zips"] == ["en-test-putt.zip", "en-test-shot.zip"] and out["items"] == 2
+    assert out["zip"] == "en-test.zip" and out["types"] == ["putt", "shot"] and out["items"] == 2
     assert out["thin"] == {"putt/long/birdie/holed": 1, "shot/tee/penalty": 1} and out["stale"] == []
     assert "putt/long/birdie/lip_out" in out["missing"] and not any(m.startswith("flight/") for m in out["missing"])
     import zipfile
-    with zipfile.ZipFile(tmp_path / "out" / "en-test-shot.zip") as z:
+    with zipfile.ZipFile(tmp_path / "out" / "en-test.zip") as z:
         man = json.loads(z.read("manifest.json"))
-        item = man["cells"]["shot/tee/penalty"]["items"][0]
+        assert man["pack"] == "en-test" and man["version"] == 1
+        item = man["types"]["shot"]["cells"]["shot/tee/penalty"]["items"][0]
         assert [line["text"] for line in item] == ["Gone.", "Big miss."]
         audio, rate = sf.read(io_bytes(z.read(item[0]["audio"])))
     assert rate == sr and np.max(np.abs(audio)) <= 0.95
     putt = work / "text" / f"{PUTT.file}.json"
     putt.write_text(json.dumps({**json.loads(putt.read_text()), "digest": "old-brief"}))
-    out = build.build(work, tmp_path / "out", "en-test", 1, thin=2)
-    assert out["stale"] == [PUTT.file] and out["zips"] == ["en-test-shot.zip"]
-    assert not (tmp_path / "out" / "en-test-putt.zip").exists()
+    out = build.build(work, tmp_path / "out", "en-test", 2, thin=2)
+    assert out["stale"] == [PUTT.file] and out["types"] == ["shot"]
     for f in (work / "audio").rglob("*.json"):
         f.unlink()
-    with pytest.raises(SystemExit):  # nothing rendered must not wipe the built zips
-        build.build(work, tmp_path / "out", "en-test", 1)
+    with pytest.raises(SystemExit):  # nothing rendered must not wipe the built zip
+        build.build(work, tmp_path / "out", "en-test", 3)
     for f in (work / "text").glob("*.json"):
         f.unlink()
     with pytest.raises(SystemExit):  # nor must a missing text tree
-        build.build(work, tmp_path / "out", "en-test", 1)
-    assert (tmp_path / "out" / "en-test-shot.zip").exists()
+        build.build(work, tmp_path / "out", "en-test", 3)
+    with zipfile.ZipFile(tmp_path / "out" / "en-test.zip") as z:
+        assert json.loads(z.read("manifest.json"))["version"] == 2
+    assert [p.name for p in (tmp_path / "out").iterdir()] == ["en-test.zip"]
 
 
 def io_bytes(data: bytes):

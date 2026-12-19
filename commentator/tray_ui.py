@@ -505,7 +505,8 @@ CONFIG_FIELDS: list[tuple[str, str, tuple[str, ...], str, str]] = [
      "best: every line written live. cheaper: flight calls, results, wraps and asides from the pack. "
      "cheapest: every line from the pack, no AI calls. custom: the types below."),
     ("Booth", "Pack", ("canned", "pack"), "choice:broadcast|roast|adult",
-     "The pack's personality: broadcast, a roast, or adult (strong language)."),
+     "The pack's personality: broadcast, a roast, or adult (strong language). Downloaded (about "
+     "500 MB) once canned lines are on; until it's in, those lines are written live."),
     ("Booth", "Pack voices", ("canned", "voice"), "choice:pack|live",
      "pack: its own recorded voices, free, but never saying a name or a distance. live: the booth's "
      "voices, saying the names and distances (paid per line like any other)."),

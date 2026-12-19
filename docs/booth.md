@@ -306,7 +306,10 @@ rough, a bogey with a par five next) and doesn't repeat it until most of that mo
   line types listed in `canned.custom`: `flight`, `reactions`, `preshot`, `shot`, `segment`,
   `opener`, `closer`, `banter`.
 - **Packs:** `broadcast`, `roast` or `adult` (an adults-only booth: swearing welcome). A pack is one
-  zip per line type, `packs/en-<pack>-<type>.zip`; a line type whose zip is missing stays live.
+  zip, `packs/en-<pack>.zip` (about 500 MB), which the tray downloads once canned lines are on (and
+  again when a newer version is published), showing its progress in the tray tooltip; until it's in,
+  its line types stay live (with `cheapest` and no model key, the booth is quiet till then). A stopped download carries on
+  where it left off.
   Packs are English only: with another `commentary.language`, every line stays live.
 - **Voices:** `voice: pack` plays the pack's own recordings, which cost nothing but never say a name,
   a club or a distance ("the player", "that putt"). `voice: live` has the booth's voices (`tts`) read

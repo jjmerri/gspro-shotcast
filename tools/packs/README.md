@@ -12,7 +12,8 @@ text form, but the voiced form is said without them.
 | `write_text.py` | Writes `WORK/text/<cell>.json`, checked items per cell (`matrix.target`), resumable |
 | `copilot_llm.py` | Sends writer requests through the Copilot CLI (default) or Claude Code instead of an API key |
 | `render.py` | Voices every line with Chatterbox and checks it with Whisper; resumable, stops on a `STOP` file |
-| `build.py` | Normalises loudness, encodes Opus and zips one pack per line type with a manifest |
+| `build.py` | Normalises loudness, encodes Opus and zips the pack (every line type) with a manifest |
+| `publish.py` | Puts built packs on the `packs` release, where the app downloads them |
 
 ## 1. Write the text (Mac)
 
@@ -43,7 +44,20 @@ failed lines another set of takes. Use `--whisper-device cpu` if four workers ru
 ## 3. Build the downloads
 
 ```bat
-python build.py C:\ShotcastTools\packs\en-roast C:\ShotcastTools\packs\out --pack en-roast
+python build.py C:\ShotcastTools\packs\en-roast C:\ShotcastTools\packs\out --pack en-roast --version 2
 ```
 
-Writes `en-roast-<kind>.zip` for each line type and lists cells that ended up with fewer than 30 items.
+Writes `en-roast.zip` (every line type, about 500 MB) and lists cells that ended up with fewer than 30
+items. Give each build a higher `--version` than the one published: that's what makes apps download it again.
+
+## 4. Publish (Mac)
+
+```sh
+python tools/packs/publish.py OUT/en-broadcast.zip OUT/en-roast.zip OUT/en-adult.zip            # shows the plan
+python tools/packs/publish.py OUT/en-broadcast.zip OUT/en-roast.zip OUT/en-adult.zip --upload   # publishes
+```
+
+Uploads each pack as `<pack>-v<version>.zip` to the `packs` release (made, never as the latest release, if
+it isn't there), then replaces its `packs.json` index, then deletes the pack's older file. The tray downloads
+the chosen pack when canned lines are on and it's missing or older than the one published (on start, on
+Settings saved and every six hours), resuming a stopped download and checking its SHA-256.

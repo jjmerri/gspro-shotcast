@@ -1,8 +1,9 @@
 """Canned lines: pre-written, pre-voiced commentary from a downloaded pack, in place of the model (and the voice).
 
-A pack is one zip per line type, `packs/en-<persona>-<type>.zip` in the home folder (canned.dir) (tools/packs/build.py makes them),
-holding manifest.json and audio/*.ogg. The manifest has cells, one per scenario (`shot/tee/fairway`,
-`putt/short/par/holed`), each a list of items; an item is one line, or a short exchange, each line with its
+A pack is one zip per personality, `packs/en-<persona>.zip` in the home folder (canned.dir), which the
+tray downloads (commentator/pack_download.py; tools/packs/build.py makes them). It holds manifest.json and
+audio/*.ogg; the manifest has the pack's name and version and, per line type, its cells, one per scenario
+(`shot/tee/fairway`, `putt/short/par/holed`), each a list of items; an item is one line, or a short exchange, each line with its
 speaker, the text shown (which may hold `{name}`, `{feet}` or `{course}`), the words voiced (never those) and
 its clip. The booth names the cell for the moment; this picks an item it hasn't aired lately. The booth plays
 the clips (canned.voice "pack") or voices the filled-in words itself ("live").
@@ -66,7 +67,7 @@ class Packs:
 
     @contextmanager
     def batch(self) -> Iterator[None]:
-        """Picks inside share one open pack per type (a setup's two dozen branches), closed after."""
+        """Picks inside share one open pack (a setup's two dozen branches), closed after."""
         if getattr(self._open, "zips", None) is not None:
             yield
             return
@@ -79,47 +80,43 @@ class Packs:
                 z.close()
 
     @contextmanager
-    def _archive(self, ptype: str) -> Iterator[zipfile.ZipFile]:
+    def _archive(self) -> Iterator[zipfile.ZipFile]:
         zips = getattr(self._open, "zips", None)
         if zips is None:
-            with zipfile.ZipFile(self._zip(ptype)) as z:
+            with zipfile.ZipFile(self.zip) as z:
                 yield z
             return
-        if ptype not in zips:
-            zips[ptype] = zipfile.ZipFile(self._zip(ptype))
-        yield zips[ptype]
+        if "pack" not in zips:
+            zips["pack"] = zipfile.ZipFile(self.zip)
+        yield zips["pack"]
 
     def on(self, kind: str) -> bool:
-        """This kind comes from the pack: the user has it canned and its pack is installed. Packs are English
-        only, so another language stays live, as does a kind whose pack is missing. A canned kind never
-        calls the model; a moment its pack has no line for goes quiet."""
+        """This kind comes from the pack: the user has it canned and its pack is installed (with every line
+        type behind the kind). Packs are English only, so another language stays live, as does a kind
+        whose pack isn't in yet. A canned kind never calls the model; a moment its pack has no line for
+        goes quiet."""
         return (self.language == "en" and kind in self.cfg.kinds()
-                and all(self._zip(t).is_file() for t in PACK_TYPES[kind]))
+                and all(self._manifest(t) is not None for t in PACK_TYPES[kind]))
 
-    def _zip(self, ptype: str) -> Path:
-        return self.dir / f"en-{self.cfg.pack}-{ptype}.zip"
+    @property
+    def zip(self) -> Path:
+        return self.dir / pack_file(self.cfg.pack)
 
     def _manifest(self, ptype: str) -> dict | None:
-        path = self._zip(ptype)
+        """The pack's cells of line type `ptype` (with the pack's name and version), None if it hasn't any."""
+        path = self.zip
         try:
             mtime = path.stat().st_mtime
         except OSError:
             return None
-        got = self._manifests.get(ptype)
-        if got and got[0] == mtime:
-            return got[1]
-        try:
-            with zipfile.ZipFile(path) as z:
-                man = json.loads(z.read("manifest.json"))
-            cells = man.get("cells") if isinstance(man, dict) else None
-            if not isinstance(cells, dict) or not all(
-                    isinstance(v, dict) and isinstance(v.get("items", []), list) for v in cells.values()):
-                raise ValueError("not a pack manifest (no cells of items)")
-        except (OSError, ValueError, KeyError, RuntimeError, EOFError, zipfile.BadZipFile) as e:
-            log.warning("canned pack %s unreadable: %s", path.name, e)
-            man = None
-        self._manifests[ptype] = (mtime, man)
-        return man
+        got = self._manifests.get(path.name)
+        if not (got and got[0] == mtime):
+            got = (mtime, read_manifest(path))
+            self._manifests[path.name] = got
+        man = got[1]
+        if man is None or ptype not in man["types"]:
+            return None
+        return {"pack": man.get("pack"), "version": man.get("version"), "cells": man["types"][ptype]["cells"]}
 
     def has(self, cell: str) -> bool:
         """The pack has an item for `cell` that plays whatever the shot's finish (no "needs")."""
@@ -239,7 +236,7 @@ class Packs:
         import soundfile as sf
 
         out = []
-        with self._archive(ptype) as z:
+        with self._archive() as z:
             for x in item:
                 samples, rate = sf.read(io.BytesIO(z.read(x["audio"])), dtype="float32")
                 if samples.ndim > 1:
@@ -251,6 +248,27 @@ class Packs:
                 line._clip._pack = True   # (free to air: not the voice's, in the audio tally)
                 out.append((line, line._clip))
         return out
+
+
+def pack_file(persona: str) -> str:
+    return f"en-{persona}.zip"
+
+
+def read_manifest(path: Path) -> dict | None:
+    """A pack zip's manifest, checked to have line types of cells of items; None (logged) if it can't be read."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            man = json.loads(z.read("manifest.json"))
+        types = man.get("types") if isinstance(man, dict) else None
+        if not isinstance(types, dict) or not all(
+                isinstance(t, dict) and isinstance(t.get("cells"), dict)
+                and all(isinstance(v, dict) and isinstance(v.get("items", []), list) for v in t["cells"].values())
+                for t in types.values()):
+            raise ValueError("not a pack manifest (no line types of cells of items)")
+        return man
+    except (OSError, ValueError, KeyError, RuntimeError, EOFError, zipfile.BadZipFile) as e:
+        log.warning("canned pack %s unreadable: %s", Path(path).name, e)
+        return None
 
 
 def _whole(item) -> bool:

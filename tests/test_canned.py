@@ -25,23 +25,32 @@ def _clip() -> bytes:
 
 
 def make_pack(root, ptype: str, cells: dict[str, list[list[tuple]]], pack: str = "broadcast"):
-    """A pack zip for `ptype`: each cell's items are lists of (speaker, text, voiced[, needs])."""
+    """Add line type `ptype` to the pack's zip (made if it isn't there): each cell's items are lists of
+    (speaker, text, voiced[, needs])."""
     root.mkdir(parents=True, exist_ok=True)
-    man = {"pack": pack, "kind": ptype, "version": 1, "cells": {}}
-    with zipfile.ZipFile(root / f"en-{pack}-{ptype}.zip", "w") as z:
-        n = 0
-        for cell, items in cells.items():
-            out = []
-            for item in items:
-                lines = []
-                for speaker, text, voiced, *needs in item:
-                    n += 1
-                    z.writestr(f"audio/{n}.ogg", _clip())
-                    lines.append({"speaker": speaker, "text": text, "voiced": voiced, "audio": f"audio/{n}.ogg"})
-                    if needs:
-                        lines[-1]["needs"] = needs[0]
-                out.append(lines)
-            man["cells"][cell] = {"items": out}
+    path = root / f"en-{pack}.zip"
+    files, man = {}, {"pack": f"en-{pack}", "version": 1, "types": {}}
+    if path.exists():
+        with zipfile.ZipFile(path) as z:
+            files = {n: z.read(n) for n in z.namelist() if n != "manifest.json"}
+            man = json.loads(z.read("manifest.json"))
+    man["types"][ptype] = {"cells": {}}
+    n = len(files)
+    for cell, items in cells.items():
+        out = []
+        for item in items:
+            lines = []
+            for speaker, text, voiced, *needs in item:
+                n += 1
+                files[f"audio/{n}.ogg"] = _clip()
+                lines.append({"speaker": speaker, "text": text, "voiced": voiced, "audio": f"audio/{n}.ogg"})
+                if needs:
+                    lines[-1]["needs"] = needs[0]
+            out.append(lines)
+        man["types"][ptype]["cells"][cell] = {"items": out}
+    with zipfile.ZipFile(path, "w") as z:
+        for name, data in files.items():
+            z.writestr(name, data)
         z.writestr("manifest.json", json.dumps(man))
 
 
@@ -122,7 +131,7 @@ def test_with_a_speech_queue_only_a_heard_pick_counts_as_played(tmp_path):
     assert len(unheard) == 4 and not (tmp_path / "played.json").exists()   # (branches never taken)
     heard = packs.pick("flight", "flight/tee/on_target")[0][0]
     packs.aired(heard)
-    assert json.loads((tmp_path / "played.json").read_text()) == {"broadcast/1/flight/tee/on_target":
+    assert json.loads((tmp_path / "played.json").read_text()) == {"en-broadcast/1/flight/tee/on_target":
                                                                     [int(heard.text[5])]}
     assert heard.text not in {packs.pick("flight", "flight/tee/on_target")[0][0].text for _ in range(20)}
 
@@ -157,7 +166,7 @@ def test_a_heard_line_credits_only_its_own_pick_even_when_another_opens_the_same
     tee = packs.pick("flight", "flight/tee/on_target")[0][0]
     packs.pick("flight", "flight/approach/on_target")
     packs.aired(tee)
-    assert list(json.loads((tmp_path / "played.json").read_text())) == ["broadcast/1/flight/tee/on_target"]
+    assert list(json.loads((tmp_path / "played.json").read_text())) == ["en-broadcast/1/flight/tee/on_target"]
     packs.aired(Line("color", "Right at it."))   # (the booth's own words: no pick's)
     assert len(json.loads((tmp_path / "played.json").read_text())) == 1
     rebuilt = Line("pbp", "Right at it.")
@@ -739,17 +748,21 @@ def test_a_pack_whose_manifest_has_no_cells_is_unreadable_not_an_error(tmp_path)
     import zipfile
 
     cfg = CannedConfig(dir=str(tmp_path), preset="custom", custom=["flight"])
-    with zipfile.ZipFile(tmp_path / "en-broadcast-flight.zip", "w") as z:
+    with zipfile.ZipFile(tmp_path / "en-broadcast.zip", "w") as z:
         z.writestr("manifest.json", '{"pack": "en-broadcast", "version": 1}')
     assert Packs(cfg).pick("flight", "flight/tee/on_target") is None
-    assert not Packs(cfg).has("flight/tee/on_target")
+    assert not Packs(cfg).has("flight/tee/on_target") and not Packs(cfg).on("flight")
+    # nor the old layout, one zip per line type with its cells at the top
+    with zipfile.ZipFile(tmp_path / "en-broadcast.zip", "w") as z:
+        z.writestr("manifest.json", json.dumps({"pack": "en-broadcast", "version": 1, "cells": {}}))
+    assert not Packs(cfg).on("flight")
     # an item whose line is missing its words is never picked
-    with zipfile.ZipFile(tmp_path / "en-broadcast-flight.zip", "w") as z:
-        z.writestr("manifest.json", json.dumps({"pack": "en-broadcast", "version": 1, "cells": {"flight/tee/on_target": {
-            "items": [[{"speaker": "pbp", "text": "Go.", "voiced": [], "audio": "audio/a.ogg"}]]}}}))
-    assert Packs(cfg).pick("flight", "flight/tee/on_target") is None
+    with zipfile.ZipFile(tmp_path / "en-broadcast.zip", "w") as z:
+        z.writestr("manifest.json", json.dumps({"pack": "en-broadcast", "version": 1, "types": {"flight": {"cells": {
+            "flight/tee/on_target": {"items": [[{"speaker": "pbp", "text": "Go.", "voiced": [], "audio": "audio/a.ogg"}]]}}}}}))
+    assert Packs(cfg).on("flight") and Packs(cfg).pick("flight", "flight/tee/on_target") is None
     # nor one damaged so zipfile takes it for encrypted (a RuntimeError, not BadZipFile)
-    path = tmp_path / "en-broadcast-flight.zip"
+    path = tmp_path / "en-broadcast.zip"
     data = bytearray(path.read_bytes())
     data[data.rindex(b"PK\x01\x02") + 8] |= 1
     path.write_bytes(bytes(data))

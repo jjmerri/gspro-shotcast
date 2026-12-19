@@ -542,6 +542,10 @@ def stale_errors(logs: Path) -> None:
         pass
 
 
+class _PackChanged(Exception):
+    """Another pack chosen (or canned lines off) while one downloads: it stops, to resume another time."""
+
+
 class Booth:
     """Runs `commentator run` in the home folder and restarts it if it dies, up to RESTARTS times in
     RESTART_WINDOW_S (then it waits for Restart in the menu, so a broken setup doesn't spin)."""
@@ -787,6 +791,8 @@ class Tray:
         self._quit_done = threading.Event()   # a Quit got as far as stopping the icon
         self._quit_lock = threading.Lock()
         self._live_setup = threading.Lock()
+        self._pack_lock = threading.Lock()
+        self.pack_progress = None     # (pack, bytes in, of) while a canned-line pack downloads
         self.publisher = AutoPublisher(self._publish_command, home, PUBLISH_AFTER_EDIT_S)
 
     def _publish_command(self) -> list[str] | None:
@@ -812,6 +818,8 @@ class Tray:
         mode = "Commentary on" if self._commentary_on() else "Recording shots"
         if self.web_settings() is not None:
             mode += " (set on the website)"
+        if (dl := getattr(self, "pack_progress", None)) is not None:
+            mode += f" \u00b7 {dl[0]} pack {dl[1] * 100 // max(dl[2], 1)}%"
         return f"{mode} \u00b7 {len(issues)} warning{'s' * (len(issues) != 1)}" if issues else f"{mode} \u00b7 all good"
 
     def _ready_notice(self) -> str:
@@ -864,7 +872,74 @@ class Tray:
             self._log_dirs = getattr(self, "_log_dirs", set()) | {str(self.cfg.log_dir)}
         except Exception:
             log.exception("Reloading config.yaml failed")
+        self.fetch_pack()
         self._refresh()
+
+    def fetch_pack(self) -> bool:
+        """With canned lines on, download their pack in the background when it isn't installed or a newer
+        one is published (commentator.pack_download). False when one is already downloading or none's wanted."""
+        if (want := self._pack_wanted()) is None or not self._pack_lock.acquire(blocking=False):
+            return False
+        threading.Thread(target=self._fetch_pack, args=want, name="pack", daemon=True).start()
+        return True
+
+    def _fetch_pack(self, persona: str, folder: Path) -> None:
+        from . import pack_download
+
+        try:
+            try:
+                remote = pack_download.wanted(folder, persona)
+            except Exception as e:   # (offline, say: tried again at the next check)
+                log.warning("Checking for the %s pack failed: %r", persona, e)
+                return
+            if remote is None:
+                return
+            mb = round(remote.size / 1e6)
+            had = pack_download.installed_version(folder, persona) is not None
+            self.notify(f"Downloading the {'new ' * had}{persona} pack ({mb} MB). "
+                        + ("The one you have plays meanwhile." if had else
+                           "Until it's in, those lines are written live as usual."))
+            last = [0.0]
+
+            def progress(done: int, total: int) -> None:
+                if self._pack_wanted() != (persona, folder):   # (another pack chosen, or canned turned off)
+                    raise _PackChanged
+                self.pack_progress = (persona, done, total)
+                if time.monotonic() - last[0] > 2:
+                    last[0] = time.monotonic()
+                    self._refresh()
+
+            try:
+                try:
+                    pack_download.fetch(remote, folder, persona, progress)
+                except _PackChanged:
+                    raise
+                except Exception:
+                    # (a newer one published as it started, its file replacing the one it was after: once more)
+                    newer = pack_download.wanted(folder, persona)
+                    if newer is None or newer.file == remote.file:
+                        raise
+                    pack_download.fetch(newer, folder, persona, progress)
+            except _PackChanged:
+                log.info("Stopped downloading the %s pack: another was chosen", persona)
+                return
+            except Exception as e:
+                log.warning("Downloading the %s pack failed: %r", persona, e)
+                self.notify(f"The {persona} pack didn't finish downloading ({e}); it carries on where it "
+                            "left off next time RoundLocker checks."[:250])
+                return
+            if self._pack_wanted() == (persona, folder):
+                self.notify(f"The {persona} pack is downloaded and ready.")
+        finally:
+            self.pack_progress = None
+            self._pack_lock.release()
+            if self._pack_wanted() not in (None, (persona, folder)):   # chosen meanwhile
+                self.fetch_pack()
+            self._refresh()
+
+    def _pack_wanted(self) -> tuple[str, Path] | None:
+        canned = self.cfg.canned
+        return (canned.pack, self.home / canned.dir) if canned.kinds() else None
 
     def republish_for(self, keys) -> bool:
         """After Settings saved `keys` (config paths): a change under publish (the page's name, colours,
@@ -1757,6 +1832,7 @@ class Tray:
                 next_update = time.monotonic() + UPDATE_EVERY_S
                 if checks_for_updates():
                     threading.Thread(target=self._check_updates, daemon=True).start()
+                self.fetch_pack()
 
     def run(self) -> None:
         import pystray
@@ -1780,6 +1856,7 @@ class Tray:
         def setup(icon):
             icon.visible = True
             threading.Thread(target=self._watch, name="watch", daemon=True).start()
+            self.fetch_pack()
             if self.first_run:
                 self.info("RoundLocker is running and recording your shots. Its icon is in the taskbar's "
                           "notification area (under ^ if it's hidden): right-click it for the stats page and "
