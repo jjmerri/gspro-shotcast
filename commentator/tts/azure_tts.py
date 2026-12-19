@@ -63,7 +63,7 @@ class AzureTTS(TTS):
         self._http = httpx.AsyncClient(
             base_url=f"https://{cfg.azure_region}.tts.speech.microsoft.com",
             headers={"Ocp-Apim-Subscription-Key": key, "Content-Type": "application/ssml+xml",
-                     "X-Microsoft-OutputFormat": _FORMAT, "User-Agent": "shotcast"},
+                     "X-Microsoft-OutputFormat": _FORMAT, "User-Agent": "roundlocker"},
             timeout=30,
         )
 

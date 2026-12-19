@@ -1,10 +1,10 @@
-"""Hole replays with no database (shotcast_scoring.replay): what the app and the cloud both draw a
+"""Hole replays with no database (roundlocker_scoring.replay): what the app and the cloud both draw a
 hole from. The app's own tests (tests/test_hole_replay.py, tests/test_replay.py) cover it through its
 tables; these use plain mappings, as the cloud does."""
 
 import math
 
-from shotcast_scoring import replay
+from roundlocker_scoring import replay
 
 
 def shot(id, n, start, **over):

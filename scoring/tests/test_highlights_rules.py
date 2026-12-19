@@ -1,6 +1,6 @@
-"""The shared highlight rules on plain dicts (shotcast_scoring.highlights): what Shotcast Cloud picks a
+"""The shared highlight rules on plain dicts (roundlocker_scoring.highlights): what RoundLocker Cloud picks a
 round's reel with. The app's own tests check the same rules pick as its highlights.py does."""
-from shotcast_scoring import highlights as H
+from roundlocker_scoring import highlights as H
 
 
 def shot(i, player, hole, n, ts, **kw):

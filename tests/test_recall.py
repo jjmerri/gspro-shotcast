@@ -85,7 +85,7 @@ def test_missing_counts_and_partial_pars_say_nothing_rather_than_something_wrong
         "; best: 37 (1 over par) for 9 holes.")
 
 
-# ---- a paired booth's all-time record (Shotcast Cloud's, past the rows' year) ---------------------------
+# ---- a paired booth's all-time record (RoundLocker Cloud's, past the rows' year) ---------------------------
 
 def _record(*courses, rounds=12, total=None, since="2025-11-04"):
     """An all-time record: each course (name, own, team, last, best (day, gross, par, holes) or None)."""

@@ -25,7 +25,8 @@ AUTH_PAUSED = "Booth authorization paused for 60 seconds (auth_paused)"
 # httpx's default caps (100 connections, 20 idle) are kept.
 KEEPALIVE_S = 60
 # The cloud sends this exact message with not_in_plan when a free taste needs hardware IDs.
-_TASTE_UPDATE = "Update Shotcast to use the free taste"
+_TASTE_UPDATE = "Update RoundLocker to use the free taste"
+_OLD_TASTE_UPDATE = "Update Shotcast to use the free taste"   # (the cloud's wording from before the rename)
 
 
 # Runtime-only config: "shotcast" is not a self-hosted YAML or Settings choice.
@@ -134,7 +135,7 @@ class Refusal(Quiet):
         if self.status == 401:
             self.action = "renew"
         reason = _REASONS.get(self.code, "Booth request refused")
-        if self.code == "not_in_plan" and body.get("message") == _TASTE_UPDATE:
+        if self.code == "not_in_plan" and body.get("message") in (_TASTE_UPDATE, _OLD_TASTE_UPDATE):
             reason = _TASTE_UPDATE  # Don't echo arbitrary response text into the tray or logs.
         super().__init__(f"{reason} ({self.code})")
 
@@ -312,7 +313,7 @@ class CloudAI:
     def _silence(self, reason: str, *, refused_players: int = 0) -> None:
         if not self.quiet:
             self.refused_players = refused_players
-            self.quiet = f"Shotcast booth quiet: {reason}"
+            self.quiet = f"RoundLocker booth quiet: {reason}"
             log.warning("%s", self.quiet)
             self.issue(self.quiet)
 
@@ -483,7 +484,7 @@ class CloudAI:
             await self._check_pairing()
             await self._ticket(hole, increase=True)
         except Quiet as exc:
-            log.debug("Shotcast admission: %s", exc)
+            log.debug("RoundLocker admission: %s", exc)
             if self.hole == hole and not self.quiet and not self.pause_until and not self.suspended.is_set():
                 self.issue(f"Hole admission unavailable: {exc}")
 
@@ -517,9 +518,9 @@ class CloudAI:
         self._check(hole)
         if role not in self.roles:
             raise Quiet("Role unavailable in this preset (not_in_preset)")
-        headers = {"X-Shotcast-AI-Pass": self.token}
+        headers = cloud.both("X-RoundLocker-AI-Pass", self.token)
         if hole is not None or self.finish_only:
-            headers["X-Shotcast-Hole"] = await self._ticket(hole)
+            headers |= cloud.both("X-RoundLocker-Hole", await self._ticket(hole))
             if role not in self.roles:
                 raise Quiet(refusal_reason("not_in_preset"))
         # Admission or renewal may have taken time. Recheck even cached credentials at dispatch.
@@ -552,7 +553,7 @@ class CloudAI:
             self._check(hole)
             auth_failure = self._auth_failure(exc)
             if exc.code == "no_ticket":
-                if "X-Shotcast-Hole" not in auth or self.ticket == auth["X-Shotcast-Hole"]:
+                if "X-RoundLocker-Hole" not in auth or self.ticket == auth["X-RoundLocker-Hole"]:
                     self.ticket = ""
                 if not retried_ticket and hole is not None:
                     retried_ticket = True
@@ -562,8 +563,8 @@ class CloudAI:
             elif exc.action == "wait" and not auth_failure:
                 self._silence(str(exc))
             else:
-                log.warning("Shotcast AI: %s", exc)
-            if exc.action == "renew" and self.token == auth["X-Shotcast-AI-Pass"]:
+                log.warning("RoundLocker AI: %s", exc)
+            if exc.action == "renew" and self.token == auth["X-RoundLocker-AI-Pass"]:
                 self.token = ""
             if retried or exc.action not in ("renew", "retry"):
                 raise exc

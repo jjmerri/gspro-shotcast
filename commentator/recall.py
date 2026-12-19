@@ -44,7 +44,7 @@ class Course(NamedTuple):
 
 @dataclass(frozen=True)
 class AllTime:
-    """A player's record by course from every round Shotcast Cloud counts of theirs, past the year its
+    """A player's record by course from every round RoundLocker Cloud counts of theirs, past the year its
     rows cover (the history answer's `all_time`, cloud_history.record), for a paired booth's course_fact.
     `rounds`: their own-side rounds on every course; `courses` by the course's name case-folded; `cut`:
     the cloud's list left courses out, so one missing from it may not be a first visit; `since`: the

@@ -1,5 +1,5 @@
 """Golden tests: an unpaired (self-hosted) booth classifies rounds, builds its prompts and facts, and
-replays exactly as it did before cloud mode's leagues (shotcast-cloud's docs/dev/league-cloud.md, A2a).
+replays exactly as it did before cloud mode's leagues (roundlocker-cloud's docs/dev/league-cloud.md, A2a).
 
 What it produces for a fixed set of rounds and setup reads, with a seeded rng and a fixed clock, is
 compared byte for byte with tests/data/golden_unpaired.json, recorded from main before the change.

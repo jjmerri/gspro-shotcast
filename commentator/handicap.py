@@ -1,7 +1,7 @@
 """Handicap strokes the way the league's Squabbit computes them, and the season check that proves it.
 
 The rules themselves (strokes, their allocation, the max hole score, a team's net per hole) are
-shotcast_scoring.handicap's, shared with Shotcast Cloud (scoring/; re-exported here). This is the
+roundlocker_scoring.handicap's, shared with RoundLocker Cloud (scoring/; re-exported here). This is the
 Squabbit side: its week card (week_card), its format settings (allowances), its players' rounds scored
 the way its leaderboard does (team_holes, team_net) and the season check (validate_season:
 `python -m commentator squabbit --validate`, which these rules pass for every 2025 team result).
@@ -12,8 +12,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from shotcast_scoring import handicap as rules
-from shotcast_scoring.handicap import allocate, course_handicap, hole_cap, round_half_up, side_strokes, strokes_for
+from roundlocker_scoring import handicap as rules
+from roundlocker_scoring.handicap import allocate, course_handicap, hole_cap, round_half_up, side_strokes, strokes_for
 
 __all__ = ["FORMAT_KEYS", "TEAM_BALL_TYPES", "allocate", "allowances", "course_handicap", "handicap_settings",
            "hole_cap", "round_half_up", "side_strokes", "strokes_for", "team_holes", "team_net", "validate_season",
@@ -144,7 +144,7 @@ def team_holes(card: dict[str, Any], members: list[dict[str, Any]], format_type:
 
     Reads Squabbit's documents as this always has (each lookup, int() and arithmetic in the same order,
     so a malformed one fails the same way), capping and netting each posted score, then counts them by
-    the shared format rule (shotcast_scoring.handicap.team_holes) over the players who've posted each
+    the shared format rule (roundlocker_scoring.handicap.team_holes) over the players who've posted each
     hole. A Squabbit format it doesn't know scores as a sum."""
     first = members[0]
     holes = sorted(int(h) for h in first["holeScoresV2"])

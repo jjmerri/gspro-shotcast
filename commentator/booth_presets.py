@@ -8,8 +8,8 @@ from typing import Any
 
 from .settings_files import remove_yaml, set_yaml
 
-SETUPS_DOC = "https://github.com/jjmerri/gspro-shotcast/blob/main/docs/booth.md#choosing-a-setup"
-SETUP_DOC = "https://github.com/jjmerri/gspro-shotcast/blob/main/docs/setup.md"
+SETUPS_DOC = "https://github.com/jjmerri/roundlocker/blob/main/docs/booth.md#choosing-a-setup"
+SETUP_DOC = "https://github.com/jjmerri/roundlocker/blob/main/docs/setup.md"
 
 
 @dataclass(frozen=True)

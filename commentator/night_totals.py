@@ -17,7 +17,7 @@ from typing import Any
 
 from . import stats_cache
 from .round_record import reuse
-from shotcast_scoring.analytics import exact_add, exact_merge  # noqa: F401 (the shared copy)
+from roundlocker_scoring.analytics import exact_add, exact_merge  # noqa: F401 (the shared copy)
 
 CONTEXTS = ("league", "tournament", "practice")
 

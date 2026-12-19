@@ -1,6 +1,6 @@
-"""A paired booth's settings from Shotcast Cloud: the ones the website owns (settings_owner's "web":
+"""A paired booth's settings from RoundLocker Cloud: the ones the website owns (settings_owner's "web":
 commentary, the commentators and their voices, the extras), edited on the league's page and kept in
-the profile (shotcast-cloud's docs/dev/booth-settings.md; item 10 of its docs/dev/app-changes.md).
+the profile (roundlocker-cloud's docs/dev/booth-settings.md; item 10 of its docs/dev/app-changes.md).
 
 One document per tenant (a venue's every bay runs the same booth), shaped like config.yaml and holding
 only what an admin set. **Revision 0 means never saved**: the profile's config.yaml stands as it is.
@@ -78,7 +78,7 @@ def path_for(logs: str | Path) -> Path:
 @cache
 def web_fields() -> dict[str, frozenset[str] | None]:
     """Each section the website sets: its website-owned fields, or None where it's set whole
-    (`personas`). As shotcast-cloud's settingsdoc.editable works it out from the pinned contract."""
+    (`personas`). As roundlocker-cloud's settingsdoc.editable works it out from the pinned contract."""
     from pydantic import BaseModel
 
     from .config import Config
@@ -190,7 +190,7 @@ def lay(cfg: Any, prof: Any) -> dict[str, Any] | None:
     try:
         web = values(parse(doc["settings"]))
     except Exception as e:   # noqa: BLE001 - (a newer app's settings, say, kept by an older one)
-        log.warning("Shotcast Cloud: the booth settings kept (revision %s) can't be used, so config.yaml's "
+        log.warning("RoundLocker Cloud: the booth settings kept (revision %s) can't be used, so config.yaml's "
                     "stand: %s", doc["revision"], e)
         return None
     apply(cfg, web)
@@ -240,7 +240,7 @@ def update(cl: Any, logs: str | Path, revision: Any) -> int | None:
         raise CloudError(f"the booth settings weren't given (HTTP {r.status_code}: {_message(r)})")
     got = _json(r, "the settings answer")
     if isinstance(got, dict) and got.get("format", DOC_FORMAT) != DOC_FORMAT:
-        log.info("Shotcast Cloud: the booth settings are of format %r, which this PC doesn't read; the last "
+        log.info("RoundLocker Cloud: the booth settings are of format %r, which this PC doesn't read; the last "
                  "good copy stays", got.get("format"))
         _LEFT.add((tuple(bound), revision))
         return None

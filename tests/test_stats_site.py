@@ -374,7 +374,7 @@ def test_a_theme_colours_the_page_and_without_one_it_is_as_shipped(tmp_path, mon
 
     shipped = stats_site.PAGE.read_text(encoding="utf-8")
     assert stats_site.page() == stats_site.page(theme={}) and 'id="theme"' not in stats_site.page()
-    assert stats_site.page().replace("<title>Shotcast</title>", "") == shipped.replace("<title>Shotcast</title>", "")
+    assert stats_site.page().replace("<title>RoundLocker</title>", "") == shipped.replace("<title>RoundLocker</title>", "")
     # The page's own shades are all variables, so a theme reaches every one of them.
     root = shipped[shipped.index(":root {"):shipped.index("}", shipped.index(":root {"))]
     for shade in re.findall(r"--[a-z]+:(#[0-9a-f]{6})", root):
@@ -389,7 +389,7 @@ def test_a_theme_colours_the_page_and_without_one_it_is_as_shipped(tmp_path, mon
     css = html[html.index('<style id="theme">'):html.index("</head>")]
     assert html.index('<style id="theme">') > html.index("</style>")   # after the page's own, so it wins
     assert "--bg:#3b7c5e;" in css and "--accent:#ffd21f;" in css and "--hover:#285941;" in css
-    assert "--text" not in css.split("--raised")[0]   # unset: Shotcast's own
+    assert "--text" not in css.split("--raised")[0]   # unset: RoundLocker's own
     assert '<meta name="theme-color" content="#3b7c5e">' in html
     assert json.loads(stats_site.manifest(theme=theme))["theme_color"] == "#3b7c5e"
     # Without a highlight its shades are mixed here, as plain colours any browser takes.

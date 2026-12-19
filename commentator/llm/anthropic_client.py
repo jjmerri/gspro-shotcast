@@ -22,12 +22,12 @@ class AnthropicClient(LLMClient):
         from .. import cloud
 
         if cloud.startup is not None:
-            # Paired with Shotcast Cloud: only the profile's own key (its .env's), handed over as it
+            # Paired with RoundLocker Cloud: only the profile's own key (its .env's), handed over as it
             # is, never whatever else the SDK would find for this Windows user (an `ant auth login`
             # profile on disk).
             key = os.environ.get("ANTHROPIC_API_KEY")
             if not key:
-                raise RuntimeError("ANTHROPIC_API_KEY is not set (in this PC's Shotcast Cloud profile: Settings, API keys)")
+                raise RuntimeError("ANTHROPIC_API_KEY is not set (in this PC's RoundLocker Cloud profile: Settings, API keys)")
             self._client = AsyncAnthropic(api_key=key, timeout=cfg.timeout_seconds, max_retries=1)
         else:
             # Reads ANTHROPIC_API_KEY (or an `ant auth login` profile). With neither it would build fine

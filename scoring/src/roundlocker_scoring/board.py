@@ -29,7 +29,7 @@ assignments (a team's flight for a week it played before it moved) is a phase 2 
 The league itself is a LeagueView: the app's League, or LeagueData for anyone without one.
 
 Callers must pass clean data; the package does not validate. These are the app's rules as they've
-always run, taking what the app has always passed and failing as they always have (the Shotcast Cloud
+always run, taking what the app has always passed and failing as they always have (the RoundLocker Cloud
 server validates its input before calling them). A None net is a team yet to post: it waits, places
 nowhere and scores nothing.
 """

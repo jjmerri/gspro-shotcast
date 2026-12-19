@@ -12,8 +12,8 @@ code, run it from a clone:
    (https://npcap.com). Not needed for the default `connector_log` source.
 3. Clone and install:
    ```
-   git clone https://github.com/jjmerri/gspro-shotcast.git
-   cd gspro-shotcast
+   git clone https://github.com/jjmerri/roundlocker.git
+   cd roundlocker
    py -3.13 -m venv .venv
    .venv\Scripts\activate
    pip install -e ".[capture,cloud]"      # add ".[local]" for Kokoro voices (Ollama needs nothing extra)
@@ -34,7 +34,7 @@ code, run it from a clone:
    `config.yaml` and Kokoro voices (steps 3-4). [Choosing a setup](booth.md#choosing-a-setup)
    compares the options.
 
-   **Paired with Shotcast Cloud:** skip the provider keys. The booth uses the account's models
+   **Paired with RoundLocker Cloud:** skip the provider keys. The booth uses the account's models
    and Google voices; install the `jev` extra for Full-preset minimap reads when running from source
    (the Windows app includes it). Each hole is charged only after GSPro accepts a stroke on it;
    the opener airs after the first drive. If a hole can't be admitted, check the tray for the reason; shots still
@@ -140,8 +140,8 @@ pushed again for 12 hours, and a "resolved" push follows once they clear (`notif
 
 ## Commands
 
-`python -m commentator <cmd>`, or `shotcast <cmd>` with the venv active (in the Windows app:
-tray menu → **More → Command prompt**, then `shotcast <cmd>`):
+`python -m commentator <cmd>`, or `roundlocker <cmd>` with the venv active (in the Windows app:
+tray menu → **More → Command prompt**, then `roundlocker <cmd>`):
 
 | Command | What it does |
 |---|---|
@@ -166,7 +166,7 @@ tray menu → **More → Command prompt**, then `shotcast <cmd>`):
 | `import-league` | Build the league file and history from the yearly spreadsheets |
 | `cost` | Text-model calls and estimated cost per night (voice cost is in the booth log) |
 | `squabbit` | Read this league's data from Squabbit (needs `.env` credentials) |
-| `tray` | The Windows app: the booth and stats page from a tray icon (`--home` for its folder, default `%LOCALAPPDATA%\Shotcast`; `--self-test`) |
+| `tray` | The Windows app: the booth and stats page from a tray icon (`--home` for its folder, default `%LOCALAPPDATA%\RoundLocker`; `--self-test`) |
 
 ## Tests
 
@@ -194,7 +194,7 @@ cover real GSPro/Uneekor traffic or live screen layouts; use the bring-up steps 
 | `capture_screen.py` | Grabs a full screenshot with a pixel grid, for placing OCR regions on GSPro's setup and course-load screens |
 | `list_windows.py` | Lists window titles (Windows), to find GSPro's exact `screen.window_title` |
 | `ocr_bench.py` | Times the OCR engine at different thread counts, to pick `screen.ocr_threads` |
-| `demo/build.py` | Builds and publishes the public demo site (self-hosted-demo.shotcastgolf.com) from a redacted copy of a season DB, on its own stack (`demo/demo-site.yaml`), with its walkthrough (`demo/tour.js`); the `demo` workflow reruns it from the stored redacted copy on every push to `main` that touches `commentator/`; maintainer-only |
+| `demo/build.py` | Builds and publishes the public demo site (self-hosted-demo.roundlocker.com) from a redacted copy of a season DB, on its own stack (`demo/demo-site.yaml`), with its walkthrough (`demo/tour.js`); the `demo` workflow reruns it from the stored redacted copy on every push to `main` that touches `commentator/`; maintainer-only |
 
 ## Regression fixtures
 

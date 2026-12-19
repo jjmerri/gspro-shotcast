@@ -1,7 +1,7 @@
-# Plan: keeping self-hosted Shotcast fast for years
+# Plan: keeping self-hosted RoundLocker fast for years
 
-Developer plan, not a user doc. Independent of Shotcast Cloud: it applies to every self-hosted booth,
-with or without site publishing. Where the cloud design (shotcast-cloud `docs/architecture.html`, rev 4)
+Developer plan, not a user doc. Independent of RoundLocker Cloud: it applies to every self-hosted booth,
+with or without site publishing. Where the cloud design (roundlocker-cloud `docs/architecture.html`, rev 4)
 solves the same problem, the shapes are kept alike so the two can share test fixtures, but nothing here
 depends on the cloud.
 

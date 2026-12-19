@@ -26,7 +26,7 @@ log = logging.getLogger(__name__)
 KEY_FILE = "web-push-key.pem"   # under log_dir: the booth's signing key (never in a problem report)
 TOPICS = ("live", "liveleague", "round", "record", "recap")
 RECORD_SIZE = 4096
-CONTACT = "https://github.com/jjmerri/gspro-shotcast"   # VAPID's "sub": who a push service can reach
+CONTACT = "https://github.com/jjmerri/roundlocker"   # VAPID's "sub": who a push service can reach
 
 
 def b64u(data: bytes) -> str:

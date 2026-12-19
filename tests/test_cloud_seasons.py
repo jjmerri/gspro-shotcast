@@ -120,7 +120,7 @@ SELF_HOSTED = [
 
 
 def part_of(history, league=L1, generation=1, trimmed=False, unmatched=0):
-    """The seasons part the cloud builds from a history.json it imported (shotcast-cloud's
+    """The seasons part the cloud builds from a history.json it imported (roundlocker-cloud's
     league_seasons.py): each season but an unfinished current one, named by its year (text), `seq`
     1 the oldest, newest first; `unmatched`, each season's names no roster person has."""
     past = sorted((s for s in history["seasons"] if s["year"] != history.get("current_year") or s.get("complete")),

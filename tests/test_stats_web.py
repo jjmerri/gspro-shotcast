@@ -523,6 +523,25 @@ def test_a_round_s_length_from_its_tees_sums_its_holes_labels_when_all_are_read(
     assert lengths() == {"Ann": 1100, "Bob": None}
 
 
+def test_each_side_has_when_it_teed_off_its_players_first_shot(tmp_path):
+    path, db = _db(tmp_path)
+    _shot(db, "Bob", ts=12, course="Pebble", hole="Hole 1, par 4", shot_number=1)
+    _shot(db, "Ann", ts=15, course="Pebble", hole="Hole 1, par 4", shot_number=1)
+    _shot(db, "Bob", ts=20, course="Pebble", hole="Hole 1, par 4", shot_number=2)
+    _shot(db, "Cal", ts=11, course="Pebble", hole="Hole 1, par 4", shot_number=1)
+    _shot(db, "Duo", ts=8, course="Pebble", hole="Hole 1, par 4", shot_number=1)   # a team's shared GSPro profile
+    for side, players in (("Ann", '["Ann"]'), ("Bob", '["Bob"]'), ("Team", '["Cal", "Dee"]'), ("Eve", '["Eve"]'),
+                          ("Duo", '["Fay", "Gus"]')):
+        db.execute("INSERT INTO rounds (session_id, ended_at, date, course, side, players, holes, complete, scores,"
+                   " hole_pars) VALUES (1, 100, '2026-10-01', 'Pebble', ?, ?, 1, 1, '{\"1\": 4}', '{\"1\": 4}')",
+                   (side, players))
+    db.commit()
+    with stats_web.connect(path) as ro:
+        # a team's is its first player's (or its own profile's); a side with no shot read has none
+        assert {r["side"]: r["teed"] for r in stats_web.rounds(ro)} == {"Ann": 15, "Bob": 12, "Team": 11, "Eve": None,
+                                                                         "Duo": 8}
+
+
 def test_a_round_has_its_tee_boxs_whole_course_length_from_the_course_file(tmp_path, monkeypatch):
     from commentator import hole_replay
 
@@ -638,6 +657,89 @@ def test_the_page_shows_a_rounds_details_as_its_context_has_them_with_its_player
       console.log(JSON.stringify(out));""")
     got = json.loads(subprocess.run([node], input=script, capture_output=True, encoding="utf-8", check=True).stdout)
     assert got == [[1, 1.5, 40, False], [1, 1.5, 40, False], [1, -0.5, 40, False], [40, None], None, None, None]
+
+
+def _page_fns(*names, consts=()):
+    """The page's named functions (and `consts`' one-line definitions), to run under node."""
+    import re
+    from pathlib import Path
+
+    page = (Path(__file__).parent.parent / "commentator" / "stats_web.html").read_text(encoding="utf-8")
+    return ("".join(re.search(rf"\nconst {c} = .*?\n", page).group(0) for c in consts)
+            + "".join(re.search(rf"\nfunction {f}\(.*?\n}}\n", page, re.S).group(0) for f in names))
+
+
+def _node(script):
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("needs node")
+    return json.loads(subprocess.run([node], input=script, capture_output=True, encoding="utf-8", check=True).stdout)
+
+
+def test_a_rounds_scorecard_shows_every_side_in_tee_order_with_the_one_shown_highlighted():
+    card = lambda *scores: [{"hole": h, "par": 4, "score": s} for h, s in enumerate(scores, 1) if s]
+    details = {5: {"teed": 30, "card": card(4, 5, 3)}, 6: {"teed": 10, "card": card(None, 4, 4)}, 7: {"card": card(5, 5, 5)}}
+    script = ("const state = { data: { rounds: [{ id: 7, round: 1 }, { id: 6, round: 1 }, { id: 5, round: 1 }, { id: 9, round: 2 }] },"
+              f" details: {{ 1: {json.dumps(details)} }} }};"
+              + _page_fns("roundSides", "sidesCard", "scoreCell", consts=("esc", "toPar")) + """
+      const loaded = roundSides(1).map(s => s.id);
+      state.details[1] = "loading";
+      const before = roundSides(1).map(s => s.id);
+      const html = sidesCard([[6, "Bob"], [5, "Ann"]].map(([id, name]) => ({ id, name, card: """
+              + json.dumps(details) + """[id].card })), null, 5);
+      const rows = html.split("<tr").slice(3);
+      console.log(JSON.stringify({ loaded, before, rows }));""")
+    got = _node(script)
+    assert got["loaded"] == [6, 5, 7]   # by first shot; one without (an older round) after, as recorded
+    assert got["before"] == [5, 6, 7]   # details not read yet: as recorded
+    bob, ann = got["rows"]
+    assert 'class="click" data-round="6"' in bob and "<td>Bob</td><td></td>" in bob   # joined on hole 2: no score on 1
+    assert "<b>8</b>" in bob and "E</span>" in bob   # his total and to par over his own holes
+    assert ann.startswith(' class="sel"><td>Ann</td>') and "data-round" not in ann and "<b>12</b>" in ann
+
+
+def test_a_share_card_with_several_sides_shows_each_ones_score_and_the_highlighted_ones_numbers():
+    canvas = """
+      const drawn = [], g = { fillText(t, x, y) { drawn.push([String(t), this.fillStyle]); }, measureText: t => ({ width: t.length * 10 }),
+        fillRect() {}, strokeRect() {}, beginPath() {}, arc() {}, stroke() {}, fill() {}, save() {}, restore() {} };
+      const document = { createElement: () => ({ getContext: () => g }), documentElement: {} };
+      const getComputedStyle = () => ({ getPropertyValue: () => "" });
+      const drawLogo = () => {}, teeText = r => r.tee || "", sideName = r => r.side, dist = v => v + " yds",
+            shotText = s => s, signed = v => String(v), toPar = v => v === 0 ? "E" : (v > 0 ? "+" : "") + v;"""
+    side = lambda i, name, gross, extra={}: {"id": i, "side": name, "gross": gross, "to_par": gross - 8, "played": 2, "holes": 2,
+                                             "date": "2026-12-18", "course": "Pebble", "format": "individual", "putts": i * 21,
+                                             "card": [{"hole": 1, "par": 4, "score": gross - 4}, {"hole": 2, "par": 4, "score": 4}], **extra}
+    sides = [side(1, "Ann", 9, {"summary": {"best_shot": "Ann's chip-in"}, "tee": "Red tees"}),
+             side(2, "Bob", 7, {"tee": "Blue tees"}), side(3, "Cal", 8, {"tee": "Red tees"})]
+    sides[2]["card"] = [{"hole": 10, "par": 4, "score": 4}]   # (a back-nine hole: the card's In, not its Out)
+    script = canvas + _page_fns("shareCard") + f"""
+      const sides = {json.dumps(sides)}, out = [];
+      const longer = {{ ...sides[2], tee_yards: 3100 }};   // Red tees too, by a different length
+      for (const [r, picked] of [[sides[1], sides], [sides[1], [sides[0], sides[2]]], [sides[1], [sides[2]]],
+                                 [sides[0], [sides[0], longer]]]) {{
+        drawn.length = 0; shareCard(r, picked); out.push(drawn.slice());
+      }}
+      console.log(JSON.stringify(out));"""
+    every, others, one, mixed = _node(script)
+    texts = lambda d: [t for t, _ in d]
+    accent = "#5fc58a"
+    assert [t for t in texts(every)[:20] if t in ("Ann", "Bob", "Cal", "9", "7", "8", "+1", "-1", "E")][:9] == \
+        ["Ann", "9", "+1", "Bob", "7", "-1", "Cal", "8", "E"]   # the scores, in the order given
+    assert ["Bob", accent] in every and ["Ann", accent] not in every   # the side shown is highlighted
+    assert "BOB" in texts(every) and "42" in texts(every) and "21" not in texts(every)   # only its numbers (putts)
+    assert "Best shot  Ann's chip-in" not in texts(every)
+    # Bob left off the card: no one highlighted, and no one's numbers
+    assert "Bob" not in texts(others) and not any(c == accent and t in ("Ann", "Cal") for t, c in others)
+    assert not any(t.isupper() and t in ("ANN", "CAL", "BOB") for t in texts(others)) and "63" not in texts(others)
+    assert "Blue tees" not in texts(every) and "Red tees" not in texts(every)   # tees differ: none named
+    assert "Red tees" in texts(others) and "Blue tees" not in texts(others)    # the picked sides' tees
+    assert "In" in texts(every) and texts(every).count("Out") == 1
+    assert "Red tees" not in texts(mixed)
+    # one side picked: that side's own card, as from its own page
+    assert "Score" in texts(one) and "63" in texts(one) and "Bob" not in texts(one)
 
 
 def test_a_team_rounds_summary_toggles_between_the_team_and_each_partner():
@@ -1866,7 +1968,7 @@ const app = { key: KEY, offered: null, topics: [], changes: 0 }, drawAppPanel = 
     for (let i = 0; i < 100 && !saved[SUB_AT]; i++) await new Promise(r => setTimeout(r, 1));
   };
   // Signed up before the page remembered what it sent: replaced on loading, and the old one turned off.
-  current = mint(); server[current.endpoint] = ["round"]; saved["shotcast.alerts"] = '["round"]';
+  current = mint(); server[current.endpoint] = ["round"]; saved["roundlocker.alerts"] = '["round"]';
   await loaded();
   seen.push(Object.entries(server));
   for (const topics of [["round"], ["round", "record"], ["round", "record", "live"]]) {
@@ -1888,6 +1990,58 @@ const app = { key: KEY, offered: null, topics: [], changes: 0 }, drawAppPanel = 
                    [["round", "record", "live"]], 0, {}]
 
 
+def test_what_a_browser_kept_before_the_rename_moves_over_and_its_alerts_stay_on():
+    import re
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("needs node")
+    page = (Path(__file__).parent.parent / "commentator" / "stats_web.html").read_text(encoding="utf-8")
+    fns = "".join(re.search(pat, page, re.S).group(0) for pat in (
+        r"\nconst store = .*?\n.*?\n", r"\nfunction moveOldKeys\(.*?\n}\n", r"\nconst PUSH_URL = .*?\n",
+        r"\nconst ALERT_TOPICS = .*?\]\];\n", r"\nconst offers = .*?\n", r"\nconst pushable = .*?\n",
+        r"\nconst keyBytes = .*?\n", r"\nconst sameKey = .*?\n", r"\nasync function postPush\(.*?\n}\n",
+        r"\nconst SUB_AT = .*?\nasync function dropOldSub\(.*?\n}\n", r"\nconst within = .*?\n.*?\n",
+        r"\nasync function pushReg\(.*?\n}\n", r"\nfunction setAlerts\(.*?\n}\n", r"\nasync function initApp\(.*?\n}\n"))
+    script = """
+const saved = {
+  "shotcast.alerts": '["round"]', "shotcast.alerts.sub": "https://push.example/1", "shotcast.seen": "5",
+  "shotcast.news": "1.0", "roundlocker.news": "2.0", "chatName": "Al" };
+const localStorage = { getItem: k => k in saved ? saved[k] : null, setItem: (k, v) => { saved[k] = v; },
+                       removeItem: k => { delete saved[k]; }, key: i => Object.keys(saved)[i] ?? null,
+                       get length() { return Object.keys(saved).length; } };
+const posted = [], KEY = "BBm6XXZx_ik9T4vgplIZkwQBKe9LounzxozFZQGTVegsTecCtK8KifzSGtIIZ9PXzVramYKNrkB7LRxZ-rfHq0s";
+async function fetch(url, opts) {
+  if (opts && opts.method === "POST") posted.push(JSON.parse(opts.body));
+  return { ok: true, json: async () => ({ key: KEY }) };
+}
+""" + fns + """
+// The subscription the browser has had all along, made with this booth's key.
+const current = { endpoint: "https://push.example/1", options: { applicationServerKey: keyBytes(KEY).buffer },
+                  toJSON() { return { endpoint: this.endpoint }; }, unsubscribe: async () => { throw new Error("no"); } };
+const reg = { pushManager: { getSubscription: async () => current, subscribe: async () => { throw new Error("no"); } } };
+const navigator = { serviceWorker: { register: async () => reg, ready: Promise.resolve(reg) } };
+const window = { PushManager: 1, Notification: 1 }, Notification = { permission: "granted" };
+const app = { key: KEY, offered: null, topics: [], changes: 0 }, drawAppPanel = () => {}, drawAppBtn = () => {};
+(async () => {
+  moveOldKeys();
+  const moved = { ...saved };
+  moveOldKeys();   // (again: nothing more to do)
+  await initApp();
+  await new Promise(r => setTimeout(r, 10));
+  console.log(JSON.stringify([moved, saved, app.topics, posted]));
+  process.exit();
+})();"""
+    moved, after, topics, posted = json.loads(
+        subprocess.run([node], input=script, capture_output=True, encoding="utf-8", check=True).stdout)
+    assert moved == after == {"roundlocker.alerts": '["round"]', "roundlocker.alerts.sub": "https://push.example/1",
+                              "roundlocker.seen": "5", "roundlocker.news": "2.0", "chatName": "Al"}
+    assert topics == ["round"] and posted == []   # (its alerts stay on, as they were: nothing sent again)
+
+
 def test_alerts_in_another_sites_iframe_point_to_the_page_in_its_own_tab():
     import re
     import shutil
@@ -1903,7 +2057,7 @@ def test_alerts_in_another_sites_iframe_point_to_the_page_in_its_own_tab():
         + re.search(r"\nfunction drawAppPanel\(.*?\n}\n", page, re.S).group(0)
     script = """
 const location = {origin: "https://x.cloudfront.net", href: "https://x.cloudfront.net/#home?player="};
-const self = {}, box = {innerHTML: ""}, $ = () => box, siteTitle = () => "Shotcast", isIOS = () => true;
+const self = {}, box = {innerHTML: ""}, $ = () => box, siteTitle = () => "RoundLocker", isIOS = () => true;
 let top = self;
 const window = {self, get top() { return top; }};
 """ + fns + """

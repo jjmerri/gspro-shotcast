@@ -1,6 +1,6 @@
 """Rejects commentary lines that state numbers or outcomes the facts don't support: the checks of the
 app's grounding.py (commentator/grounding.py) that need nothing but the line and its facts, shared
-with Shotcast Cloud so a recap's lines are held to the same rules. The app imports them from here.
+with RoundLocker Cloud so a recap's lines are held to the same rules. The app imports them from here.
 
 `check_line(line, facts, context, mode)` is the whole check; a recap's lines are mode "news" (round
 totals, another course). `meta_talk` and `bare_acknowledgement` catch lines with nothing for a

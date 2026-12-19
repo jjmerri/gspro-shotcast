@@ -1,4 +1,4 @@
-"""Send this PC's rounds to Shotcast Cloud, once paired (see shotcast-cloud's docs/dev/thin-pc.md and
+"""Send this PC's rounds to RoundLocker Cloud, once paired (see roundlocker-cloud's docs/dev/thin-pc.md and
 rounds-server.md).
 
 Paired, the booth runs in the pairing's own cloud profile (cloud.locate), whose season file is bound
@@ -12,7 +12,7 @@ account's leagues, or "not a league round"; none when it couldn't decide, or had
 by; for a round the players were asked about and nobody answered, "unanswered", only to a server
 whose sync listed it, and once more without it should the server refuse it all the same: `_send`).
 The cloud decides a round's league: it takes the booth's first decision only where nothing better
-is known (shotcast-cloud's league-setup.md, "Which league a round counts for"). From then on the round is
+is known (roundlocker-cloud's league-setup.md, "Which league a round counts for"). From then on the round is
 the cloud's: nothing that changes here afterwards (a startup repair, a round GSPro takes up again)
 is sent, and corrections are made in the cloud.
 
@@ -62,8 +62,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from shotcast_scoring import replay
-from shotcast_scoring.handicap import TEAM_BALL
+from roundlocker_scoring import replay
+from roundlocker_scoring.handicap import TEAM_BALL
 
 from . import cloud_league
 from .stored_stats import _hole
@@ -71,7 +71,7 @@ from .stored_stats import _hole
 
 log = logging.getLogger(__name__)
 
-FORMAT = 1                 # the body's format (shotcast-cloud's contract/round-body-v1.schema.json)
+FORMAT = 1                 # the body's format (roundlocker-cloud's contract/round-body-v1.schema.json)
 RETRY_BASE_S = 30.0
 RETRY_MAX_S = 3600.0
 REFUSED_S = 86400.0        # how long a round the API refused waits for its next try
@@ -115,7 +115,7 @@ THROTTLE_MAX_S = 86400.0     # (the API's longest allowance is a day's)
 
 
 
-# When a round is done, and so sent. A round goes to Shotcast Cloud once, and nothing that changes
+# When a round is done, and so sent. A round goes to RoundLocker Cloud once, and nothing that changes
 # here afterwards follows it, so it waits till the booth has stopped adding to it: it has ended, and
 # what would be sent hasn't changed for QUIET_S (no shot or line added, no shot's data changed),
 # as the uploader has watched it (Pace: elapsed seconds, not the time of day).
@@ -257,7 +257,7 @@ def bind(db_path: str, key: tuple | list) -> None:
         with _txn(db, "IMMEDIATE"):
             got = bound(db)
             if got is not None and got != tuple(key):
-                raise NotThisPairing(f"{db_path} is already bound to another Shotcast Cloud pairing")
+                raise NotThisPairing(f"{db_path} is already bound to another RoundLocker Cloud pairing")
             db.execute("INSERT OR IGNORE INTO cloud_pairing (one, api, tenant_id, device_id, bound_at) "
                        "VALUES (1, ?, ?, ?, ?)", (*key, time.time()))
     finally:
@@ -275,7 +275,7 @@ def bound(db: sqlite3.Connection) -> tuple | None:
 
 def claim_codes(db: sqlite3.Connection, uuid: str) -> dict[str, str]:
     """A code for each of a round's players, by slot: what a customer at a venue claims the round with
-    (shotcast-cloud's docs/dev/claims.md; the bay's cards, cloud_cards, show it as a QR). Made here,
+    (roundlocker-cloud's docs/dev/claims.md; the bay's cards, cloud_cards, show it as a QR). Made here,
     once, when first asked for, and kept with the round: its body carries each code's hash
     (`slots[].claim_hash`), and the cloud keeps the first hash it's sent, so a code must never change.
     Made for every round: a tenant that isn't a venue ignores the hashes. Not inside a transaction of
@@ -495,7 +495,7 @@ def body(db: sqlite3.Connection, uuid: str, unanswered: bool = False) -> tuple[d
     cards = [c for c in cards if last[c["side"]] == c["id"]]
     for c in cards:
         if c["side"] not in side_of:   # (a card none of the round's players is on: nobody's to file)
-            log.warning("Shotcast Cloud: round %s: the card for %r has no player in the round; not sent", uuid, c["side"])
+            log.warning("RoundLocker Cloud: round %s: the card for %r has no player in the round; not sent", uuid, c["side"])
     flags = cards + shots
     mark = ("tournament" if any(r.get("is_tournament") for r in flags)
             else "league" if any(r.get("is_league") for r in flags)
@@ -573,7 +573,7 @@ def _point(x: Any, z: Any) -> list[float] | None:
 
 def _hole_layouts(layouts: list[dict[str, Any]], shots: list[dict[str, Any]],
                   until: float | None = None) -> list[dict[str, Any]]:
-    """Each hole the round played, as its replay is drawn (shotcast_scoring.replay._layout_for, as
+    """Each hole the round played, as its replay is drawn (roundlocker_scoring.replay._layout_for, as
     the booth's own page picks them): the tee (this round's, else the course's latest), this round's
     pin (none for a round quit before GSPro logged it: the cloud estimates it as the booth does), the
     course designer's aim point, par and tee box. World metres, x and z (the map from above)."""
@@ -624,7 +624,7 @@ def encode(b: dict[str, Any]) -> bytes:
         whole = whole or packed
         if len(data) <= MAX_INFLATED and len(packed) <= MAX_BODY:
             if drop is not None:
-                log.warning("Shotcast Cloud: round %s is too big whole; sent without some of its tracks or commentary",
+                log.warning("RoundLocker Cloud: round %s is too big whole; sent without some of its tracks or commentary",
                             out["round"].get("id"))
             return packed
     return whole
@@ -663,7 +663,7 @@ def _watch(db: sqlite3.Connection, pace: Pace, rows: list[sqlite3.Row]) -> set[s
             if got is not None:
                 pace.note(r["uuid"], _signature(got[0]))
         except Exception:   # noqa: BLE001 - a damaged row, a value that can't be sent
-            log.warning("Shotcast Cloud: round %s can't be read to send", r["uuid"], exc_info=True)
+            log.warning("RoundLocker Cloud: round %s can't be read to send", r["uuid"], exc_info=True)
             bad.add(r["uuid"])
     return bad
 
@@ -813,10 +813,10 @@ def send_pictures(cl: Any, db: sqlite3.Connection, uuid: str) -> int:
                       for n, p in held.items()]})
         answer = r.json() if r.status_code == 200 else None
     except Exception as e:   # noqa: BLE001 - the network: next time
-        log.info("Shotcast Cloud: hole pictures not checked (%s)", e)
+        log.info("RoundLocker Cloud: hole pictures not checked (%s)", e)
         return 0
     if not isinstance(answer, dict):
-        log.info("Shotcast Cloud: hole pictures not checked (%s)", r.status_code)
+        log.info("RoundLocker Cloud: hole pictures not checked (%s)", r.status_code)
         return 0
 
     def drop(hole: int) -> None:
@@ -825,7 +825,7 @@ def send_pictures(cl: Any, db: sqlite3.Connection, uuid: str) -> int:
         row = held[hole]["row"]   # (that picture only: not one grabbed since, which can reuse its id)
         db.execute("DELETE FROM hole_images WHERE id = ? AND image = ?", (row["id"], row["image"]))
         db.commit()
-        log.info("Shotcast Cloud: %s hole %s's picture was removed in the cloud; it's grabbed again next time",
+        log.info("RoundLocker Cloud: %s hole %s's picture was removed in the cloud; it's grabbed again next time",
                  course, hole)
 
     for hole in answer.get("drop") or []:
@@ -843,7 +843,7 @@ def send_pictures(cl: Any, db: sqlite3.Connection, uuid: str) -> int:
                 # (taken in this round, or in an earlier one at the course: the cloud says which)
                 "round_id": uuid if im["session_id"] in sessions else None})
         except Exception as e:   # noqa: BLE001 - the network: next time
-            log.info("Shotcast Cloud: hole %s's picture not sent (%s)", hole, e)
+            log.info("RoundLocker Cloud: hole %s's picture not sent (%s)", hole, e)
             return sent
         if r.status_code == 429:
             return sent
@@ -855,7 +855,7 @@ def send_pictures(cl: Any, db: sqlite3.Connection, uuid: str) -> int:
             except ValueError:
                 pass
         else:
-            log.info("Shotcast Cloud: hole %s's picture refused (%s)", hole, r.status_code)
+            log.info("RoundLocker Cloud: hole %s's picture refused (%s)", hole, r.status_code)
     return sent
 
 
@@ -873,7 +873,7 @@ def _send(cl: Any, db: sqlite3.Connection, uuid: str, built: bytes, pace: Pace, 
     except CloudError:   # (not paired, or paired elsewhere meanwhile: nothing more is sent)
         raise
     except Exception as e:   # noqa: BLE001 - the network
-        _backoff(db, uuid, pace, f"couldn't reach Shotcast Cloud: {e}")
+        _backoff(db, uuid, pace, f"couldn't reach RoundLocker Cloud: {e}")
         out.waiting += 1
         return False
     answer = _answer(r) or {}
@@ -883,7 +883,7 @@ def _send(cl: Any, db: sqlite3.Connection, uuid: str, built: bytes, pace: Pace, 
         # A server rolled back since its sync listed `unanswered`: the round once more without the
         # hint, as an older server is sent it, and no more of them this run.
         pace.unanswered_refused = True
-        log.warning("Shotcast Cloud refused round %s's unanswered league hint (HTTP 422): sent without it,"
+        log.warning("RoundLocker Cloud refused round %s's unanswered league hint (HTTP 422): sent without it,"
                     " and no more of them this run", uuid)
         return _send(cl, db, uuid, without, pace, out)
     # The cloud's own word that it has the round: taken now, here already with these same bytes'
@@ -896,17 +896,17 @@ def _send(cl: Any, db: sqlite3.Connection, uuid: str, built: bytes, pace: Pace, 
         try:
             send_pictures(cl, db, uuid)
         except sqlite3.Error as e:   # (a locked file: the pictures go after the next round there)
-            log.info("Shotcast Cloud: the round's hole pictures weren't sent (%s)", e)
+            log.info("RoundLocker Cloud: the round's hole pictures weren't sent (%s)", e)
         return True
     if r.status_code == 409 and error == "not_bay_writer":
-        raise Blocked("another PC now writes this bay's rounds on Shotcast Cloud: pair this PC again to send its rounds")
+        raise Blocked("another PC now writes this bay's rounds on RoundLocker Cloud: pair this PC again to send its rounds")
     if r.status_code == 403 and error == "league_suspended":
-        raise Blocked(f"Shotcast Cloud isn't taking rounds from this PC: {_message(r)}")
+        raise Blocked(f"RoundLocker Cloud isn't taking rounds from this PC: {_message(r)}")
     if r.status_code == 429:
         wait = _throttle(r, pace)
         db.execute("UPDATE cloud_uploads SET error = ? WHERE uuid = ?",
-                   (f"Shotcast Cloud: this PC's upload allowance is spent; waiting {int(wait)}s", uuid))
-        log.warning("Shotcast Cloud: this PC's upload allowance is spent; nothing sent for %ds", int(wait))
+                   (f"RoundLocker Cloud: this PC's upload allowance is spent; waiting {int(wait)}s", uuid))
+        log.warning("RoundLocker Cloud: this PC's upload allowance is spent; nothing sent for %ds", int(wait))
         out.waiting += 1
         return False
     # Anything else isn't the cloud having it: the round is tried again later, and shows as behind
@@ -924,9 +924,9 @@ def _send(cl: Any, db: sqlite3.Connection, uuid: str, built: bytes, pace: Pace, 
         what = "the round is too big to send"
     else:
         what = _message(r) if refused else "an answer this PC doesn't understand" if r.status_code in (200, 201) else ""
-    again = _backoff(db, uuid, pace, f"Shotcast Cloud: HTTP {r.status_code}" + (f": {what}" if what else ""), refused)
+    again = _backoff(db, uuid, pace, f"RoundLocker Cloud: HTTP {r.status_code}" + (f": {what}" if what else ""), refused)
     if refused:
-        log.warning("Shotcast Cloud won't take round %s (%s): HTTP %s: %s", uuid,
+        log.warning("RoundLocker Cloud won't take round %s (%s): HTTP %s: %s", uuid,
                     "tried again later" if again else f"refused {MAX_REFUSALS} times: not tried again", r.status_code, what)
     if again:
         out.waiting += 1
@@ -1008,7 +1008,7 @@ def _drain(cl: Any, db: sqlite3.Connection, pace: Pace, settle: float) -> Draine
         try:
             built = _build(db, uuid, pace, settle)
         except Exception:   # noqa: BLE001 - it could be read a moment ago (_watch), and can't now
-            log.warning("Shotcast Cloud: round %s can't be read to send", uuid, exc_info=True)
+            log.warning("RoundLocker Cloud: round %s can't be read to send", uuid, exc_info=True)
             continue
         if built is None:
             if uuid in pace.seen and not pace.ready(uuid, settle):
@@ -1020,7 +1020,7 @@ def _drain(cl: Any, db: sqlite3.Connection, pace: Pace, settle: float) -> Draine
 
 
 # How `cloud status` words each kind of record (status, outstanding).
-STATUS_WORDS = (("in_progress", "in progress"), ("never", "not sent yet"), ("sent", "on Shotcast Cloud"))
+STATUS_WORDS = (("in_progress", "in progress"), ("never", "not sent yet"), ("sent", "on RoundLocker Cloud"))
 
 
 def _kinds(db: sqlite3.Connection) -> list[tuple[str, str, str | None]]:
@@ -1053,7 +1053,7 @@ def status(db_path: str) -> dict[str, int]:
 
 
 def behind(db_path: str) -> int:
-    """How many finished rounds aren't on Shotcast Cloud, whatever the reason (just over, never
+    """How many finished rounds aren't on RoundLocker Cloud, whatever the reason (just over, never
     sent, refused). The one measure of upload health: while it stays above 0 for long, the tray is
     red (cloud_booth) and `cloud upload` fails."""
     db = connect(db_path)
@@ -1064,7 +1064,7 @@ def behind(db_path: str) -> int:
 
 
 def outstanding(db_path: str) -> list[tuple[str, str]]:
-    """(uuid, what) for each round record that isn't on Shotcast Cloud as it stands here."""
+    """(uuid, what) for each round record that isn't on RoundLocker Cloud as it stands here."""
     db = connect(db_path)
     try:
         words = dict(STATUS_WORDS)

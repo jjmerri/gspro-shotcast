@@ -7,7 +7,7 @@ def build_llm(cfg: LLMConfig, *, ai=None) -> LLMClient:
         from .shotcast_client import ShotcastClient
 
         if ai is None:
-            raise RuntimeError("Shotcast model calls need a paired booth session")
+            raise RuntimeError("RoundLocker model calls need a paired booth session")
         return ShotcastClient(cfg, ai)
     if cfg.provider == "anthropic":
         from .anthropic_client import AnthropicClient

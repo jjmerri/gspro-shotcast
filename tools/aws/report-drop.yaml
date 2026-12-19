@@ -1,10 +1,10 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  GSPro Shotcast problem-report drop, for whoever supports Shotcast users (not needed for the stats
+  RoundLocker problem-report drop, for whoever supports RoundLocker users (not needed for the stats
   page). The tray's "Create a problem report" can send its zip here and gives the user a short code
   to pass on. Uploads are write-only (no one can list or download through it), one size-capped zip
-  each, rate-limited per IP and per day, checked to be a Shotcast report, and deleted after
-  KeepDays. Only someone with this AWS account reads them: shotcast fetch-report CODE.
+  each, rate-limited per IP and per day, checked to be a RoundLocker report, and deleted after
+  KeepDays. Only someone with this AWS account reads them: roundlocker fetch-report CODE.
   See DEPLOY.md#problem-report-drop.
 
 Parameters:
@@ -109,7 +109,7 @@ Resources:
                 Resource: !GetAtt Counters.Arn
 
   # Two jobs: a POST to its URL hands out one upload link (or says no, over a limit), and S3 calls it
-  # for each upload: a Shotcast report moves to kept/<code>.zip, anything else is deleted. A link
+  # for each upload: a RoundLocker report moves to kept/<code>.zip, anything else is deleted. A link
   # can be used again until it expires, so a later upload under a code already kept is deleted
   # without being read.
   Drop:
@@ -185,7 +185,8 @@ Resources:
                       if z.getinfo("summary.txt").compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
                           return False
                       with z.open("summary.txt") as f:
-                          return f.read(64).startswith(b"Shotcast problem report")
+                          # (Shotcast's: the app's name before the rename, which older versions still send.)
+                          return f.read(64).startswith((b"RoundLocker problem report", b"Shotcast problem report"))
               except Exception:
                   return False
 
@@ -229,7 +230,7 @@ Resources:
                       if os.path.exists(path):
                           os.remove(path)
                   if not ok:
-                      print(f"Deleting {key}: not a Shotcast report")
+                      print(f"Deleting {key}: not a RoundLocker report")
                   s3.delete_object(Bucket=bucket, Key=key)
 
           def handler(event, context):
@@ -274,5 +275,5 @@ Outputs:
     Description: "config.yaml: report.upload_url (the app's default points at the maintainer's)"
     Value: !GetAtt DropUrl.FunctionUrl
   BucketName:
-    Description: Where reports land (shotcast fetch-report reads it from this stack)
+    Description: Where reports land (roundlocker fetch-report reads it from this stack)
     Value: !Ref Bucket

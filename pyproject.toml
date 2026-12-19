@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "gspro-shotcast"
+name = "roundlocker"
 version = "0.1.0"
 description = "Shot tracking, stats and an AI broadcast booth for GSPro simulator golf"
 requires-python = ">=3.12"
@@ -30,7 +30,7 @@ dependencies = [
 capture = ["mss>=9", "rapidocr>=3", "onnxruntime>=1.17", "scapy>=2.5"]
 # Claude calls (the default pre-shot look, opener and closer) and the Google voices. The GPT calls
 # and the OpenAI voices need no extra package.
-# (segno: the QR codes on a Shotcast Cloud venue bay's claim cards, commentator/cloud_cards.py.)
+# (segno: the QR codes on a RoundLocker Cloud venue bay's claim cards, commentator/cloud_cards.py.)
 cloud = ["anthropic", "google-cloud-texttospeech>=2.27", "segno>=1.6"]
 # Optional: the fast minimap hazard read by TypeSafe's Jev (minimap.provider: jev).
 jev = ["typesafe-sdk>=0.7"]
@@ -42,26 +42,26 @@ publish = ["boto3", "imageio-ffmpeg>=0.5"]
 live = ["websocket-client>=1.7"]
 # Importing the league's yearly spreadsheets.
 league = ["openpyxl>=3.1"]
-# The Windows app's tray icon (`shotcast tray`).
+# The Windows app's tray icon (`roundlocker tray`).
 tray = ["pystray>=0.19"]
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "pytest-xdist>=3"]
 
 [project.scripts]
-shotcast = "commentator.__main__:main"
+roundlocker = "commentator.__main__:main"
 
 [tool.setuptools.packages.find]
-# shotcast_scoring (scoring/: the league scoring rules, shared with Shotcast Cloud) ships inside the app.
+# roundlocker_scoring (scoring/: the league scoring rules, shared with RoundLocker Cloud) ships inside the app.
 where = [".", "scoring/src"]
-include = ["commentator*", "shotcast_scoring*"]
+include = ["commentator*", "roundlocker_scoring*"]
 
 [tool.setuptools.package-data]
-commentator = ["*.html", "*.md", "*.ps1", "stats_vendor/*/*", "stats_app/*", "stats_app/icons/*"]
+commentator = ["*.html", "*.md", "*.ps1", "stats_vendor/*/*", "stats_app/*", "stats_app/icons/*", "brand/*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests", "scoring/tests"]
 pythonpath = ["scoring/src", "."]   # this checkout's scoring package, whatever the venv maps
 # In parallel, one worker per core (-n0 runs serially: quicker for one test); tests.cloud_isolation
-# keeps every test away from this PC's own Shotcast Cloud pairing; tests.shard adds --shard I/N (CI's
+# keeps every test away from this PC's own RoundLocker Cloud pairing; tests.shard adds --shard I/N (CI's
 # Windows run is split with it).
 addopts = "-n auto -p tests.cloud_isolation -p tests.shard"

@@ -37,7 +37,11 @@ These are read only by the round's own page (`renderRound`) and its share card (
 `teeText`, `ninePart`, `shotsUsed`, `roundSummary`, `puttText`, `mulliganTotal`):
 
     card summary tee tee_yards course_yards course_holes mulligans putt_split scramble sand
-    penalties longest_drive
+    penalties longest_drive teed
+
+`teed` is when the side hit its first shot of the round. The page lists a round's sides in that
+order (`roundSides`): the side picker, the scorecard's row per side (`sidesCard`) and the share card's.
+Before the details are read, the sides are in the order they were recorded.
 
 These were checked against every use in `stats_web.html`. The Records tab's `longest_drive` is the
 records' own, not the round's.
@@ -91,7 +95,9 @@ it through the nights' signatures, but a stored summary also follows things outs
   row can't be read: "Couldn't load this round's scorecard" plus a retry link; the rest of the
   page still works.
 - The "Share card" button appears once the details are in. `shareRound` must build the image
-  synchronously from the tap (iOS), so it can't wait on a fetch.
+  synchronously from the tap (iOS), so it can't wait on a fetch. For a round with more than one side,
+  the button opens a chooser first (everyone, or the sides ticked), and the chooser's Share button
+  is the tap that builds the image.
 - `withDetails(r)` merges the list entry, the side's row and its context's overrides, and fills
   each `vs[].season` from `state.data.players` for the current context. Each `vs` entry names its
   figure in `of` (`avg_to_par_9`, `fir_pct`, `gir_pct`, `putts_per_hole`), the same numbers the

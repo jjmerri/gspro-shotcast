@@ -1,5 +1,5 @@
 """A paired booth's leagues in the booth: each league the cloud keeps for this PC, as the booth reads
-a league, and the round's decision kept with it (shotcast-cloud's docs/dev/league-cloud.md, A2a).
+a league, and the round's decision kept with it (roundlocker-cloud's docs/dev/league-cloud.md, A2a).
 
 `load` makes a `CloudLeague` per active league with a setup (revision 1 on) that cloud_leagues kept
 for this pairing, the default league first. One is **live** when the PC holds a matching pair (its
@@ -58,7 +58,7 @@ REFUSED_DAYS = 7       # a round the cloud refused (or that keeps failing) count
 # The setup's keys the booth's commentators don't need (IDs and the scoring's settings).
 CLOUD_ONLY = ("flights", "handicap_updates", "handicap_allowances", "points_table", "timezone", "stroke_index")
 
-# The pack's talk section, there only with the Booth (shotcast-cloud's league_pack.TALK, WEEK_TALK).
+# The pack's talk section, there only with the Booth (roundlocker-cloud's league_pack.TALK, WEEK_TALK).
 TALK = ("flights", "ctp", "longest_drive", "holes")
 WEEK_TALK = ("net", "flight")
 
@@ -346,7 +346,7 @@ def load(logs: str | Path, bound: list | tuple, default: str | None = None,
                                    revision=entry["revision"] if pack is None else setup_entry["revision"],
                                    pending=bool(entry.get("next")), seasons=seasons.get(league_id)))
         except Exception as e:   # noqa: BLE001 - a setup this app can't read: that league is left out
-            log.warning("Shotcast Cloud: league %s's setup can't be read (%s); left out", league_id, e)
+            log.warning("RoundLocker Cloud: league %s's setup can't be read (%s); left out", league_id, e)
     return sorted(out, key=lambda lg: (not lg.default, lg.name.lower(), lg.cloud_id))
 
 
@@ -472,7 +472,7 @@ def local_played(db: sqlite3.Connection, league: CloudLeague, week_id: str, team
 
 def hint(db: sqlite3.Connection, uuid: str, slots: list[dict[str, Any]],
          unanswered: bool = False) -> dict[str, Any] | None:
-    """The upload's `round.league` for a round (shotcast-cloud's league-setup.md, "From the PC"):
+    """The upload's `round.league` for a round (roundlocker-cloud's league-setup.md, "From the PC"):
     decided, {how: auto, league_id, week_id, teams: {slot id: team id}}; not a league round,
     {how: auto, league_id: null}; undecided, or no decision (no league loaded), None. Decided by the
     players' answer to "League round?": how `asked` (league_id null is their "Practice"). Whenever the

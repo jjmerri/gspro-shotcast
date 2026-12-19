@@ -1,8 +1,10 @@
 """Updates for the Windows app (the tray, commentator/tray.py): the newest GitHub release's installer.
 
-A release carries `Shotcast-Setup-<version>.exe` and `<that name>.sha256`. The installer is
+A release carries `RoundLocker-Setup-<version>.exe` and `<that name>.sha256` (and the same installer
+as `Shotcast-Setup-<version>.exe`, the app's name before the rename, which is what its older versions
+look for; this takes either, RoundLocker's first). The installer is
 downloaded in the background and checked against the hash; the tray offers it (and, unless that's
-turned off, installs it by itself when Shotcast next starts or GSPro's been closed a while), and running it
+turned off, installs it by itself when RoundLocker next starts or GSPro's been closed a while), and running it
 (with only its progress window) replaces the app and starts the tray again, which then says whether
 the update took (`pending.json` next to the installer, `after_update`). Settings and the season file live outside
 the app's folder, so an update never touches them. Releases aren't code-signed yet; when they are,
@@ -21,9 +23,10 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-REPO = "jjmerri/gspro-shotcast"
+REPO = "jjmerri/roundlocker"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
-INSTALLER = re.compile(r"^Shotcast-Setup-.+\.exe$")
+INSTALLER = re.compile(r"^(RoundLocker|Shotcast)-Setup-(.+)\.exe$")
+DISTRIBUTIONS = ("roundlocker", "gspro-shotcast")   # (the second: its name before the rename)
 PENDING = "pending.json"
 INSTALL_LOG = "install.log"
 AUTO = "auto.json"
@@ -39,10 +42,12 @@ class Release:
 
 
 def current_version() -> str:
-    try:
-        return metadata.version("gspro-shotcast")
-    except metadata.PackageNotFoundError:
-        return "0"
+    for name in DISTRIBUTIONS:
+        try:
+            return metadata.version(name)
+        except metadata.PackageNotFoundError:
+            pass
+    return "0"
 
 
 def parse(version: str) -> tuple[int, ...]:
@@ -62,7 +67,7 @@ def pick(data: dict) -> Release | None:
     if data.get("draft") or data.get("prerelease"):
         return None
     assets = {a.get("name", ""): a.get("browser_download_url", "") for a in data.get("assets") or []}
-    for name, url in assets.items():
+    for name, url in sorted(assets.items(), key=lambda a: not a[0].startswith("RoundLocker-")):
         if INSTALLER.match(name) and assets.get(name + ".sha256"):
             return Release(version=data.get("tag_name", "").lstrip("v"), url=url, sha256_url=assets[name + ".sha256"],
                            name=name, page=data.get("html_url", ""))
@@ -74,7 +79,7 @@ def check(current: str | None = None, client=None) -> Release | None:
     import httpx
 
     get = (client or httpx).get
-    r = get(API, headers={"Accept": "application/vnd.github+json", "User-Agent": "shotcast-updater"},
+    r = get(API, headers={"Accept": "application/vnd.github+json", "User-Agent": "roundlocker-updater"},
             timeout=20, follow_redirects=True)
     r.raise_for_status()
     release = pick(r.json())
@@ -107,8 +112,8 @@ def download(release: Release, dest: str | Path, client=None) -> Path:
         part.unlink(missing_ok=True)
         raise RuntimeError(f"{release.name} doesn't match its published hash")
     part.replace(out)
-    for old in dest.glob("Shotcast-Setup-*.exe"):
-        if old != out:
+    for old in dest.glob("*-Setup-*.exe"):
+        if old != out and INSTALLER.match(old.name):
             old.unlink(missing_ok=True)
     return out
 
@@ -131,9 +136,10 @@ def downloaded(folder: Path, current: str) -> tuple[str, Path] | None:
     """The newest installer `download` left in `folder` (only a checked one gets its name) that's
     newer than `current`, and its version; None without one."""
     found = []
-    for path in Path(folder).glob("Shotcast-Setup-*.exe"):
-        version = path.stem.removeprefix("Shotcast-Setup-")
-        if newer(version, current):
+    for path in Path(folder).glob("*-Setup-*.exe"):
+        m = INSTALLER.match(path.name)
+        version = m.group(2) if m else ""
+        if m and newer(version, current):
             found.append((parse(version), version, path))
     return max(found)[1:] if found else None
 
@@ -164,8 +170,8 @@ def after_update(folder: Path, version: str) -> tuple[bool, str, str] | None:
         note.unlink(missing_ok=True)
     want, was = str(pending.get("to", "")), str(pending.get("from", ""))
     if version == want:
-        return True, f"Shotcast is updated to {version} (from {was or 'the last version'}).", was
-    return False, (f"The update to {want} didn't install: this is still Shotcast {version}. "
+        return True, f"RoundLocker is updated to {version} (from {was or 'the last version'}).", was
+    return False, (f"The update to {want} didn't install: this is still RoundLocker {version}. "
                    f"The installer's log is {folder / INSTALL_LOG}."), was
 
 

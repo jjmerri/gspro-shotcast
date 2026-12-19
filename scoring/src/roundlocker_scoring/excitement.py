@@ -1,5 +1,5 @@
 """How excited the booth gets about a shot (0 to 10): the pure rules of the app's interest.py that
-its highlight reels rank moments by, shared with Shotcast Cloud (shotcast_scoring.highlights). The
+its highlight reels rank moments by, shared with RoundLocker Cloud (roundlocker_scoring.highlights). The
 app's interest.py keeps its own copy for now; the two are kept the same (its parity test).
 """
 from __future__ import annotations

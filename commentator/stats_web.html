@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Shotcast</title>
+<title>RoundLocker</title>
 <meta name="more-tab" content="More">
 <meta name="units" content="yd,mph">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="theme-color" content="#0f1715">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgcng9IjI0IiBmaWxsPSIjMTQxYTE3Ii8+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNyA3KSBzY2FsZSgxLjM0NCkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2Q0ZjUzYyIgc3Ryb2tlLXdpZHRoPSI3LjUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCI+PHBhdGggZD0iTTIwLjE3IDIxLjA4QTIxIDIxIDAgMCAxIDQyLjkyIDQzLjgzIi8+PHBhdGggZD0iTTE5LjMgMTEuMTJBMzEgMzEgMCAwIDEgNTIuODggNDQuNyIvPjxjaXJjbGUgY3g9IjIyIiBjeT0iNDIiIHI9IjE0LjUiIGZpbGw9IiNkNGY1M2MiIHN0cm9rZT0ibm9uZSIvPjwvZz48L3N2Zz4=">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjggMTI4Ij48cmVjdCB3aWR0aD0iMTI4IiBoZWlnaHQ9IjEyOCIgcng9IjMwIiBmaWxsPSIjMTIxNzE1Ii8+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNDMuNzEgMjIpIHNjYWxlKDAuODQwMCkiPjxnIHRyYW5zZm9ybT0ic2NhbGUoMC4wOTc2NTYyNSkiPjxwYXRoIGZpbGw9IiNkNGY1M2MiIGZpbGwtcnVsZT0iZXZlbm9kZCIgZD0iTTAgMEgxOTJWODMySDQ5NVYxMDI0SDBaTTYzIDExMkgxMjlBMzEgMzEgMCAwIDEgMTYwIDE0M1YxNDNBMzEgMzEgMCAwIDEgMTI5IDE3NEg2M0EzMSAzMSAwIDAgMSAzMiAxNDNWMTQzQTMxIDMxIDAgMCAxIDYzIDExMlpNNjMgMjM2SDEyOUEzMSAzMSAwIDAgMSAxNjAgMjY3VjI2N0EzMSAzMSAwIDAgMSAxMjkgMjk4SDYzQTMxIDMxIDAgMCAxIDMyIDI2N1YyNjdBMzEgMzEgMCAwIDEgNjMgMjM2Wk0xMzggNDkySDEzOEEyNCAyNCAwIDAgMSAxNjIgNTE2VjYyMkEyNCAyNCAwIDAgMSAxMzggNjQ2SDEzOEEyNCAyNCAwIDAgMSAxMTQgNjIyVjUxNkEyNCAyNCAwIDAgMSAxMzggNDkyWiIvPjxwYXRoIGZpbGw9IiNkNGY1M2MiIGQ9Ik0yMzIgNDg1SDM1N0w0OTUgNzkzSDM2OFoiLz48cGF0aCBmaWxsPSIjZmZmZmZmIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiIGQ9Ik0xOTIgMEgzNTdDNTQxIDAgNTQxIDQ4NiAzNTcgNDg2SDE5MlpNMjMyIDkyVjM5NEgzMTBDNDQwIDM5NCA0NDAgOTIgMzEwIDkyWiIvPjwvZz48L2c+PC9zdmc+">
 <style>
   :root { --bg:#0f1715; --panel:#16211e; --line:#24332f; --text:#e6efe9; --dim:#8fa59b; --accent:#5fc58a;
           --bad:#e07a6b; --birdie:#d9534f; --eagle:#f0ad4e; --bogey:#3a7bd5; --double:#24539c;
@@ -152,6 +152,12 @@
   button.link { background:none; border:none; color:var(--accent); cursor:pointer; font:inherit; padding:0; }
   .scorecard button.link.on { text-decoration:underline; font-weight:700; }
   .scorecard .nine { background:rgba(255,255,255,.04); font-weight:600; }
+  .scorecard.sides tr.sel td:first-child { color:var(--accent); font-weight:700; }
+  .scorecard.sides td:first-child { white-space:nowrap; }
+  .sharepick { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; padding:8px 12px; background:var(--panel);
+               border:1px solid var(--line); border-radius:8px; }
+  .sharepick label { cursor:pointer; white-space:nowrap; }
+  .sharepick .link:disabled { opacity:.4; cursor:default; }
   .replay { margin:10px 0; } .replay svg { background:var(--plot); border:1px solid var(--line); border-radius:8px; max-width:100%; height:auto; }
   /* The replay's animation: each element runs once and then holds the static drawing's look. */
   .rp-in { animation:rp-in .3s ease-out both; }
@@ -240,7 +246,7 @@
 </head>
 <body>
 <header>
-  <h1><svg id="logo" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="24" fill="#141a17"/><g transform="translate(7 7) scale(1.344)" fill="none" stroke="#d4f53c" stroke-width="7.5" stroke-linecap="round"><path d="M20.17 21.08A21 21 0 0 1 42.92 43.83"/><path d="M19.3 11.12A31 31 0 0 1 52.88 44.7"/><circle cx="22" cy="42" r="14.5" fill="#d4f53c" stroke="none"/></g></svg><span id="sitename">Shotcast</span></h1>
+  <h1><svg id="logo" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" rx="30" fill="#121715"/><g transform="translate(43.71 22) scale(0.8400)"><g transform="scale(0.09765625)"><path fill="#d4f53c" fill-rule="evenodd" d="M0 0H192V832H495V1024H0ZM63 112H129A31 31 0 0 1 160 143V143A31 31 0 0 1 129 174H63A31 31 0 0 1 32 143V143A31 31 0 0 1 63 112ZM63 236H129A31 31 0 0 1 160 267V267A31 31 0 0 1 129 298H63A31 31 0 0 1 32 267V267A31 31 0 0 1 63 236ZM138 492H138A24 24 0 0 1 162 516V622A24 24 0 0 1 138 646H138A24 24 0 0 1 114 622V516A24 24 0 0 1 138 492Z"/><path fill="#d4f53c" d="M232 485H357L495 793H368Z"/><path fill="#ffffff" fill-rule="evenodd" d="M192 0H357C541 0 541 486 357 486H192ZM232 92V394H310C440 394 440 92 310 92Z"/></g></g></svg><span id="sitename">RoundLocker</span></h1>
   <nav id="tabs"></nav>
   <div class="seg" id="ctx">
     <button data-ctx="" class="on">All</button>
@@ -270,8 +276,22 @@ const sectionOf = v => PAGES[v] || SECTIONS.find(s => s[2].includes(v))[0];
 const PERIODS = [["3m", "3 months"], ["6m", "6 months"], ["9m", "9 months"], ["1y", "1 year"], ["all", "All time"]];
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
                 set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
+// What this browser kept as "shotcast.*" before the rename (alerts and their subscription included), moved
+// to its "roundlocker.*" name once: one that's set already stands, and the old one goes.
+function moveOldKeys() {
+  try {
+    const old = [];
+    for (let i = 0; i < localStorage.length; i++) if (String(localStorage.key(i)).startsWith("shotcast.")) old.push(localStorage.key(i));
+    for (const k of old) {
+      const to = "roundlocker." + k.slice("shotcast.".length);
+      if (localStorage.getItem(to) === null) localStorage.setItem(to, localStorage.getItem(k));
+      localStorage.removeItem(k);
+    }
+  } catch (e) {}   // (no storage, or it's full: tried again next time)
+}
+moveOldKeys();
 const state = { tab: "home", ctx: "", data: null, player: null, me: "", mine: null, lastView: {},
-                seen: Number(store.get("shotcast.seen")) || 0, hcpClean: store.get("shotcast.hcpclean") === "1",
+                seen: Number(store.get("roundlocker.seen")) || 0, hcpClean: store.get("roundlocker.hcpclean") === "1",
                 round: null, roundGroup: null, sort: {}, more: {}, course: null, versus: [null, null],
                 session: null, transcript: null, transcriptFor: null, replays: {}, details: {}, sumWho: {}, readFrom: null, replayHole: null, replayOnly: false, shotView: null,
                 vods: undefined, vodsAll: null, clips: undefined, vod: null, schedule: undefined, period: null };
@@ -758,7 +778,7 @@ function shotActions(x) {
 // Rounds that ended after this device's last visit are tagged new; the mark moves on once seen.
 function markSeen() {
   const newest = Math.max(0, ...state.data.rounds.map(r => r.ended || 0));
-  if (newest > (Number(store.get("shotcast.seen")) || 0)) store.set("shotcast.seen", String(newest));
+  if (newest > (Number(store.get("roundlocker.seen")) || 0)) store.set("roundlocker.seen", String(newest));
 }
 
 const shownSort = {};   // each table's sort as drawn, defaults included, so a header click flips it
@@ -834,6 +854,46 @@ function scorecard(holes, replays) {
     <tr><td>Score</td>${row(h => `<td>${scoreCell(h.score, h.par)}</td>`,
       (l, hs) => `<td class="nine"><b>${sum(hs, "score")}</b>${both ? "" : toParOf(sum(hs, "score"), sum(hs, "par"))}</td>`,
       `<td><b>${gross}</b>${toParOf(gross, par)}</td>`)}</tr></table>`;
+}
+
+// A round's sides in the order they teed off (each one's first shot, in its details), else as recorded.
+function roundSides(round) {
+  const got = state.details[round], teed = s => {
+    const det = got && typeof got === "object" ? got[s.id] : null;
+    return det && det.teed != null ? det.teed : Infinity;
+  };
+  return state.data.rounds.filter(s => s.round === round)
+    .sort((a, b) => (teed(a) - teed(b)) || a.id - b.id);
+}
+
+// Every side's scores on one card (`rows`: { id, name, card }, in tee order), the side shown (`on`)
+// highlighted and the others a tap away.
+function sidesCard(rows, replays, on) {
+  const par = {};
+  for (const s of rows) for (const h of s.card || []) if (!(h.hole in par)) par[h.hole] = h.par;
+  const holes = Object.keys(par).map(Number).sort((a, b) => a - b).map(hole => ({ hole, par: par[hole] }));
+  if (!holes.length) return '<p class="empty">No hole-by-hole card recorded.</p>';
+  const sum = (hs, k) => hs.reduce((a, h) => a + h[k], 0);
+  const head = h => replays && replays[h.hole]
+    ? `<button class="link${state.replayHole === h.hole ? " on" : ""}" data-replay="${h.hole}" title="Replay this hole">${h.hole}</button>` : h.hole;
+  const nines = [["Out", holes.filter(h => h.hole <= 9)], ["In", holes.filter(h => h.hole > 9)]].filter(([, hs]) => hs.length);
+  const both = nines.length > 1;
+  const row = (cell, sub, tot) => nines.map(([label, hs]) => hs.map(cell).join("") + sub(label, hs)).join("") + (both ? tot : "");
+  const toParOf = (s, p) => ` <span class="sub">${toPar(s - p)}</span>`;
+  const line = s => {
+    const by = new Map((s.card || []).map(h => [h.hole, h]));
+    // A side's total over the holes it has a score on (one that joined late or left early: its own).
+    const total = (hs, nine) => {
+      const mine = hs.map(h => by.get(h.hole)).filter(Boolean);
+      return mine.length ? `<b>${sum(mine, "score")}</b>${nine && both ? "" : toParOf(sum(mine, "score"), sum(mine, "par"))}` : "";
+    };
+    return `<tr${s.id === on ? ' class="sel"' : ` class="click" data-round="${s.id}" title="Show ${esc(s.name)}'s round"`}><td>${esc(s.name)}</td>${row(
+      h => `<td>${by.has(h.hole) ? scoreCell(by.get(h.hole).score, by.get(h.hole).par) : ""}</td>`,
+      (l, hs) => `<td class="nine">${total(hs, true)}</td>`, `<td>${total(holes, false)}</td>`)}</tr>`;
+  };
+  return `<table class="scorecard sides"><tr><th>Hole</th>${row(h => `<th>${head(h)}</th>`, l => `<th class="nine">${l}</th>`, "<th>Tot</th>")}</tr>
+    <tr><td class="sub">Par</td>${row(h => `<td class="sub">${h.par}</td>`, (l, hs) => `<td class="sub nine">${sum(hs, "par")}</td>`, `<td class="sub">${sum(holes, "par")}</td>`)}</tr>
+    ${rows.map(line).join("")}</table>`;
 }
 
 // A hole drawn from the logged ball positions, seen from above and turned so the tee is at the bottom
@@ -1268,7 +1328,7 @@ function renderHome() {
 
 // What's new (commentator/changelog.md's stats-page part): the releases since this device last closed
 // the card, or the newest one on a first visit.
-const NEWS_KEY = "shotcast.news";
+const NEWS_KEY = "roundlocker.news";
 const mdLite = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
 const verNum = v => String(v).split(".").map(n => parseInt(n, 10) || 0);
 const verNewer = (a, b) => { const x = verNum(a), y = verNum(b);
@@ -1618,21 +1678,21 @@ function roundSummary(r) {
 // players themselves, since a practice round's team is no one's league side.
 const sideName = r => !r.league && r.side_players && r.side_players.length ? r.side_players.join(" & ") : r.side;
 
-// The app's logo (the tray icon) drawn on a canvas, size px square at x, y: a lime golf ball sending
-// two waves to the upper right, on a dark rounded square. Glyph units: a 64 square filling .714 of it.
+// The app's logo (the header's: RoundLocker's small monogram) drawn on a canvas, size px square at
+// x, y: a lime locker L and a white R on a dark rounded square. Its paths are in a 1024-unit grid,
+// placed in a 128 square as docs/brand/icon-small.svg places them.
+const LOGO_PATHS = [
+  ["#d4f53c", "M0 0H192V832H495V1024H0ZM63 112H129A31 31 0 0 1 160 143V143A31 31 0 0 1 129 174H63A31 31 0 0 1 32 143V143A31 31 0 0 1 63 112ZM63 236H129A31 31 0 0 1 160 267V267A31 31 0 0 1 129 298H63A31 31 0 0 1 32 267V267A31 31 0 0 1 63 236ZM138 492H138A24 24 0 0 1 162 516V622A24 24 0 0 1 138 646H138A24 24 0 0 1 114 622V516A24 24 0 0 1 138 492Z"],
+  ["#d4f53c", "M232 485H357L495 793H368Z"],
+  ["#ffffff", "M192 0H357C541 0 541 486 357 486H192ZM232 92V394H310C440 394 440 92 310 92Z"],
+];
 function drawLogo(g, x, y, size) {
-  const k = size * 0.714 / 64, o = (size - 64 * k) / 2, cx = x + o + 22 * k, cy = y + o + 42 * k, lime = "#d4f53c";
+  const k = size / 128;
   g.save(); g.beginPath();
-  if (g.roundRect) g.roundRect(x, y, size, size, size * 0.238); else g.rect(x, y, size, size);   // Safari before 16
-  g.fillStyle = "#141a17"; g.fill();
-  g.strokeStyle = lime; g.lineWidth = 5.5 * k; g.lineCap = "round";
-  for (const r of [21, 31]) { g.beginPath(); g.arc(cx, cy, r * k, -95 * Math.PI / 180, 5 * Math.PI / 180); g.stroke(); }
-  g.fillStyle = lime; g.beginPath(); g.arc(cx, cy, 13 * k, 0, 2 * Math.PI); g.fill();
-  g.fillStyle = "rgba(10,13,12,.17)";
-  for (let row = -3; row <= 3; row++) for (let col = -3; col <= 3; col++) {
-    const dx = col * 7 + (row % 2 ? 3.5 : 0), dy = row * 3.03;
-    if (Math.hypot(dx, dy) + 1.35 <= 12.4) { g.beginPath(); g.arc(cx + dx * k, cy + dy * k, 1.35 * k, 0, 2 * Math.PI); g.fill(); }
-  }
+  if (g.roundRect) g.roundRect(x, y, size, size, 30 * k); else g.rect(x, y, size, size);   // Safari before 16
+  g.fillStyle = "#121715"; g.fill();
+  g.translate(x + 43.71 * k, y + 22 * k); g.scale(0.84 * 0.09765625 * k, 0.84 * 0.09765625 * k);
+  for (const [color, d] of LOGO_PATHS) { g.fillStyle = color; g.fill(new Path2D(d), "evenodd"); }
   g.restore();
 }
 
@@ -1657,11 +1717,19 @@ function teeText(r, short = false) {
   return [r.tee && teeName(r.tee), len].filter(Boolean).join(" · ");
 }
 
-// A round as an image to post: course, player, score, the card, and the round's numbers.
-function shareCard(r) {
-  const holes = r.card || [], nines = [holes.slice(0, 9), holes.slice(9, 18)].filter(n => n.length);
-  const W = 1080, cell = 84, left = 140, top = 360, rowH = 54, block = rowH * 3 + 30;
-  const H = top + nines.length * block + 300;
+// A round as an image to post: course, player, score, the card, and the round's numbers. With
+// `sides` (more than one of the round's, with their details, in tee order): each one's score and its
+// row on the card, `r` highlighted, and its numbers when it's one of them.
+function shareCard(r, sides) {
+  if (sides && sides.length === 1) r = sides[0];
+  const many = sides && sides.length > 1 ? sides : null, hl = many ? many.find(s => s.id === r.id) : r;
+  const rows = many || [r], par = {};
+  for (const s of rows) for (const h of s.card || []) if (!(h.hole in par)) par[h.hole] = h.par;
+  const holes = Object.keys(par).map(Number).sort((a, b) => a - b).map(hole => ({ hole, par: par[hole] }));
+  const nines = [holes.filter(h => h.hole <= 9), holes.filter(h => h.hole > 9)].filter(n => n.length);
+  const W = 1080, cell = many ? 80 : 84, left = many ? 200 : 140, top = many ? 250 + many.length * 62 : 360, rowH = 54;
+  const block = rowH * (2 + rows.length) + 30;
+  const H = top + nines.length * block + (!many ? 300 : hl ? 340 : 60);
   const c = document.createElement("canvas");
   c.width = W; c.height = H;
   const g = c.getContext("2d");
@@ -1671,72 +1739,121 @@ function shareCard(r) {
         ACCENT = css("--accent", "#5fc58a");
   const font = (size, weight = 400) => (g.font = `${weight} ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`);
   const text = (t, x, y, color = TEXT, align = "left") => { g.fillStyle = color; g.textAlign = align; g.fillText(t, x, y); };
+  // A name cut to fit `w` pixels in the current font.
+  const fit = (t, w) => {
+    if (g.measureText(t).width <= w) return t;
+    while (t.length > 1 && g.measureText(t + "…").width > w) t = t.slice(0, -1);
+    return t + "…";
+  };
+  const parColor = d => d < 0 ? ACCENT : d > 0 ? "#e57373" : TEXT;
   g.fillStyle = BG; g.fillRect(0, 0, W, H);
   g.fillStyle = ACCENT; g.fillRect(0, 0, W, 10);
   drawLogo(g, 60, 42, 36);
-  font(28, 600); text("GSPro Shotcast", 108, 70, DIM);
+  font(28, 600); text("RoundLocker", 108, 70, DIM);
   font(30); text(r.date || "", W - 60, 70, DIM, "right");
   font(58, 700); text(r.course || "", 60, 150);
-  font(38, 500); text(sideName(r) + (r.format && r.format !== "individual" ? ` · ${r.format.replace("_", " ")}` : "")
-                       + (teeText(r, true) ? ` · ${teeText(r, true)}` : ""), 60, 205, DIM);
-  font(120, 700); text(String(r.gross ?? "–"), 60, 330);
-  const grossW = g.measureText(String(r.gross ?? "–")).width;
-  font(64, 600); text(r.to_par === null || r.to_par === undefined ? "" : toPar(r.to_par), 60 + grossW + 30, 330,
-                      r.to_par < 0 ? ACCENT : r.to_par > 0 ? "#e57373" : TEXT);
-  font(30); text(`${r.played}${r.played !== r.holes ? ` of ${r.holes}` : ""} holes`, W - 60, 330, DIM, "right");
+  const fmt = r.format && r.format !== "individual" ? r.format.replace("_", " ") : "";
+  if (many) {
+    // (the tees only when every side on the card played them: the round's tee box is one for all, so
+    // their own lengths must agree too)
+    const tees = new Set(many.map(s => `${teeText(s, true)}|${s.tee_yards ?? ""}`));
+    const tee = tees.size === 1 ? teeText(many[0], true) : "";
+    font(38, 500); text([fmt, tee].filter(Boolean).join(" · "), 60, 205, DIM);
+    many.forEach((s, i) => {
+      const y = 270 + i * 62, on = s === hl;
+      if (on) { g.fillStyle = ACCENT; g.fillRect(40, y - 40, 6, 52); }
+      font(40, on ? 700 : 500); text(fit(sideName(s), W - 480), 60, y, on ? ACCENT : TEXT);
+      font(26); if (s.played !== s.holes) text(`${s.played} of ${s.holes}`, W - 290, y, DIM, "right");
+      font(44, 700); text(String(s.gross ?? "–"), W - 170, y, TEXT, "right");
+      font(36, 600); text(s.to_par == null ? "" : toPar(s.to_par), W - 60, y, parColor(s.to_par), "right");
+    });
+  } else {
+    font(38, 500); text(sideName(r) + (fmt ? ` · ${fmt}` : "") + (teeText(r, true) ? ` · ${teeText(r, true)}` : ""), 60, 205, DIM);
+    font(120, 700); text(String(r.gross ?? "–"), 60, 330);
+    const grossW = g.measureText(String(r.gross ?? "–")).width;
+    font(64, 600); text(r.to_par === null || r.to_par === undefined ? "" : toPar(r.to_par), 60 + grossW + 30, 330, parColor(r.to_par));
+    font(30); text(`${r.played}${r.played !== r.holes ? ` of ${r.holes}` : ""} holes`, W - 60, 330, DIM, "right");
+  }
+  const totX = left + 9 * cell + 40;
   nines.forEach((nine, n) => {
     const y0 = top + n * block + 20;
     font(26, 600);
-    text("Hole", 60, y0 + rowH * 0.7, DIM); text("Par", 60, y0 + rowH * 1.7, DIM); text("Score", 60, y0 + rowH * 2.7, DIM);
+    text("Hole", 60, y0 + rowH * 0.7, DIM); text("Par", 60, y0 + rowH * 1.7, DIM);
     nine.forEach((h, i) => {
-      const x = left + i * cell + cell / 2, d = h.score - h.par;
+      const x = left + i * cell + cell / 2;
       font(26, 600); text(String(h.hole), x, y0 + rowH * 0.7, ACCENT, "center");
       font(28); text(String(h.par), x, y0 + rowH * 1.7, DIM, "center");
-      const cy = y0 + rowH * 2.5;
-      g.lineWidth = 3; g.strokeStyle = d < 0 ? "#e57373" : "#6fb3ff";
-      if (d < 0) { for (let k = 0; k < (d <= -2 ? 2 : 1); k++) { g.beginPath(); g.arc(x, cy, 26 - k * 7, 0, Math.PI * 2); g.stroke(); } }
-      else if (d > 0) { for (let k = 0; k < (d >= 2 ? 2 : 1); k++) g.strokeRect(x - 25 + k * 7, cy - 25 + k * 7, 50 - k * 14, 50 - k * 14); }
-      font(32, 600); text(String(h.score), x, y0 + rowH * 2.7, TEXT, "center");
     });
-    const tot = nine.reduce((a, h) => a + h.score, 0), par = nine.reduce((a, h) => a + h.par, 0);
-    font(26, 600); text(n ? "In" : nines.length > 1 ? "Out" : "Tot", left + 9 * cell + 40, y0 + rowH * 0.7, DIM, "center");
-    font(28); text(String(par), left + 9 * cell + 40, y0 + rowH * 1.7, DIM, "center");
-    font(32, 700); text(String(tot), left + 9 * cell + 40, y0 + rowH * 2.7, TEXT, "center");
+    font(26, 600); text(n ? "In" : nines.length > 1 ? "Out" : "Tot", totX, y0 + rowH * 0.7, DIM, "center");
+    font(28); text(String(nine.reduce((a, h) => a + h.par, 0)), totX, y0 + rowH * 1.7, DIM, "center");
+    rows.forEach((s, k) => {
+      const yr = y0 + rowH * (2 + k), on = many && s === hl;
+      if (on) { g.globalAlpha = 0.14; g.fillStyle = ACCENT; g.fillRect(44, yr + 2, W - 88, rowH - 4); g.globalAlpha = 1; }
+      font(26, 600); text(many ? fit(sideName(s), left - 70) : "Score", 60, yr + rowH * 0.7, on ? ACCENT : DIM);
+      const by = new Map((s.card || []).map(h => [h.hole, h]));
+      nine.forEach((h, i) => {
+        const got = by.get(h.hole);
+        if (!got) return;
+        const x = left + i * cell + cell / 2, d = got.score - got.par, cy = yr + rowH * 0.5;
+        g.lineWidth = 3; g.strokeStyle = d < 0 ? "#e57373" : "#6fb3ff";
+        if (d < 0) { for (let k = 0; k < (d <= -2 ? 2 : 1); k++) { g.beginPath(); g.arc(x, cy, 26 - k * 7, 0, Math.PI * 2); g.stroke(); } }
+        else if (d > 0) { for (let k = 0; k < (d >= 2 ? 2 : 1); k++) g.strokeRect(x - 25 + k * 7, cy - 25 + k * 7, 50 - k * 14, 50 - k * 14); }
+        font(32, 600); text(String(got.score), x, yr + rowH * 0.7, TEXT, "center");
+      });
+      const mine = nine.map(h => by.get(h.hole)).filter(Boolean);
+      if (mine.length) { font(32, 700); text(String(mine.reduce((a, h) => a + h.score, 0)), totX, yr + rowH * 0.7, TEXT, "center"); }
+    });
   });
+  if (!hl) return c;
   let y = top + nines.length * block + 60;
+  if (many) { font(26, 600); text(sideName(hl).toUpperCase(), 60, y, ACCENT); y += 50; }
   const pct = p => p && p[1] ? `${p[0]}/${p[1]}` : null;
-  const stats = [["Fairways", pct(r.fir)], ["Greens", pct(r.gir)], ["Putts", r.putts],
-                 ["Longest drive", r.longest_drive ? dist(r.longest_drive, 0) : null]].filter(s => s[1] !== null && s[1] !== undefined);
+  const stats = [["Fairways", pct(hl.fir)], ["Greens", pct(hl.gir)], ["Putts", hl.putts],
+                 ["Longest drive", hl.longest_drive ? dist(hl.longest_drive, 0) : null]].filter(s => s[1] !== null && s[1] !== undefined);
   stats.forEach(([k, v], i) => {
     const x = 60 + i * (W - 120) / stats.length;
     font(24, 600); text(k.toUpperCase(), x, y, DIM);
     font(44, 700); text(String(v), x, y + 52);
   });
   y += 120;
-  const m = r.summary, plain = h => h.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  const m = hl.summary, plain = h => h.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
   if (m && m.best_shot) { font(30); text("Best shot  " + plain(shotText(m.best_shot)), 60, y, TEXT); y += 50; }
   if (m && m.sg) { font(26); text(`Strokes gained vs. tour: ${signed(m.sg.total, 1)}`, 60, y, DIM); }
   return c;
 }
 
-async function shareRound(r, btn) {
-  const canvas = shareCard(r);
+// `sides`: the round's sides picked for the card (shareCard), else just `r`.
+async function shareRound(r, btn, sides) {
+  const canvas = shareCard(r, sides);
+  const one = sides && sides.length === 1 ? sides[0] : !sides || !sides.length ? r : null;
   // Built synchronously (not canvas.toBlob): a phone only opens its share sheet straight off the tap,
   // and iOS counts an await before navigator.share as the tap being over.
   const bin = atob(canvas.toDataURL("image/png").split(",")[1]);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   const blob = new Blob([bytes], { type: "image/png" });
-  const name = `${r.date}-${r.course}-${sideName(r)}`.replace(/[^\w-]+/g, "-") + ".png";
+  const name = [r.date, r.course, one && sideName(one)].filter(Boolean).join("-").replace(/[^\w-]+/g, "-") + ".png";
   const file = new File([blob], name, { type: "image/png" });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: `${sideName(r)} at ${r.course}` }); return; } catch (e) { if (e.name === "AbortError") return; }
+    try { await navigator.share({ files: [file], title: one ? `${sideName(one)} at ${r.course}` : `${r.course}, ${r.date}` }); return; }
+    catch (e) { if (e.name === "AbortError") return; }
   }
+  const label = btn.textContent;
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   btn.textContent = "Saved the image";
-  setTimeout(() => (btn.textContent = "Share card"), 2000);
+  setTimeout(() => (btn.textContent = label), 2000);
+}
+
+// The share card's chooser, for a round with more than one side: everyone, or the sides ticked.
+function sharePicker(r, sides) {
+  const ids = state.sharePick.ids;
+  return `<div class="sharepick"><span class="sub">On the card:</span>
+    <label><input type="checkbox" data-sharepickall${ids.length === sides.length ? " checked" : ""}> Everyone</label>
+    ${sides.map(s => `<label><input type="checkbox" data-sharepickside="${s.id}"${ids.includes(s.id) ? " checked" : ""}> ${esc(sideName(s))}</label>`).join("")}
+    <button class="link" data-sharecard="${r.id}"${ids.length ? "" : " disabled"}>Share</button>
+    <button class="link" data-sharepick="">Cancel</button></div>`;
 }
 
 const roundKind = r => r.league ? "league" : r.tournament ? "tournament" : "practice";
@@ -1830,7 +1947,7 @@ function renderRound() {
   if (state.details[r.round] === undefined) loadRound(r.round);
   const full = withDetails(r), x = full || r;   // (its scorecard and the rest: dashes till they're read)
   const failed = !full && state.details[r.round] !== "loading";   // (unreadable, or not in the files)
-  const sides = d.rounds.filter(x => x.round === r.round);
+  const sides = roundSides(r.round);
   const pick = sides.length > 1 ? `<div class="controls"><div class="seg">${sides.map(x =>
     `<button data-round="${x.id}" class="${x.id === r.id ? "on" : ""}">${esc(sideName(x))} <span class="sub">${toPar(x.to_par)}</span></button>`).join("")}</div></div>` : "";
   const known = new Set(d.players.map(p => p.name));
@@ -1847,8 +1964,11 @@ function renderRound() {
       `<button class="link" data-exclround="${r.round}" data-ended="${r.round_end}" data-on="1" title="Keep it listed on this PC, but out of every stat (and off the published site)">Exclude from stats</button>`,
       `<button class="link danger" data-delround="${r.round}" data-ended="${r.round_end}" title="Remove the round and its shots for good">Delete round</button>`].join("")}</div></details>` : "";
   const acts = group("Watch", [reelBtn(r.round), watchBtn(r.started, "▶ Watch the round"), said])
-    + group("Share", [full && `<button class="link" data-sharecard="${r.id}" title="An image of this round to post or send">Share card</button>`,
+    + group("Share", [full && (sides.length > 1
+                        ? `<button class="link" data-sharepick="${r.id}" title="An image of this round to post or send: everyone's scores, or the players you pick">Share card</button>`
+                        : `<button class="link" data-sharecard="${r.id}" title="An image of this round to post or send">Share card</button>`),
                       shareBtn(hashFor("round", { id: r.id }), "this round", "Share link")])
+    + (full && sides.length > 1 && state.sharePick && state.sharePick.round === r.round ? sharePicker(r, sides) : "")
     + manage;
   return back + `<h2>${esc(r.date)} · <a class="link" href="${esc(hashFor("courses", { course: r.course }))}">${esc(r.course)}</a></h2>${pick}
     <p>${who}${team} · ${esc(r.format.replace("_", " "))}${teeText(x) ? ` · ${esc(teeText(x))}` : ""}${roundTags(r)}${freshTag(r)}</p>
@@ -1859,7 +1979,9 @@ function renderRound() {
       <div class="card"><div class="k">Penalties · mulligans</div><div class="v">${dash(x.penalties)} · ${mulliganTotal(x)}</div><div class="sub">${[mulliganText(x), x.longest_drive ? `longest drive ${dist(x.longest_drive, 0)}` : ""].filter(Boolean).join(" · ")}</div></div>
     </div>
     <div class="ractions">${acts}</div>
-    <h2>Scorecard</h2><div class="round">${full ? scorecard(x.card, reps) + shotsUsed(x, reps) + replayPart(reps, x) + roundSummary(x)
+    <h2>Scorecard</h2><div class="round">${full ? (sides.length > 1
+        ? sidesCard(sides.map(s => ({ id: s.id, name: sideName(s), card: s.id === r.id ? x.card : (withDetails(s) || {}).card })), reps, r.id)
+        : scorecard(x.card, reps)) + shotsUsed(x, reps) + replayPart(reps, x) + roundSummary(x)
       : failed ? `<p class="empty">Couldn't load this round's scorecard. <button class="link" data-retryround="${r.round}">Try again</button></p>`
       : '<p class="sub">Loading the scorecard…</p>'}</div>`;
 }
@@ -2907,7 +3029,7 @@ document.addEventListener("click", (e) => {
     return;
   }
   const t = e.target.closest("[data-tab],[data-section],[data-ctx],[data-sort],[data-player],[data-round],[data-course],"
-                             + "[data-share],[data-replay],[data-replayagain],[data-replayonly],[data-sumwho],[data-shotview],[data-exclround],[data-delround],[data-delvod],[data-leagueround],[data-sharecard],[data-retryround],[data-period],[data-vod],[data-clip],[data-reel],[data-link],[data-more],[data-onlyme],[data-hcpclean],[data-dispclub],[data-recap]");
+                             + "[data-share],[data-replay],[data-replayagain],[data-replayonly],[data-sumwho],[data-shotview],[data-exclround],[data-delround],[data-delvod],[data-leagueround],[data-sharecard],[data-sharepick],[data-retryround],[data-period],[data-vod],[data-clip],[data-reel],[data-link],[data-more],[data-onlyme],[data-hcpclean],[data-dispclub],[data-recap]");
   if (!t) return;
   if ("dispclub" in t.dataset) {
     state.dispClub = t.dataset.dispclub || null;
@@ -2916,7 +3038,7 @@ document.addEventListener("click", (e) => {
   }
   if (t.dataset.hcpclean) {
     state.hcpClean = t.dataset.hcpclean === "1";
-    store.set("shotcast.hcpclean", state.hcpClean ? "1" : null);
+    store.set("roundlocker.hcpclean", state.hcpClean ? "1" : null);
     useHcp();
     render();
     return;
@@ -2959,9 +3081,18 @@ document.addEventListener("click", (e) => {
     render();
     return;
   }
+  if ("sharepick" in t.dataset) {
+    const r = t.dataset.sharepick && state.data.rounds.find(r => r.id === +t.dataset.sharepick);
+    const open = r && !(state.sharePick && state.sharePick.round === r.round);
+    state.sharePick = open ? { round: r.round, ids: roundSides(r.round).map(s => s.id) } : null;
+    render();
+    return;
+  }
   if (t.dataset.sharecard) {
     const r = state.data.rounds.find(r => r.id === +t.dataset.sharecard), x = r && withDetails(r);
-    if (x) shareRound(x, t);
+    const p = r && state.sharePick && state.sharePick.round === r.round ? state.sharePick : null;
+    const sides = p && roundSides(r.round).filter(s => p.ids.includes(s.id)).map(withDetails).filter(Boolean);
+    if (x && !(sides && !sides.length)) shareRound(x, t, sides);
     return;
   }
   if (t.dataset.leagueround) {
@@ -3054,6 +3185,15 @@ document.addEventListener("click", (e) => {
 
 document.addEventListener("change", (e) => {
   const t = e.target;
+  if (state.sharePick && (t.dataset.sharepickall !== undefined || t.dataset.sharepickside !== undefined)) {
+    // The share card's chooser: Everyone ticks every side; unticked, just the one shown.
+    const all = roundSides(state.sharePick.round).map(s => s.id), id = +t.dataset.sharepickside;
+    const ids = t.dataset.sharepickall !== undefined ? (t.checked ? all : [state.round])
+      : t.checked ? [...state.sharePick.ids, id] : state.sharePick.ids.filter(x => x !== id);
+    state.sharePick.ids = all.filter(x => ids.includes(x));
+    render();
+    return;
+  }
   if (t.dataset.versus !== undefined) {
     state.versus[+t.dataset.versus] = t.value;
     render();
@@ -3188,7 +3328,7 @@ async function postPush(sub, topics) {
 
 // The subscription the server last heard about from this browser. One it has replaced (a new key, or
 // Firefox handing out a new one) is turned off there, or every alert would go to each of them.
-const SUB_AT = "shotcast.alerts.sub";
+const SUB_AT = "roundlocker.alerts.sub";
 async function dropOldSub(endpoint) {
   const old = store.get(SUB_AT);
   if (!old || old === endpoint) return;
@@ -3233,7 +3373,7 @@ function setAlerts(topics, asked = Promise.resolve(Notification.permission)) {
       }
     }
     app.topics = topics;
-    store.set("shotcast.alerts", topics.length ? JSON.stringify(topics) : null);
+    store.set("roundlocker.alerts", topics.length ? JSON.stringify(topics) : null);
   })().catch(e => { app.error = e.message || String(e); })
     .finally(() => { app.busy = false; drawAppPanel(); drawAppBtn(); });
 }
@@ -3267,7 +3407,7 @@ async function initApp() {
   } catch (e) { app.key = null; }
   if (!app.key) return;
   let stored = [];
-  try { stored = JSON.parse(store.get("shotcast.alerts") || "[]").filter(t => ALERT_TOPICS.some(a => a[0] === t)); }
+  try { stored = JSON.parse(store.get("roundlocker.alerts") || "[]").filter(t => ALERT_TOPICS.some(a => a[0] === t)); }
   catch (e) {}
   app.topics = stored.filter(offers);
   // Kinds this booth no longer sends (no league now): kept on the server they'd still go out with no
@@ -3279,7 +3419,7 @@ async function initApp() {
     try {
       const changes = app.changes, [, sub] = await pushReg();
       if (app.changes !== changes) {}   // the user changed them meanwhile: what they picked stands
-      else if (!sub) { app.topics = []; store.set("shotcast.alerts", null); dropOldSub(null).catch(() => {}); }
+      else if (!sub) { app.topics = []; store.set("roundlocker.alerts", null); dropOldSub(null).catch(() => {}); }
       else if (dropped && Notification.permission === "granted") setAlerts(app.topics);
       // The booth's key changed (a new PC): subscribe again with the new one, as allowed already. Or the
       // server may not know this subscription (it's not the one last sent): send it again.

@@ -141,7 +141,7 @@ def test_a_full_bay_of_any_names_still_makes_a_code_coarse_enough_to_scan(name, 
     assert len(set(shown)) == len(shown) or not any(shown)   # told apart, or left to the page's "Player N"
 
 
-PAGE_NAME = 64   # what shotcast-cloud's claim.js shows of a name (its slice)
+PAGE_NAME = 64   # what roundlocker-cloud's claim.js shows of a name (its slice)
 
 
 def _link_names(names):
@@ -472,7 +472,7 @@ def test_the_claims_asking_ending_takes_the_cards_down_with_it(tmp_path, api, mo
 
     def gone(now):
         if cards.shown is not None:
-            raise cloud.PairingChanged("this PC's Shotcast Cloud pairing changed")
+            raise cloud.PairingChanged("this PC's RoundLocker Cloud pairing changed")
 
     cards.ask = gone
 

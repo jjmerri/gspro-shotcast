@@ -20,7 +20,7 @@ Formats: "best_ball", "aggregate", "scramble" and "alternate" (the last two play
 
 Callers must pass clean data; the package does not validate. These are the app's rules as they've
 always run, taking what the app has always passed (a par of "4" on a card counts as 4, as int() takes
-it) and failing as they always have (the Shotcast Cloud server validates its input before calling
+it) and failing as they always have (the RoundLocker Cloud server validates its input before calling
 them). team_holes, new with the package, has a few rules of its own: see its docstring.
 """
 

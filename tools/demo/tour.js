@@ -2,7 +2,7 @@
 // site people install never has it). It offers itself on a first visit to the home page, steps through
 // the page's views, and ends with ×, "End tour" or Esc at any point. The "Tour" button brings it back.
 (() => {
-  const KEY = "shotcast.demo.tour";
+  const KEY = "roundlocker.demo.tour";   // (moved from "shotcast.demo.tour" by the page: moveOldKeys)
   const NAME = "Josh Mercer", ME = "player=Josh+Mercer";
   const VOD = "20261104-133911-67149a";   // Premonition: the round with a recording
   const COURSE = "Riviera";               // the round the card and replay show: Josh's latest there, tracked
@@ -16,8 +16,8 @@
   });
 
   const STEPS = [
-    { title: "Welcome to the Shotcast demo",
-      text: "Shotcast is an AI commentary booth for GSPro golf sims: two commentators call every shot live, and "
+    { title: "Welcome to the RoundLocker demo",
+      text: "RoundLocker is an AI commentary booth for GSPro golf sims: two commentators call every shot live, and "
           + "everything played lands on a stats site like this one. These are real rounds (names changed) "
           + "in a made-up league. Take a one-minute tour, or look around on your own." },
     { hash: "#home?player=", el: "#tabs", title: "The site",

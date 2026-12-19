@@ -348,7 +348,7 @@ def test_turning_the_booth_off_from_the_missing_keys_prompt_stops_it_asking(tmp_
     app._quit_lock, app._stop = __import__("threading").Lock(), __import__("threading").Event()
     tray.Tray.ask_for_keys(app)
     assert not app._commentary_on() and app.setup == [] and app.restarted == restarted
-    app._asked_keys = None   # (as after Shotcast restarts)
+    app._asked_keys = None   # (as after RoundLocker restarts)
     tray.Tray.ask_for_keys(app)
     assert len(app.asked) == 1
 
@@ -770,13 +770,15 @@ def test_a_booth_started_outside_the_tray_is_seen_when_asked(monkeypatch):
 @pytest.mark.parametrize("line, booth", [
     (r'"C:\Py\python.exe" -m commentator run --config config.yaml', True),
     (r'"C:\Py\python.exe" "C:\Py\Scripts\shotcast.exe" run', True),
-    (r'C:\Py\python.exe C:\Py\Scripts\shotcast run', True),
+    (r'"C:\Py\python.exe" "C:\Py\Scripts\roundlocker.exe" -v run', True),
+    (r'C:\Py\python.exe C:\Py\Scripts\roundlocker run', True),
+    (r'C:\Py\python.exe C:\Py\Scripts\roundlocker run', True),
     (r'"C:\Py\python.exe" "C:\Py\Scripts\shotcast.exe" -c other.yaml run', True),
     (r'"C:\Py\python.exe" "C:\Py\Scripts\shotcast.exe" -v run', True),
     (r'"C:\Py\python.exe" "C:\Py\Scripts\shotcast.exe" test-booth -c run.yaml', False),
     (r'"C:\Py\python.exe" "C:\Py\Scripts\shotcast.exe" -c run.yaml stats-web', False),
     (r'"C:\Py\python.exe" -m commentator stats-web -c run.yaml', False),
-    (r'"C:\Users\me\AppData\Local\Programs\Shotcast\python\pythonw.exe" -m commentator tray', False),
+    (r'"C:\Users\me\AppData\Local\Programs\RoundLocker\python\pythonw.exe" -m commentator tray', False),
     (r'"C:\Py\python.exe" "C:\Py\Scripts\shotcast.exe" test-booth', False),
 ])
 def test_a_booth_is_known_by_its_command_line_however_it_was_started(line, booth):
@@ -906,6 +908,6 @@ def test_the_tray_menu_keeps_the_booth_items_together_and_the_switches_in_option
     assert texts[i + 2:i + 4] == ["Test the booth...", "Set up the AI booth..."]
     options = dict(top)["Options"]
     assert [t for t, _ in options] == ["Check for updates automatically",
-                                       "Install updates automatically (as Shotcast starts, or when nobody's playing)",
+                                       "Install updates automatically (as RoundLocker starts, or when nobody's playing)",
                                        "Start with Windows", "Notify when the booth is ready"]
     assert not set(texts) & {t for t, _ in options}

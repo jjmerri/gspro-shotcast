@@ -1,14 +1,15 @@
-"""The Windows app: a tray icon that runs Shotcast in the background.
+"""The Windows app: a tray icon that runs RoundLocker in the background.
 
-`shotcast tray` (what the installer's shortcut and "Start with Windows" run) keeps the booth running
+`roundlocker tray` (what the installer's shortcut and "Start with Windows" run) keeps the booth running
 as a child process (restarting it if it crashes), serves the stats page on this PC, and puts the
 rest in the tray menu: the stats page, health warnings, settings, the screen check, a backup, updates
-and starting with Windows. Your files live in the home folder (%LOCALAPPDATA%\\Shotcast by default):
+and starting with Windows. Your files live in the home folder (%LOCALAPPDATA%\\RoundLocker by default):
 config.yaml, .env, the league file and logs\\ (the season database, backups and logs), apart from
 the app, so updating or reinstalling never touches them.
 """
 from __future__ import annotations
 
+import configparser
 import json
 import logging
 import os
@@ -21,7 +22,7 @@ import webbrowser
 from collections import deque
 from pathlib import Path
 
-from . import changelog
+from . import appdir, changelog
 from .cloud import EXPECT_ENV, booth_config, expectation, web_booth_url, web_stats_url
 from .cloud import enabled as cloud_enabled
 from .config import BOOTH_NOTE, BOOTH_STOP_CODE, BOOTH_STOPPED, ROUND_STATUS, ROUND_STATUS_EVERY_S
@@ -29,9 +30,11 @@ from .settings_files import env_value, set_commentary, set_env, set_yaml
 
 log = logging.getLogger(__name__)
 
-APP = "Shotcast"
-CHANGELOG_URL = "https://github.com/jjmerri/gspro-shotcast/blob/main/commentator/changelog.md"
+APP = "RoundLocker"
+OLD_APP = "Shotcast"   # its name before (the Run value, the tray's lock): see migrate
+CHANGELOG_URL = "https://github.com/jjmerri/roundlocker/blob/main/commentator/changelog.md"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"   # (Windows' own on/off for it)
 STATS_PORT = 8765
 PUBLISH_AFTER_EDIT_S = 60.0   # a run of edits on the local page goes up once, this long after the last
 ROUND_STATUS_STALE_S = 4 * ROUND_STATUS_EVERY_S   # older than this: the booth may have stopped
@@ -48,9 +51,13 @@ NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
 
 # ---- the home folder ----------------------------------------------------------------------
 
+def home_base() -> Path:
+    return Path(os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local"))
+
+
 def default_home() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(base) / APP
+    """%LOCALAPPDATA%\\RoundLocker, or the old Shotcast folder until it's been moved (appdir)."""
+    return appdir.folder(home_base())
 
 
 def _templates() -> Path:
@@ -112,39 +119,223 @@ def set_starts_with_windows(on: bool, home: Path | None = None) -> None:
         if on:
             winreg.SetValueEx(key, APP, 0, winreg.REG_SZ, run_command(home))
         else:
+            for name in (APP, OLD_APP):   # (the old one too, if its move hasn't finished: migrate_run_value)
+                try:
+                    winreg.DeleteValue(key, name)
+                except FileNotFoundError:
+                    pass
+
+
+def migrate_run_value(moved: tuple[Path, Path] | None = None) -> bool:
+    """The Run value from before the rename ("Shotcast") as this name's, its command kept, and with
+    `moved` (the old folder, the new one, once the folder's moved) a --home into the old folder
+    pointed at the new one: whether it changed."""
+    import winreg
+
+    changed = False
+    try:
+        run = winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE)
+    except FileNotFoundError:
+        return False   # (no Run key at all: nothing starts with Windows, so nothing to move)
+    with run as key:
+        try:
+            command, kind = winreg.QueryValueEx(key, OLD_APP)
+        except FileNotFoundError:
+            pass
+        else:
             try:
-                winreg.DeleteValue(key, APP)
+                winreg.QueryValueEx(key, APP)   # (set already: that one's kept)
             except FileNotFoundError:
+                _carry_approval(winreg)
+                winreg.SetValueEx(key, APP, 0, kind, command)
+            winreg.DeleteValue(key, OLD_APP)
+            _carry_approval(winreg, drop=True)   # (only once the old value's gone: it stays off till then)
+            changed = True
+        if moved:
+            try:
+                command, kind = winreg.QueryValueEx(key, APP)
+            except FileNotFoundError:
+                return changed
+            if isinstance(command, str) and (fixed := appdir.repoint(command, *moved)) != command:
+                winreg.SetValueEx(key, APP, 0, kind, fixed)
+                changed = True
+    return changed
+
+
+def _carry_approval(winreg, drop: bool = False) -> None:
+    """Windows' Startup apps switch for the old Run value (one turned off there stays off) copied onto the
+    new one's name; with `drop`, the old one deleted instead."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, APPROVED_KEY, 0,
+                            winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as key:
+            try:
+                state, kind = winreg.QueryValueEx(key, OLD_APP)
+            except FileNotFoundError:
+                return
+            if drop:
+                winreg.DeleteValue(key, OLD_APP)
+            else:
+                winreg.SetValueEx(key, APP, 0, kind, state)
+    except FileNotFoundError:
+        pass
+
+
+def migrate(home: str | Path | None = None) -> None:
+    """The tray's first start after the rename from Shotcast (and every start till it's all done),
+    while it's the only tray: the app's folder moved (appdir.migrate; the cloud's folder with it, or
+    on its own where that's elsewhere), the paths into the old folder that were written down (OBS's
+    stream output, config.yaml) pointed at the new one, OBS's profile and scene collection renamed,
+    the Start-with-Windows value renamed, and the settings key moved. Each step that can't be done now is tried again next
+    time; what happened goes to the tray's log (appdir.notes)."""
+    from . import cloud, live_stream, obs_setup
+
+    def inside(path: Path, folder: Path) -> bool:
+        return path == folder or folder in path.parents
+
+    if os.name == "nt":
+        try:
+            if migrate_settings():
+                appdir.notes.append(f"Moved the settings from HKCU\\{OLD_SETTINGS_KEY} to HKCU\\{SETTINGS_KEY}")
+        except OSError as e:   # (read from the old key meanwhile: _setting)
+            appdir.notes.append(f"Couldn't move the settings to HKCU\\{SETTINGS_KEY} yet ({e})")
+    given = Path(home).resolve() if home else None
+    for base in dict.fromkeys((home_base(), cloud.root_base())):
+        old = (Path(base) / OLD_APP).resolve()
+        if given is not None and inside(given, old):
+            continue   # (a --home inside the old folder: it stays where it is)
+        appdir.migrate(base)
+    obs_home = given or default_home()
+    try:
+        running = os.name == "nt" and obs_setup.portable_exe(obs_home).exists() and live_stream.obs_running()
+    except OSError:
+        running = True
+    # Once moved (now, or at an earlier start whose repointing didn't finish: appdir.MOVED_MARK till it
+    # has), the paths written into the old folder are pointed at the new one: each only changes what still
+    # points there, and a stale path that made the old folder again doesn't stop it.
+    done = True
+    for base in dict.fromkeys((home_base(), cloud.root_base())):
+        old, new = Path(base) / OLD_APP, Path(base) / APP
+        mark = new / appdir.MOVED_MARK
+        if new.is_dir() and (mark.exists() or not old.exists()):
+            done = _repoint(old, new, given, obs=not running) and done
+    old, new = home_base() / OLD_APP, home_base() / APP
+    mark = new / appdir.MOVED_MARK
+    moved = (old, new) if new.is_dir() and (mark.exists() or not old.exists()) else None
+    if not running:   # (OBS writes its own settings over these when it exits)
+        try:
+            if obs_setup.rename(obs_home):
+                appdir.notes.append(f"Renamed OBS's profile and scene collection to {obs_setup.NAME}")
+        except (OSError, ValueError, configparser.Error) as e:   # (an .ini OBS's own reader takes, this one not)
+            appdir.notes.append(f"Couldn't rename OBS's profile and scene collection yet ({e})")
+    if os.name == "nt":
+        try:
+            if migrate_run_value(moved):
+                appdir.notes.append(f"Start with Windows now starts {APP}")
+        except OSError as e:
+            done = False
+            appdir.notes.append(f"Couldn't rename the Start with Windows entry yet ({e})")
+    if done:
+        for base in dict.fromkeys((home_base(), cloud.root_base())):
+            try:
+                (Path(base) / APP / appdir.MOVED_MARK).unlink(missing_ok=True)
+            except OSError:
                 pass
 
 
-SETTINGS_KEY = r"Software\Shotcast"
+def _repoint(old: Path, new: Path, home: Path | None = None, obs: bool = True) -> bool:
+    """After the folder's moved: config.yaml's and OBS's stream output's paths into it, pointed at
+    its new place (in the new folder, its cloud profiles, and a --home elsewhere; OBS's only with `obs`,
+    as it isn't running). Whether it all could be."""
+    from . import obs_setup
+
+    ok = True
+    homes = [p for p in (new, home) if p is not None]
+    profiles = sorted(c.parent for c in (new / "cloud").glob("*/config.yaml"))
+    for where in dict.fromkeys(homes + profiles):
+        config = where / "config.yaml"
+        try:
+            text = config.read_text(encoding="utf-8")
+            if (fixed := appdir.repoint(text, old, new)) != text:
+                tmp = config.with_name(config.name + ".saving")
+                tmp.write_text(fixed, encoding="utf-8")
+                os.replace(tmp, config)
+                appdir.notes.append(f"Pointed {config}'s paths into {old} at {new}")
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            ok = False
+            appdir.notes.append(f"Couldn't point {config}'s paths at {new} ({e})")
+        if where not in homes:
+            continue   # (a cloud profile: OBS is the self-hosted home's)
+        if not obs:
+            ok = False   # (OBS writes its own settings over these when it exits: next start)
+            continue
+        try:
+            if obs_setup.repoint(where, old, new):
+                appdir.notes.append(f"Pointed {where}'s OBS stream output at {new}")
+        except OSError as e:
+            ok = False
+            appdir.notes.append(f"Couldn't point {where}'s OBS stream output at {new} ({e})")
+    return ok
+
+
+SETTINGS_KEY = r"Software\RoundLocker"   # the installer's and the menu's settings
+OLD_SETTINGS_KEY = r"Software\Shotcast"   # theirs before the rename: moved by migrate_settings, read till then
+
+
+def migrate_settings() -> bool:
+    """The settings key from before the rename moved to this name's: each value the new key doesn't
+    have yet (the installer may have written some already) copied over, then the old key deleted.
+    Whether there was an old key."""
+    import winreg
+
+    try:
+        old = winreg.OpenKey(winreg.HKEY_CURRENT_USER, OLD_SETTINGS_KEY, 0, winreg.KEY_READ)
+    except FileNotFoundError:
+        return False
+    with old, winreg.CreateKey(winreg.HKEY_CURRENT_USER, SETTINGS_KEY) as new:
+        i = 0
+        while True:
+            try:
+                name, value, kind = winreg.EnumValue(old, i)
+            except OSError as e:
+                if getattr(e, "winerror", None) == 259:   # (ERROR_NO_MORE_ITEMS: all copied)
+                    break
+                raise   # (any other: the old key's kept, and read from, till a start that can)
+            i += 1
+            try:
+                winreg.QueryValueEx(new, name)
+            except FileNotFoundError:
+                winreg.SetValueEx(new, name, 0, kind, value)
+    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, OLD_SETTINGS_KEY)
+    return True
+
+
+def _setting(winreg, name: str):
+    """A value from the settings key, else from the old one (not moved yet: migrate_settings)."""
+    for sub in (SETTINGS_KEY, OLD_SETTINGS_KEY):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub) as key:
+                return winreg.QueryValueEx(key, name)[0]
+        except FileNotFoundError:
+            continue
+    raise FileNotFoundError(name)
 
 
 def checks_for_updates() -> bool:
     """Whether to ask GitHub for updates by itself (the installer's tick box, then the menu's)."""
-    try:
-        import winreg
-
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, SETTINGS_KEY) as key:
-            return bool(winreg.QueryValueEx(key, "CheckForUpdates")[0])
-    except (OSError, ImportError):
-        return True
+    return _flag("CheckForUpdates", True)
 
 
 def set_checks_for_updates(on: bool) -> None:
-    import winreg
-
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, SETTINGS_KEY) as key:
-        winreg.SetValueEx(key, "CheckForUpdates", 0, winreg.REG_DWORD, int(on))
+    _set_flag("CheckForUpdates", on)
 
 
 def _flag(name: str, default: bool) -> bool:
     try:
         import winreg
 
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, SETTINGS_KEY) as key:
-            return bool(winreg.QueryValueEx(key, name)[0])
+        return bool(_setting(winreg, name))
     except (OSError, ImportError):
         return default
 
@@ -166,7 +357,7 @@ def set_notifies_when_ready(on: bool) -> None:
 
 
 def installs_updates() -> bool:
-    """Whether a downloaded update installs by itself: as Shotcast starts, or once GSPro's been closed
+    """Whether a downloaded update installs by itself: as RoundLocker starts, or once GSPro's been closed
     (or nobody's struck a ball) IDLE_INSTALL_S (the menu's tick box). Off, it waits for Restart to update."""
     return _flag("InstallUpdates", True)
 
@@ -206,12 +397,11 @@ def pending_installer_gspro_dir() -> str | None:
     try:
         import winreg
 
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, SETTINGS_KEY) as key:
-            folder = winreg.QueryValueEx(key, "GSProDir")[0]
-            try:
-                applied = winreg.QueryValueEx(key, "GSProDirApplied")[0]
-            except OSError:
-                applied = ""
+        folder = _setting(winreg, "GSProDir")
+        try:
+            applied = _setting(winreg, "GSProDirApplied")
+        except OSError:
+            applied = ""
     except (OSError, ImportError):
         return None
     return None if not folder or gspro_dir.same(folder, applied) else folder
@@ -271,9 +461,10 @@ def health_issues(log_dir: str | Path, name: str = "health.json") -> list[tuple[
     return sorted(issues, key=lambda i: i[0] != "fail")
 
 
-# A booth's command line: `python -m commentator run`, or pip's launcher (`python ...\shotcast.exe run`),
-# either with options (-c file, -v) before `run` (the word itself, not a file named run.yaml).
-BOOTH_COMMAND = r"(commentator.* |shotcast(\.exe)?.?(\s+-\S+(\s+[^-\s]\S*)?)*\s+)run(?=\s|$)"
+# A booth's command line: `python -m commentator run`, or pip's launcher (`python ...\roundlocker.exe run`,
+# or shotcast.exe, which an older install or checkout from before the rename still has), either with options (-c file, -v) before `run` (the
+# word itself, not a file named run.yaml).
+BOOTH_COMMAND = r"(commentator.* |(roundlocker|shotcast)(\.exe)?.?(\s+-\S+(\s+[^-\s]\S*)?)*\s+)run(?=\s|$)"
 
 
 def other_booths() -> list[int]:
@@ -404,8 +595,8 @@ class Booth:
             try:
                 self.proc = self._popen([python_exe(), "-m", "commentator", "run"], cwd=self.home,
                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
-                                        env={**base, "SHOTCAST_FILE_LOG_ONLY": "1",
-                                             "SHOTCAST_READY_FILE": str(self.ready_file), **self._expect},
+                                        env={**base, "ROUNDLOCKER_FILE_LOG_ONLY": "1",
+                                             "ROUNDLOCKER_READY_FILE": str(self.ready_file), **self._expect},
                                         creationflags=NO_WINDOW)
             finally:
                 err.close()   # the child has its own handle
@@ -575,7 +766,7 @@ class Tray:
     def __init__(self, home: Path, cfg, first_run: bool = False, paired=None, launch_home: Path | None = None) -> None:
         from .updater import current_version
 
-        # Paired with Shotcast Cloud as the tray starts (a cloud.Profile, whose home `home` is): its
+        # Paired with RoundLocker Cloud as the tray starts (a cloud.Profile, whose home `home` is): its
         # mode till it stops (commentator.cloud). `launch_home`: the self-hosted home it was started
         # for, which "Start with Windows" keeps (the pairing is looked for afresh at each start).
         self.cloud = paired
@@ -847,7 +1038,7 @@ class Tray:
 
             open_test(self.ui, self)
         else:
-            self.info("Run  shotcast test-booth  in the Command prompt (More) to test the booth"
+            self.info("Run  roundlocker test-booth  in the Command prompt (More) to test the booth"
                       + (" (paired: the speakers)." if getattr(self, "cloud", None) is not None else "."))
 
     def round_in_progress(self, since: float | None = None) -> bool | None:
@@ -964,7 +1155,7 @@ class Tray:
         try:
             if obs_setup.installed(self.home) or self.ui is None or self.ui.ask(
                     f"Set up the live stream on the stats page?\n\nThis downloads OBS Studio {obs_setup.OBS_VERSION} "
-                    f"({obs_setup.OBS_ZIP_MB} MB) into the Shotcast folder, apart from any other OBS, and sets it up "
+                    f"({obs_setup.OBS_ZIP_MB} MB) into the RoundLocker folder, apart from any other OBS, and sets it up "
                     f"to stream GSPro's screen and sound while rounds are played."):
                 threading.Thread(target=self._setup_live, name="live-setup", daemon=True).start()
                 return
@@ -1007,16 +1198,16 @@ class Tray:
             kept = (f" Each round's video is kept on this PC for {cfg.live.local_keep_days} days "
                     f"(More, Open the recordings folder)." if cfg.live.local_keep_days else "")
             if cfg.publish.bucket:
-                self.info("The live stream is set up. OBS starts with Shotcast, runs by the clock and streams "
+                self.info("The live stream is set up. OBS starts with RoundLocker, runs by the clock and streams "
                           "GSPro while rounds are played (on the stats page's Live tab); \"Start the live "
                           "stream\" in this menu tries it now." + kept)
             elif kept:
-                self.info("OBS is set up. It starts with Shotcast, runs by the clock and records GSPro while "
+                self.info("OBS is set up. It starts with RoundLocker, runs by the clock and records GSPro while "
                           "rounds are played." + kept + " Publishing the stats page (Settings, Sharing) "
                           "streams it on the page's Live tab too.")
             else:
                 self.info("OBS is set up. The live stream plays on the stats page's Live tab, so it starts "
-                          "once the stats page is published (Settings, Sharing): then OBS starts with Shotcast "
+                          "once the stats page is published (Settings, Sharing): then OBS starts with RoundLocker "
                           "and streams GSPro while rounds are played.")
         except Exception as e:
             log.exception("Setting up the live stream failed")
@@ -1026,9 +1217,9 @@ class Tray:
             self._refresh()
 
     def _console_env(self, env: dict | None = None) -> dict | None:
-        """A console's environment: `env` (None: this process's, as it is). Paired with Shotcast Cloud,
+        """A console's environment: `env` (None: this process's, as it is). Paired with RoundLocker Cloud,
         without the profile's AI and voice keys and OBS's password this tray loaded: the window can stay open past an
-        unpair, and a Shotcast started in it loads the keys of whatever it then runs as for itself."""
+        unpair, and a RoundLocker started in it loads the keys of whatever it then runs as for itself."""
         if getattr(self, "cloud", None) is None:
             return env
         from .cloud import ENV_KEYS, LOCAL_ENV_KEYS
@@ -1042,13 +1233,13 @@ class Tray:
         self.notify("Bring GSPro to the front: the screen check reads it in 8 seconds.")
 
     def command_prompt(self, *_) -> None:
-        """A terminal in the home folder where `shotcast <command>` runs this app's Python."""
+        """A terminal in the home folder where `roundlocker <command>` runs this app's Python."""
         from . import dotenv
 
         py = Path(python_exe()).parent
         # (each command there loads .env itself, as it is then: none inherits a key since taken out of it)
         env = {**dotenv.without_files(os.environ), "PATH": os.pathsep.join([str(py), str(py / "Scripts"), os.environ.get("PATH", "")])}
-        hello = "Shotcast commands: shotcast --help (for example shotcast publish, shotcast backup)"
+        hello = "RoundLocker commands: roundlocker --help (for example roundlocker publish, roundlocker backup)"
         subprocess.Popen(["cmd", "/k", "echo", hello], cwd=self.home, env=self._console_env(env),
                          creationflags=NEW_CONSOLE)
 
@@ -1092,7 +1283,7 @@ class Tray:
                     "player names, but no API keys.")
             url = self.cfg.report.upload_url
             if url and self.ui is not None and self.ui.ask(
-                    f"Saved {path.name}. {what}\n\nSend it to Shotcast support now? You'll get a short "
+                    f"Saved {path.name}. {what}\n\nSend it to RoundLocker support now? You'll get a short "
                     "code to pass on to whoever is helping you. Reports are deleted after two weeks."):
                 try:
                     code = report.show_code(report.upload(path, url))
@@ -1146,21 +1337,21 @@ class Tray:
             if release is None:
                 self.checked_at = datetime.now()
                 if told:
-                    self.info(f"Shotcast {self.version} is the latest version.")
+                    self.info(f"RoundLocker {self.version} is the latest version.")
                 return
             path = updater.download(release, self.home / "updates")
             self.update = (release, path)
             self._refresh()
-            later = ("it installs itself when Shotcast next starts, or once nobody's played for a while"
+            later = ("it installs itself when RoundLocker next starts, or once nobody's played for a while"
                      if installs_updates() else "choose Restart to update in the tray menu")
-            text = (f"Shotcast {release.version} is downloaded and ready (you have {self.version}).\n\n"
-                    "Update now? Shotcast restarts for it, so not in the middle of a round. "
+            text = (f"RoundLocker {release.version} is downloaded and ready (you have {self.version}).\n\n"
+                    "Update now? RoundLocker restarts for it, so not in the middle of a round. "
                     f"Later: {later}.")
             if told:
                 if self.ui is not None and self.ui.ask(text):
                     self.apply_update()
             else:
-                self.notify(f"Shotcast {release.version} is ready: {later}.")
+                self.notify(f"RoundLocker {release.version} is ready: {later}.")
         except Exception as e:
             log.warning("Update check failed: %r", e)
             if told:
@@ -1194,13 +1385,13 @@ class Tray:
             log.info("Season backup before the update: %s", path.name if path else "no database yet")
         except Exception:
             log.exception("Season backup before the update failed (updating anyway: it doesn't touch the season)")
-        # The folder Shotcast starts in again: paired, the self-hosted one it was started for, never
+        # The folder RoundLocker starts in again: paired, the self-hosted one it was started for, never
         # the cloud profile (which would then be taken for the self-hosted home once unpaired).
         home = (getattr(self, "launch_home", None) or self.home).resolve()
         updater.install(installer, version, home if home != default_home().resolve() else None)
 
     def install_at_start(self) -> bool:
-        """As Shotcast starts, before the booth: an update downloaded earlier installs now, unless
+        """As RoundLocker starts, before the booth: an update downloaded earlier installs now, unless
         something's on anyway (GSPro open, a booth left from before, a round or the stream). True when
         it's installing, and this app should end."""
         from . import updater
@@ -1210,11 +1401,11 @@ class Tray:
         if not found or updater.auto_tried(folder, found[0]):
             return False
         if gspro_running() or other_booths() or self.round_in_progress() or not self.surely_off_air():
-            log.info("Not installing the downloaded update to %s as Shotcast starts: GSPro or a booth is running", found[0])
+            log.info("Not installing the downloaded update to %s as RoundLocker starts: GSPro or a booth is running", found[0])
             # Offered in the menu, and installed once idle, without waiting for the next check.
             self.update = (updater.Release(version=found[0], url="", sha256_url="", name=found[1].name, page=""), found[1])
             return False
-        log.info("Installing the downloaded update to %s as Shotcast starts", found[0])
+        log.info("Installing the downloaded update to %s as RoundLocker starts", found[0])
         updater.mark_auto(folder, found[0])
         self._install(*found)
         return True
@@ -1244,7 +1435,7 @@ class Tray:
         if open_:
             mins = int(ago // 60)
             if not self.ui.countdown(
-                    f"Shotcast {version} is ready, and nobody's hit a shot in {mins} minutes, so it installs "
+                    f"RoundLocker {version} is ready, and nobody's hit a shot in {mins} minutes, so it installs "
                     "in {s} seconds. GSPro stays open; the booth is back in about a minute.",
                     INSTALL_WARN_S, "Install now", "Postpone"):
                 self._postponed_until = self._clock() + IDLE_INSTALL_S
@@ -1263,7 +1454,7 @@ class Tray:
             self.apply_update()
         except Exception:
             log.exception("Installing the update to %s failed", version)
-            self.notify(f"Shotcast {version} didn't install: choose Restart to update in the menu.")
+            self.notify(f"RoundLocker {version} didn't install: choose Restart to update in the menu.")
             return False
         return True
 
@@ -1304,7 +1495,7 @@ class Tray:
 
     def whats_new(self, *_) -> None:
         """What's new, from the menu: the last few releases."""
-        if not self._whats_new(f"What's new in Shotcast {self.version}",
+        if not self._whats_new(f"What's new in RoundLocker {self.version}",
                                [r for r in changelog.releases() if not changelog.newer(r.version, self.version)][:5]):
             webbrowser.open(CHANGELOG_URL)
 
@@ -1321,13 +1512,13 @@ class Tray:
         edit_file(self.home / ".env")
 
     def about(self, *_) -> None:
-        webbrowser.open("https://github.com/jjmerri/gspro-shotcast#readme")
+        webbrowser.open("https://github.com/jjmerri/roundlocker#readme")
 
     def quit_asked(self, *_) -> None:
         """Quit from the menu: it's the last item, easy to hit by mistake, and takes the booth and the
         stream off air, so it asks first."""
         if self.ui is not None and self.ui.ok and not self.ui.ask(
-                "Quit Shotcast?\n\nThe booth stops commenting and the live stream goes off air until it's started again."):
+                "Quit RoundLocker?\n\nThe booth stops commenting and the live stream goes off air until it's started again."):
             log.info("Quit from the menu: cancelled")
             return
         log.info("Quit from the menu")
@@ -1364,7 +1555,7 @@ class Tray:
                         self.icon.stop()
                     finally:
                         # Its loop has been seen to go on after this: the tray stayed up with no booth,
-                        # holding the one-copy lock, so starting Shotcast again did nothing.
+                        # holding the one-copy lock, so starting RoundLocker again did nothing.
                         threading.Thread(target=_exit_after, args=(QUIT_GRACE_S,), name="quit-watchdog",
                                          daemon=True).start()
             finally:
@@ -1436,13 +1627,13 @@ class Tray:
             item("More", pystray.Menu(
                 item("Set up the live stream again (OBS)...", safe(self.setup_live),
                      visible=lambda _: self.cfg.live.enabled and self.cloud is None),
-                item("Open the Shotcast folder", safe(self.open_folder)),
+                item("Open the RoundLocker folder", safe(self.open_folder)),
                 item("Open the recordings folder", safe(self.open_recordings),
                      visible=lambda _: self.cfg.live.enabled and bool(self.cfg.live.local_keep_days)),
                 item("Open logs", safe(self.open_logs)),
                 item("Edit config.yaml", safe(self.edit_config)),
                 item("Edit .env" if self.cloud else "Edit .env (API keys)", safe(self.edit_keys)),
-                item("Command prompt (shotcast commands)", safe(self.command_prompt)),
+                item("Command prompt (roundlocker commands)", safe(self.command_prompt)),
             )),
             sep,
             item(lambda _: self.update_label(),
@@ -1450,7 +1641,7 @@ class Tray:
             item("Options", pystray.Menu(
                 item("Check for updates automatically", safe(self.toggle_update_checks),
                      checked=lambda _: checks_for_updates()),
-                item("Install updates automatically (as Shotcast starts, or when nobody's playing)",
+                item("Install updates automatically (as RoundLocker starts, or when nobody's playing)",
                      safe(self.toggle_update_installs), checked=lambda _: installs_updates()),
                 item("Start with Windows", safe(self.toggle_start_with_windows),
                      checked=lambda _: starts_with_windows()),
@@ -1458,7 +1649,7 @@ class Tray:
                      checked=lambda _: notifies_when_ready()),
             )),
             item("What's new", safe(self.whats_new)),
-            item(f"About Shotcast {self.version}", safe(self.about)),
+            item(f"About RoundLocker {self.version}", safe(self.about)),
             item("Quit...", self.quit_asked),
         )
 
@@ -1482,7 +1673,7 @@ class Tray:
         return "orange" if issues else "green"
 
     def issues(self) -> list[tuple[str, str]]:
-        """The booth's open issues and, paired with Shotcast Cloud, how its uploads stand; failures first."""
+        """The booth's open issues and, paired with RoundLocker Cloud, how its uploads stand; failures first."""
         return sorted(health_issues(self.cfg.log_dir) + self.cloud_issues(), key=lambda i: i[0] != "fail")
 
     def cloud_issues(self) -> list[tuple[str, str]]:
@@ -1492,7 +1683,7 @@ class Tray:
             return []
         from .cloud_booth import HEALTH
 
-        mine = [("fail", f"Shotcast Cloud: {prof.problem}")] if prof.problem else []
+        mine = [("fail", f"RoundLocker Cloud: {prof.problem}")] if prof.problem else []
         return mine + [i for i in health_issues(self.cfg.log_dir, HEALTH) if i not in mine]
 
     # -- running
@@ -1577,7 +1768,7 @@ class Tray:
             if self.install_at_start():
                 return
         except Exception:
-            log.exception("Installing the downloaded update as Shotcast starts failed")
+            log.exception("Installing the downloaded update as RoundLocker starts failed")
         self.start_stats()
         if other_booths():
             self.booth.state = "other"
@@ -1590,7 +1781,7 @@ class Tray:
             icon.visible = True
             threading.Thread(target=self._watch, name="watch", daemon=True).start()
             if self.first_run:
-                self.info("Shotcast is running and recording your shots. Its icon is in the taskbar's "
+                self.info("RoundLocker is running and recording your shots. Its icon is in the taskbar's "
                           "notification area (under ^ if it's hidden): right-click it for the stats page and "
                           "Settings. Then, with GSPro on a hole, choose Check the screen read.")
             self._after_update()
@@ -1609,60 +1800,23 @@ def _exit_after(seconds: float) -> None:
     _exit_now(f"Quit: the tray was still up {seconds:g} s later; exiting")
 
 
-def _logo(size: int, *, bleed: bool = False, scale: float = .714):
-    """The app's logo: a lime golf ball sending out two broadcast waves to the upper right, on a dark
-    rounded square (full square with `bleed`, for icons the OS rounds or masks itself). The ball and
-    waves fill `scale` of the square. Drawn at four times the size and scaled down; small sizes leave
-    out the dimples and draw the ball and waves bigger and bolder so they stay readable."""
-    import math
+BRAND = Path(__file__).resolve().parent / "brand"   # made by docs/brand/make.py
 
-    from PIL import Image, ImageDraw
 
-    small = size <= 24
-    if small:
-        scale = max(scale, .86)
-    S = max(size, 32) * 4
-    lime, tile = (212, 245, 60, 255), (20, 26, 23, 255)
-    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    if bleed:
-        d.rectangle((0, 0, S, S), fill=tile)
-    else:
-        d.rounded_rectangle((0, 0, S - 1, S - 1), radius=int(S * .238), fill=tile)
-    k = S * scale / 64          # glyph units (a 64 square) to pixels
-    o = (S - 64 * k) / 2
+def logo(size: int = 64):
+    """The app's logo as the tray shows it: the small RoundLocker monogram (no flag: the tray's icon is
+    16 to 32 px on screen) on its dark square."""
+    from PIL import Image
 
-    def p(x, y):
-        return o + x * k, o + y * k
-
-    cx, cy = p(22, 42)
-    stroke = (7.5 if small else 5.5) * k
-    for r in (21 * k, 31 * k):
-        d.arc((cx - r - stroke / 2, cy - r - stroke / 2, cx + r + stroke / 2, cy + r + stroke / 2),
-              start=-95, end=5, fill=lime, width=int(stroke))
-        for a in (-95, 5):   # round caps
-            ex, ey = cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a))
-            d.ellipse((ex - stroke / 2, ey - stroke / 2, ex + stroke / 2, ey + stroke / 2), fill=lime)
-    r = (14.5 if small else 13) * k
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=lime)
-    if not small:
-        dimples = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-        dd = ImageDraw.Draw(dimples)
-        s = 1.35 * k
-        for row in range(-3, 4):
-            for col in range(-3, 4):
-                x, y = cx + (col * 7 + (3.5 if row % 2 else 0)) * k, cy + row * 3.03 * k
-                if math.hypot(x - cx, y - cy) + s <= 12.4 * k:
-                    dd.ellipse((x - s, y - s, x + s, y + s), fill=(10, 13, 12, 43))
-        img.alpha_composite(dimples)
-    return img.resize((size, size), Image.LANCZOS)
+    img = Image.open(BRAND / "tray-64.png").convert("RGBA")
+    return img if img.size == (size, size) else img.resize((size, size), Image.LANCZOS)
 
 
 def icon_image(light: str = "green", size: int = 64):
     """The tray icon: the logo with a status light (green, orange, red, or grey while starting) in the corner."""
     from PIL import ImageDraw
 
-    img = _logo(size)
+    img = logo(size)
     s = size
     color = {"green": (40, 200, 90), "orange": (245, 160, 20), "red": (220, 40, 40),
              "grey": (150, 150, 150)}.get(light, (40, 200, 90))
@@ -1673,21 +1827,31 @@ def icon_image(light: str = "green", size: int = 64):
 
 def write_icon(path: str | Path) -> None:
     """The app's .ico (shortcuts, the installer, Settings), each size drawn for itself."""
-    sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-    big = _logo(256)
-    big.save(path, format="ICO", sizes=[(n, n) for n in sizes],
-             append_images=[_logo(n) for n in sizes if n != 256])
+    shutil.copyfile(BRAND / "roundlocker.ico", path)
 
 
 def single_instance() -> bool:
-    """True if no other tray is running for this Windows user."""
+    """True if no other tray is running for this Windows user: one of this name, or one from before the
+    rename (its lock's old name, which this one holds too). Asked again, the first answer."""
     if os.name != "nt":
         return True
+    if hasattr(single_instance, "alone"):
+        return single_instance.alone
     import ctypes
 
     kernel32 = ctypes.windll.kernel32
-    single_instance.handle = kernel32.CreateMutexW(None, False, "Local\\ShotcastTray")
-    return kernel32.GetLastError() != 183   # ERROR_ALREADY_EXISTS
+    single_instance.handles, alone = [], True
+    for name in (f"Local\\{APP}Tray", f"Local\\{OLD_APP}Tray"):
+        single_instance.handles.append(kernel32.CreateMutexW(None, False, name))
+        if kernel32.GetLastError() == 183:   # ERROR_ALREADY_EXISTS: another's; this one holds none
+            alone = False
+            for handle in single_instance.handles:
+                if handle:
+                    kernel32.CloseHandle(handle)
+            single_instance.handles = []
+            break
+    single_instance.alone = alone
+    return alone
 
 
 def fatal(message: str) -> None:
@@ -1718,4 +1882,4 @@ def self_test(home: Path, cfg) -> None:
     out = subprocess.run([python_exe(), "-m", "commentator", "check", "--help"], cwd=home,
                          capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stderr
-    print(f"OK: Shotcast {tray.version}, home {home}, stats at {tray.stats_url}")
+    print(f"OK: RoundLocker {tray.version}, home {home}, stats at {tray.stats_url}")

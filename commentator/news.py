@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 
 _TAGS = re.compile(r"<[^>]+>")
 _WS = re.compile(r"\s+")
-_UA = "gspro-shotcast/1.0 (booth news reader)"
+_UA = "roundlocker/1.0 (booth news reader)"
 _ATOM = "{http://www.w3.org/2005/Atom}"
 _LISTICLE = re.compile(r"(here are|here's|here is|takeaways)\b", re.IGNORECASE)
 

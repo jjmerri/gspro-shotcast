@@ -1,13 +1,13 @@
 """Rejects commentary lines that state numbers or outcomes the facts don't support.
 
 The checks of a line against its facts (check_line, the number, score and margin rules, meta_talk,
-bare_acknowledgement) are shotcast_scoring.grounding's, shared with Shotcast Cloud; the booth's own
+bare_acknowledgement) are roundlocker_scoring.grounding's, shared with RoundLocker Cloud; the booth's own
 (repeated phrases, calls held to, players' notes) are here.
 """
 
 import re
 
-from shotcast_scoring.grounding import (SCENERY, Check, bare_acknowledgement, check_line, meta_talk,
+from roundlocker_scoring.grounding import (SCENERY, Check, bare_acknowledgement, check_line, meta_talk,
                                         wrong_margin, wrong_par_type_tally, wrong_round_score)
 
 __all__ = ["SCENERY", "Check", "bare_acknowledgement", "call_words", "check_line", "cites_call", "credited_words",

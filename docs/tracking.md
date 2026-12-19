@@ -5,7 +5,7 @@
 ## Where the data comes from
 
 A launch monitor says how the ball was struck. It doesn't say where it finished, who hit it, or
-what GSPro scored. Shotcast puts three feeds together (see `commentator/sources/`):
+what GSPro scored. RoundLocker puts three feeds together (see `commentator/sources/`):
 
 1. **Shot feed** (`source.type`): one row per swing, with the ball data. See
    [Launch monitors](#launch-monitors) for the options.
@@ -39,7 +39,7 @@ call still reads the name off the screen.
 
 ## Launch monitors
 
-Shotcast records what GSPro plays, so it works with any launch monitor GSPro supports. What the
+RoundLocker records what GSPro plays, so it works with any launch monitor GSPro supports. What the
 monitor changes is how much of the swing gets recorded:
 
 | Recorded | With a launch monitor feed (`connector_log`, `gspro_sniffer`) | From GSPro's log only (`gspro_log`) |
@@ -55,7 +55,7 @@ The shot feeds:
 - **`connector_log`** (default): tails `ConnectDebug.txt`, where GSPro's GSPconnect logs every
   message from the launch monitor. Built and tested with a **Uneekor EYE XO2**. Other monitors
   that connect through GSPconnect likely log there too, but that's untested. If the file isn't
-  there at all, Shotcast uses `gspro_log` instead. If it's there but GSPconnect has gone quiet
+  there at all, RoundLocker uses `gspro_log` instead. If it's there but GSPconnect has gone quiet
   (it writes a heartbeat about every second while running, so 30 s of silence means it isn't
   the feed, e.g. a leftover file from an old setup or another connector in use), shots are taken
   from GSPro's log until GSPconnect speaks again. The booth log notes each switch. GSPconnect
@@ -277,7 +277,7 @@ Back the file up (`logs/season.db`); it's the only copy of your rounds.
 ## Stats web page
 
 `python -m commentator stats-web` opens a local page (http://127.0.0.1:8765)
-for browsing the database. Its header reads **Shotcast** (`publish.site_name`), with the app's logo. Its tabs are five sections: **Home**, **Rounds** (Rounds, Courses),
+for browsing the database. Its header reads **RoundLocker** (`publish.site_name`), with the app's logo. Its tabs are five sections: **Home**, **Rounds** (Rounds, Courses),
 **Players** (Players, Head-to-head, Records), **Watch** (Live, Round replays) and **More** (`publish.more_tab`: Schedule,
 Broadcasts, Booth). A section with more than one view has its own row of tabs at the top of the page.
 Distances show in yards or meters (`publish.distance_unit`: `yd` or `m`) and speeds in mph or km/h
@@ -304,8 +304,10 @@ Distances show in yards or meters (`publish.distance_unit`: `yd` or `m`) and spe
   distances match, the tee box the tee shot's yardage matches), else the pin is estimated from those
   distances; a one-player round of nine
   holes or more gets a summary: score per nine, fairways, greens and putts against the player's
-  season, strokes gained by category, best and worst shot, best and worst hole; **Share card**
-  saves the card as an image, or opens the phone's share sheet; **What the booth said** opens that night's
+  season, strokes gained by category, best and worst shot, best and worst hole; a round with more
+  than one side shows every side's row on its scorecard, in the order they teed off, the one shown
+  highlighted; **Share card** saves the card as an image, or opens the phone's share sheet (with more
+  than one side, it first asks who's on the card: everyone, or the sides ticked); **What the booth said** opens that night's
   broadcast), **Courses** (each hole's scoring average, hardest and easiest, best nine, the rounds played
   there).
 - **Records**: records, aces, eagles, hole-outs, birdie streaks, bounce-backs, blow-ups, and
@@ -499,7 +501,7 @@ You need an AWS account and the [AWS CLI](https://aws.amazon.com/cli/) signed in
 any computer. The template, [`stats-site.yaml`](../tools/aws/stats-site.yaml), makes the bucket,
 the CloudFront distribution, the password check and an upload-only IAM user. You don't need the
 rest of the code: save the template
-([download it](https://github.com/jjmerri/gspro-shotcast/raw/main/tools/aws/stats-site.yaml)) into a
+([download it](https://github.com/jjmerri/roundlocker/raw/main/tools/aws/stats-site.yaml)) into a
 folder and open a Command Prompt (or terminal) in that folder. Each command below is one line.
 
 1. Create the stack (pick the password you'll give the league; 8+ characters, letters, digits and
@@ -527,7 +529,7 @@ folder and open a Command Prompt (or terminal) in that folder. Each command belo
    key from step 2. (From source instead: install the uploader with
    `.venv\Scripts\python.exe -m pip install -e ".[publish]"`, set `publish.enabled`, `bucket` and
    `region` in `config.yaml`, and `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in `.env`.)
-4. Publish once by hand to check it: in the tray's **More → Command prompt**, `shotcast publish`
+4. Publish once by hand to check it: in the tray's **More → Command prompt**, `roundlocker publish`
    (from source: `.venv\Scripts\python.exe -m commentator publish`). Open the URL, sign in, and
    open a round's scorecard and a broadcast transcript.
 
@@ -566,7 +568,7 @@ the bucket (`aws s3 rm s3://<BucketName> --recursive`), delete the upload user's
 
 The page's colours can match your league's own site (say, one it's embedded in): Settings → Sharing →
 Stats page colours, or `publish.theme` in config.yaml. Each is hex, like `#3B7C5E`; any left empty
-keep Shotcast's own. **Background** is the page, **Panels** the header, cards and tables,
+keep RoundLocker's own. **Background** is the page, **Panels** the header, cards and tables,
 **Borders** the lines between them, **Text** and **Muted text** (labels), **Accent** the selected
 tab, links, buttons and chart lines, and **Highlight** a selected or hovered row, the selected tab
 and an opened shot (empty: mixed from the others). They're applied at every publish, and on the
@@ -589,7 +591,7 @@ publish:
 The published page's **Live** tab can show the GSPro screen and sound (the booth's voices too)
 while a round is being played, behind the same password. OBS on the GSPro PC writes the stream as
 [HLS](https://en.wikipedia.org/wiki/HTTP_Live_Streaming), a playlist and 4-second video files, into
-the Shotcast folder; the booth uploads each file to the bucket's `live/` folder as it appears, and
+the RoundLocker folder; the booth uploads each file to the bucket's `live/` folder as it appears, and
 the page plays it with
 [hls.js](https://github.com/video-dev/hls.js) (vendored, like the SQLite library). Viewers are
 about 20 seconds behind, and the player (live or a replay) starts muted, with a button to turn the
@@ -612,9 +614,9 @@ next starts. With `live.keep_days: 0` nothing is kept: each file goes from the b
 off the playlist, and the rest when the stream stops. Either way the PC's `live\` folder is emptied
 when a stream stops.
 
-**Paired with Shotcast Cloud** (not released yet), the stream goes to the cloud instead, never to a
+**Paired with RoundLocker Cloud** (not released yet), the stream goes to the cloud instead, never to a
 bucket, and nothing of it is kept on the PC: with `live.enabled: true` in the profile's own
-config.yaml (and OBS's password in its `.env`), the booth sends each file to Shotcast Cloud as OBS
+config.yaml (and OBS's password in its `.env`), the booth sends each file to RoundLocker Cloud as OBS
 lists it (`commentator/cloud_stream.py`), and the cloud writes the playlists and shows the stream on
 the Live tab of each of the account's leagues. An account without streaming (or with its leagues
 suspended) isn't sent to, and is asked again 10 minutes later, a fresh stream from then if OBS is
@@ -665,7 +667,7 @@ Squabbit isn't polled in between. Without a Squabbit league the booth removes it
 #### Round videos on the PC
 
 Each stream is kept on the GSPro PC too, for a week (`live.local_keep_days`; 0 for not at all), as one
-`.ts` file per stream in the Shotcast folder's `recordings\` (`live.local_dir`, or a full path
+`.ts` file per stream in the RoundLocker folder's `recordings\` (`live.local_dir`, or a full path
 elsewhere), which plays in Windows Media Player or VLC. Both are in the tray's **Settings → Video**,
 and **More → Open the recordings folder** opens it. Beside each file a `.json` lists the rounds on it.
 This needs OBS set up (**Set up the live stream...**) but not the stats page published: without a
@@ -695,14 +697,14 @@ counting every viewer; past it, about 11 cents a viewer-hour.
 Setting it up on the GSPro PC (with the [stats page](#setting-it-up) already publishing): in the
 tray, **Set up the live stream...** (once it's on, **More → Set up the live stream again
 (OBS)...**). It downloads OBS Studio 33.0.0's portable build (224 MB, checked against its
-published checksum) into the Shotcast folder's `obs\` (`%LOCALAPPDATA%\Shotcast\obs`),
+published checksum) into the RoundLocker folder's `obs\` (`%LOCALAPPDATA%\RoundLocker\obs`),
 apart from any other OBS, and sets it up:
 
 - its WebSocket server on port 4455, with a password it puts in `.env` (`OBS_WEBSOCKET_PASSWORD`)
 - a **Game Capture** of GSPro filling a canvas the screen's shape, up to 1920 wide (1920x1080 on a
   16:9 screen), streamed up to 1280 wide (1280x720 on 16:9), 30 FPS; **Desktop
   Audio** carries GSPro's sound and the booth's voices (a microphone, if there is one, is muted)
-- its recording output as the stream: **Custom Output (FFmpeg)** to the Shotcast folder's
+- its recording output as the stream: **Custom Output (FFmpeg)** to the RoundLocker folder's
   `live\stream.m3u8`, container **hls** (`hls_time=4 hls_list_size=5 hls_flags=delete_segments+temp_file`),
   2500 Kbps with a keyframe every 4 seconds on **h264_nvenc** (an NVIDIA card; else libx264), aac
   at 128 Kbps

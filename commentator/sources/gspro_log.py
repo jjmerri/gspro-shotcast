@@ -396,7 +396,7 @@ def _layout_holes(line: str) -> list[dict] | None:
 
 
 # A minimap aim click as metres: the shared copy (hole replays are drawn in the cloud too).
-from shotcast_scoring.replay import AIM_MAP_BALL_Y, AIM_MAP_SPAN, aim_offset  # noqa: E402,F401
+from roundlocker_scoring.replay import AIM_MAP_BALL_Y, AIM_MAP_SPAN, aim_offset  # noqa: E402,F401
 
 
 @dataclass

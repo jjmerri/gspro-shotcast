@@ -9,7 +9,7 @@ def build_tts(cfg: TTSConfig, *, ai=None) -> TTS:
         from .shotcast_tts import ShotcastTTS
 
         if ai is None:
-            raise RuntimeError("Shotcast speech needs a paired booth session")
+            raise RuntimeError("RoundLocker speech needs a paired booth session")
         return ShotcastTTS(cfg, ai)
     if not cfg.fallback or cfg.provider not in ("openai", "google", "azure"):
         # One provider (a local or print-only one never falls back): tts.paid and the allowances don't apply.

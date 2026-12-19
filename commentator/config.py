@@ -921,7 +921,7 @@ class PuttReadConfig(BaseModel):
 
 
 class ThemeConfig(BaseModel):
-    # The stats page's colours (docs/tracking.md#theme), as hex like "#3B7C5E"; empty: Shotcast's own.
+    # The stats page's colours (docs/tracking.md#theme), as hex like "#3B7C5E"; empty: RoundLocker's own.
     # Set by publish, so they last through publishes and updates. The shades it doesn't set (selected
     # rows, charts' backgrounds) are mixed from these, or are `highlight` if set.
     background: str | None = None   # the page
@@ -964,7 +964,7 @@ class PublishConfig(BaseModel):
     recaps: bool = True
     # The page's name (its title and header) and the name of its last section's tab (Schedule,
     # Broadcasts, Booth), here and on the booth's own copy of the page.
-    site_name: str = "Shotcast"
+    site_name: str = "RoundLocker"
     more_tab: str = "More"
     # The units the page shows distances and speeds in, for everyone who opens it: yards ("yd") or
     # meters ("m"), mph or km/h ("kmh"). The stats stay in yards, feet and mph whatever GSPro is set to.
@@ -1028,7 +1028,7 @@ class LiveConfig(BaseModel):
     # (tools/aws/stats-site.yaml) must keep live/s/ longer than both (180 days).
     keep_days: int = Field(7, ge=0)
     # Keep each stream on this PC too, this many days, as one .ts per stream in local_dir (relative to
-    # the Shotcast folder; plays in Windows Media Player or VLC). The stats page opened from the tray
+    # the RoundLocker folder; plays in Windows Media Player or VLC). The stats page opened from the tray
     # plays them from there. Works with or without the bucket. 0: not kept here.
     local_dir: str = "recordings"
     local_keep_days: int = Field(7, ge=0)
@@ -1087,7 +1087,7 @@ class BackupConfig(BaseModel):
         return v
 
 
-# Beside the tray's booth-ready file (SHOTCAST_READY_FILE): a note on what a starting booth is doing that
+# Beside the tray's booth-ready file (ROUNDLOCKER_READY_FILE): a note on what a starting booth is doing that
 # takes a while, and why one stopped that won't start again as it is. The tray shows both.
 BOOTH_NOTE, BOOTH_STOPPED = "booth-note", "booth-stopped"
 BOOTH_STOP_CODE = 3   # the booth's exit code when it stopped for a reason starting it again won't fix
@@ -1101,6 +1101,8 @@ ROUND_STATUS_CHECK_S = 0.5   # how often the booth looks; a change is written st
 
 # The maintainer's problem-report drop (tools/aws/report-drop.yaml's UploadUrl).
 REPORT_DROP_URL = "https://l3wyufawstioeuhs7wz6tztgqq0ehaek.lambda-url.us-east-1.on.aws/"
+# Its stack (`fetch-report`'s default): the name it was deployed under before the rename, which it keeps.
+REPORT_DROP_STACK = "shotcast-report-drop"
 
 
 class ReportConfig(BaseModel):
@@ -1195,5 +1197,8 @@ class Config(BaseModel):
 
 
 def load_config(path: str | Path) -> Config:
+    from . import appdir
+
     with open(path, encoding="utf-8-sig") as f:  # tolerate a Windows byte-order mark
-        return Config.model_validate(yaml.safe_load(f) or {})
+        text = appdir.unmoved(f.read(), Path(path))
+    return Config.model_validate(yaml.safe_load(text) or {})

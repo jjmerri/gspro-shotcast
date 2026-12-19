@@ -1,6 +1,6 @@
-"""Closest to the pin (shotcast_scoring.ctp)."""
+"""Closest to the pin (roundlocker_scoring.ctp)."""
 
-from shotcast_scoring import ctp
+from roundlocker_scoring import ctp
 
 
 def shot(**over):

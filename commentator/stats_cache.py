@@ -45,10 +45,10 @@ def code_stamp() -> str:
     replays): results worked out by other code aren't reused."""
     global _code
     if _code is None:
-        import shotcast_scoring
+        import roundlocker_scoring
 
         h = hashlib.sha256()
-        for package in (Path(__file__).parent, Path(shotcast_scoring.__file__).parent):
+        for package in (Path(__file__).parent, Path(roundlocker_scoring.__file__).parent):
             for p in sorted(package.rglob("*.py")):
                 h.update(f"{package.name}/{p.relative_to(package).as_posix()}".encode())
                 h.update(p.read_bytes())

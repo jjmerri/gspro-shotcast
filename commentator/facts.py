@@ -360,7 +360,7 @@ def to_yards(distance: str | None) -> float | None:
 
 def ctp_text(yards: float) -> str:
     """A closest-to-the-pin distance: always feet and inches, however far."""
-    from shotcast_scoring import ctp
+    from roundlocker_scoring import ctp
 
     return ctp.text(yards)
 
