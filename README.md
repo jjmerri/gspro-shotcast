@@ -111,7 +111,7 @@ needs no setup. Publishing it puts the same page online and adds the rest:
 | Share links other people can open | | ✅ |
 | **Live** tab and its chat (needs the [live stream](docs/tracking.md#live-stream)) | | ✅ |
 | **Round replays** tab and **▶ Watch** buttons (needs the live stream; on the PC, its videos kept there) | ✅ | ✅ |
-| Home-screen app and phone alerts (needs the [chat](docs/tracking.md#live-chat)) | | ✅ |
+| Home-screen app and phone alerts (needs the [chat's](docs/tracking.md#live-chat) site table) | | ✅ |
 | **Schedule** tab (needs SuperSaaS bookings) | | ✅ |
 
 ## The booth
@@ -127,7 +127,7 @@ German, Italian, Portuguese or Dutch with the cloud voices; see [Languages](docs
 About $0.40-0.60 per 18-hole round with the default cloud models,
 or $0 fully local.
 
-On a PC paired with **RoundLocker Cloud**, RoundLocker supplies the models and streams the Google
+On a PC paired with **RoundLocker Cloud** (not released yet), RoundLocker supplies the models and streams the Google
 voices selected in the booth settings; no provider keys are needed. No hole is charged until GSPro
 accepts a stroke on it, so the opener airs after the first drive. If there's no allowance for the
 next hole, the tray explains why commentary is quiet and shots keep recording. An already admitted
@@ -205,7 +205,8 @@ League file + Squabbit ─────────► standings, handicaps, stor
   ([Launch monitors](docs/tracking.md#launch-monitors)).
 - For the self-hosted booth only: speakers, and an **OpenAI API key** and an **Anthropic API key** for the
   default setup ([Cost](docs/booth.md#cost)). An Anthropic key alone works with voices on the PC,
-  and fully local models and voices need no keys ([Choosing a setup](docs/booth.md#choosing-a-setup)).
+  and fully local models and voices need no keys; voices on the PC (Kokoro) need running from source
+  ([Choosing a setup](docs/booth.md#choosing-a-setup)).
   The tray's **Set up the AI booth...** walks you through picking one and adding its keys.
 
 ## Tested on, and known limits
@@ -264,8 +265,9 @@ beyond that is supported on paper but not yet run live:
      and health alerts. Screen calibration, timings and the AI models stay in `config.yaml`
      (**Settings → Advanced**). After Save the booth restarts on its own between rounds; during a
      round (or when it can't tell) it asks first.
-   - **Set up the live stream...** (needs the stats page shared): downloads OBS Studio (224 MB) into
-     the RoundLocker folder and sets it up for the page's Live tab. If Windows Firewall then asks
+   - **Set up the live stream...**: downloads OBS Studio (224 MB) into the RoundLocker folder and
+     sets it up for the page's Live tab (which needs the stats page shared; without it, rounds are
+     only recorded on the PC). If Windows Firewall then asks
      about OBS Studio, choose **Cancel**: nothing needs it reachable from other machines.
      Once it's on, **Start/Stop the live stream** works it by hand, and the setup is under **More →
      Set up the live stream again (OBS)...**.
